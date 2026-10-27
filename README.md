@@ -28,8 +28,11 @@ As funcionalidades anteriores continuam como destino; sua implementação será 
 ## Estado
 
 Apenas o repositório inicial foi criado. Ainda não há addon instalável, integração com
-provedor ou aplicação homologada. O GitHub e os ambientes existentes não foram
-alterados nesta organização local. A branch principal local é `16.0`.
+provedor ou aplicação homologada. O repositório
+[soloztech/contact-center](https://github.com/soloztech/contact-center) é privado, com
+branch principal `16.0`. O legado foi preservado em
+[soloztech/contact-center-old](https://github.com/soloztech/contact-center-old), também
+privado. Os ambientes Odoo existentes não foram alterados.
 
 No fluxo síncrono, a recuperação de uma requisição que falhou depende de uma nova
 entrega do evento; validar o comportamento real de cada provedor antes da publicação.
