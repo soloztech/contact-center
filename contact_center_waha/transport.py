@@ -1,0 +1,71 @@
+# License AGPL-3.0-or-later
+"""One attempt per reserved native ID. The transport never retries a POST."""
+
+from dataclasses import dataclass, field
+from urllib.parse import quote
+
+import requests
+
+from .gows import ack_state, jid, native, sent_id
+
+
+class Unconfirmed(Exception):
+    """A transport result that is unsafe to treat as success."""
+
+
+@dataclass(frozen=True)
+class Client:
+    origin: str
+    session: str
+    owner: str
+    api_key: str = field(repr=False)
+
+    def request(self, path, body=None):
+        # No redirect (credentials must never leave the configured origin).
+        try:
+            response = requests.request(
+                "GET" if body is None else "POST",
+                self.origin + path,
+                headers={"X-Api-Key": self.api_key},
+                json=body,
+                timeout=(3, 8),
+                allow_redirects=False,
+            )
+            if 200 <= response.status_code < 300:
+                data = response.json()
+                if isinstance(data, dict):
+                    return data
+        except (requests.RequestException, ValueError):
+            pass
+        raise Unconfirmed()
+
+    def verify(self):
+        session = self.request("/api/sessions/" + quote(self.session, safe=""))
+        me = session.get("me")
+        if (
+            session.get("name") != self.session
+            or session.get("status") != "WORKING"
+            or not isinstance(me, dict)
+            or jid(me.get("id")) != jid(self.owner)
+        ):
+            raise Unconfirmed()
+
+    def new_id(self):
+        data = self.request("/api/" + quote(self.session, safe="") + "/new-message-id")
+        return native(data.get("id"))
+
+    def deliver(self, payload, peers, check):
+        ref = payload["id"]
+        if check:
+            path = "/api/{}/chats/{}/messages/{}?downloadMedia=false".format(
+                *(quote(v, safe="") for v in (self.session, payload["chatId"], ref))
+            )
+            reply = self.request(path)
+        else:
+            reply = self.request("/api/sendText", payload)
+        peer, returned = sent_id(reply.get("id", ""))
+        if peer not in peers or returned != ref:
+            raise Unconfirmed()
+        if check and (reply.get("fromMe") is not True or jid(reply.get("from")) not in peers):
+            raise Unconfirmed()
+        return ack_state(reply["ack"]) if type(reply.get("ack")) is int else "accepted"

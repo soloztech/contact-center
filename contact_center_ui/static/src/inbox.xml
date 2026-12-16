@@ -1,0 +1,283 @@
+<?xml version="1.0" encoding="utf-8"?>
+<templates xml:space="preserve">
+    <t t-name="contact_center_ui.Inbox" owl="1">
+        <t t-set="f" t-value="state.filter"/>
+        <t t-set="r" t-value="results"/>
+        <t t-set="c" t-value="r.current"/>
+        <div class="o_action o_cc_inbox" t-att-data-screen="state.screen === 'chat' and !c ? 'list' : state.screen" t-att-aria-busy="state.busy ? 'true' : 'false'">
+            <header>
+                <strong><i class="fa fa-comments" aria-hidden="true"/> Atendimento</strong>
+                <span t-if="c" class="cc_notice">
+                    <t t-if="c.box.mode === 'live'">WhatsApp · envio ativo</t>
+                    <t t-elif="c.box.mode === 'simulation'">Simulação · sem envio externo</t>
+                    <t t-else="">Observação · sem envio externo</t>
+                </span>
+                <button t-on-click="() => this.refresh()" t-att-disabled="state.busy">
+                    <i class="fa fa-refresh" t-att-class="{'fa-spin': state.busy}" aria-hidden="true"/>
+                    Atualizar
+                </button>
+            </header>
+            <div class="cc_grid">
+                <aside>
+                    <button class="cc_mobile cc_primary" t-on-click="() => state.screen = 'list'">Ver lista</button>
+                    <h3>Visão</h3>
+                    <button t-foreach="views" t-as="view" t-key="view.id" class="cc_nav"
+                            t-att-aria-pressed="f.view === view.id ? 'true' : 'false'" t-on-click="() => f.view = view.id">
+                        <i t-attf-class="fa fa-fw fa-{{view.icon}}" aria-hidden="true"/>
+                        <t t-esc="view.name"/><em t-esc="r.views[view.id] || 0"/>
+                    </button>
+                    <h3>Caixas autorizadas</h3>
+                    <button class="cc_nav" t-att-aria-pressed="!f.box ? 'true' : 'false'" t-on-click="() => f.box = 0">
+                        <i class="fa fa-fw fa-envelope-o" aria-hidden="true"/>
+                        Todas as caixas <em t-esc="r.counts[0] || 0"/>
+                    </button>
+                    <button t-foreach="state.boxes" t-as="box" t-key="box.id" class="cc_nav"
+                            t-att-aria-pressed="f.box === box.id ? 'true' : 'false'" t-on-click="() => f.box = box.id">
+                        <i class="fa fa-circle cc_green" aria-hidden="true"/>
+                        <t t-esc="box.name"/><em t-esc="r.counts[box.id] || 0"/>
+                    </button>
+                    <h3>Marcadores</h3>
+                    <button t-foreach="state.labels" t-as="tag" t-key="tag.id" class="cc_nav"
+                            t-att-aria-pressed="f.tags.includes(tag.id) ? 'true' : 'false'" t-on-click="() => this.toggleTag(tag.id)">
+                        <i t-attf-class="cc_swatch cc_color_{{tag.color}}" aria-hidden="true"/>
+                        <t t-esc="tag.name"/><em t-esc="r.tags[tag.id] || 0"/>
+                    </button>
+                    <p t-if="state.labels.length" class="cc_tip">Com vários marcadores, basta um deles. Os demais filtros se combinam.</p>
+                    <small t-else="">Nenhum marcador cadastrado.</small>
+                </aside>
+                <section class="cc_list">
+                    <div class="cc_panel">
+                        <div class="cc_line">
+                            <button class="cc_mobile cc_outline" t-on-click="() => state.screen = 'menu'">
+                                <i class="fa fa-sliders" aria-hidden="true"/> Filtros
+                            </button>
+                            <h2 class="cc_grow"><t t-esc="r.title"/> · <t t-esc="r.total"/></h2>
+                            <div class="cc_segment">
+                                <button t-att-aria-pressed="!state.grouped ? 'true' : 'false'" t-on-click="() => state.grouped = false">Unificada</button>
+                                <button t-att-aria-pressed="state.grouped ? 'true' : 'false'" t-on-click="() => state.grouped = true">Por caixa</button>
+                            </div>
+                        </div>
+                        <div class="cc_line">
+                            <input type="search" t-model="f.query" aria-label="Buscar nome ou última mensagem"
+                                   placeholder="Buscar nome ou última mensagem"/>
+                        </div>
+                        <div class="cc_line">
+                            <select aria-label="Tipo de conversa" class="cc_grow" t-model="f.kind">
+                                <option value="">Individuais e grupos</option>
+                                <option value="direct">Individuais</option>
+                                <option value="group">Grupos</option>
+                            </select>
+                            <button t-on-click="clearFilters">Limpar</button>
+                        </div>
+                        <div class="cc_line cc_spaced">
+                            <label><input type="checkbox" t-model="f.unread"/> Não lidas</label>
+                            <label><input type="checkbox" t-model="f.due"/> Sem resposta</label>
+                            <details>
+                                <summary>Data</summary>
+                                <div class="cc_line">
+                                    <label>De <input type="date" t-model="f.start" t-att-max="f.end"/></label>
+                                    <label>Até <input type="date" t-model="f.end" t-att-min="f.start"/></label>
+                                </div>
+                            </details>
+                        </div>
+                        <small class="cc_line">
+                            <t t-if="!f.box">Todas as caixas</t>
+                            <t t-foreach="state.boxes" t-as="box" t-key="box.id">
+                                <t t-if="box.id === f.box" t-esc="box.name"/>
+                            </t>
+                            <t t-foreach="state.labels" t-as="tag" t-key="tag.id">
+                                <span t-if="f.tags.includes(tag.id)" t-esc="tag.name"/>
+                            </t>
+                            <span t-if="f.start || f.end">Período filtrado</span>
+                        </small>
+                        <small t-if="state.limited">Filtros e contagens sobre as <t t-esc="state.rows.length"/> conversas mais recentes.</small>
+                    </div>
+                    <div class="cc_rows">
+                        <div t-if="!r.total" class="cc_empty">
+                            <i class="fa fa-envelope-o" aria-hidden="true"/>
+                            <strong t-if="state.error">Atualize para recarregar.</strong>
+                            <strong t-elif="!state.boxes.length">Nenhuma caixa disponível</strong>
+                            <t t-else="">
+                                <strong>Nenhuma conversa neste recorte</strong>
+                                <button class="cc_outline" t-on-click="clearFilters">Limpar filtros</button>
+                            </t>
+                        </div>
+                        <t t-foreach="r.groups" t-as="group" t-key="group.id">
+                            <div t-if="state.grouped" class="cc_group">
+                                <t t-esc="group.name"/> · <t t-esc="group.items.length"/>
+                            </div>
+                            <button t-foreach="group.items" t-as="row" t-key="row.id" class="cc_card"
+                                    t-att-aria-current="c and row.id === c.id ? 'true' : 'false'"
+                                    t-on-click="() => this.select(row)">
+                                <span t-attf-class="cc_avatar cc_avatar_{{row.id % 4}}" t-esc="row.initials"/>
+                                <span class="cc_grow">
+                                    <span class="cc_line">
+                                        <strong class="cc_grow cc_cut" t-esc="row.name"/>
+                                        <small t-esc="row.stamp"/>
+                                    </span>
+                                    <small class="cc_cut">
+                                        <t t-esc="row.box.name"/> · <t t-call="contact_center_ui.Stage"/>
+                                        <t t-if="row.member"> · Participo</t>
+                                        <t t-if="row.preferred"> · Retorno</t>
+                                    </small>
+                                    <span class="cc_line cc_excerpt">
+                                        <span class="cc_grow cc_cut" t-esc="row.preview || ''"/>
+                                        <span t-if="row.unread" class="cc_unread">Não lida</span>
+                                    </span>
+                                    <span class="cc_chips">
+                                        <t t-call="contact_center_ui.Labels"/>
+                                        <small t-if="row.due">Sem resposta</small>
+                                    </span>
+                                </span>
+                            </button>
+                        </t>
+                    </div>
+                </section>
+                <section class="cc_chat">
+                    <div t-if="!c" class="cc_empty">
+                        <i class="fa fa-comment-o" aria-hidden="true"/>
+                        <h2>Escolha uma conversa</h2>
+                        <span>Use as caixas, os marcadores e os filtros para organizar a fila.</span>
+                    </div>
+                    <t t-else="">
+                        <t t-set="row" t-value="c"/>
+                        <t t-set="canPost" t-value="c.member and !c.resolved"/>
+                        <t t-set="draft" t-value="state.drafts[c.id]"/>
+                        <t t-set="live" t-value="c.box.mode === 'live'"/>
+                        <div class="cc_panel">
+                            <div class="cc_line">
+                                <button class="cc_mobile cc_outline" t-on-click="() => state.screen = 'list'">Voltar</button>
+                                <span t-attf-class="cc_avatar cc_avatar_{{c.id % 4}}" t-esc="c.initials"/>
+                                <div class="cc_grow">
+                                    <h2 t-esc="c.name"/>
+                                    <small>
+                                        <t t-esc="c.box.name"/> ·
+                                        <t t-if="c.kind === 'group'">Grupo</t><t t-else="">Individual</t>
+                                        · <t t-call="contact_center_ui.Stage"/>
+                                    </small>
+                                </div>
+                                <button class="cc_outline" t-att-disabled="state.busy" title="Somente para mim"
+                                        t-on-click="() => this.perform(c.archived ? 'unarchive' : 'archive')">
+                                    <i class="fa fa-archive" aria-hidden="true"/>
+                                    <t t-if="c.archived">Desarquivar</t><t t-else="">Arquivar</t>
+                                </button>
+                            </div>
+                            <div class="cc_line">
+                                <small class="cc_grow">
+                                    <t t-if="c.team.length">Participam: <t t-esc="c.team.join(', ')"/></t>
+                                    <t t-elif="c.resolved">Atendimento encerrado</t>
+                                    <t t-else="">Sem participante</t>
+                                </small>
+                                <t t-if="canPost">
+                                    <button class="cc_outline" t-att-disabled="state.busy" t-on-click="() => this.perform('leave')">Sair</button>
+                                    <button class="cc_outline" t-att-disabled="state.busy" t-on-click="() => this.openPicker('invite')">Convidar</button>
+                                    <button class="cc_outline" t-att-disabled="state.busy" t-on-click="() => this.openPicker('transfer')">Transferir</button>
+                                    <button class="cc_primary" t-att-disabled="state.busy" t-on-click="() => this.openPicker('resolve')">Resolver</button>
+                                </t>
+                                <button t-elif="!c.resolved" class="cc_primary" t-att-disabled="state.busy" t-on-click="() => this.perform('join')">Entrar</button>
+                            </div>
+                            <div class="cc_line">
+                                <t t-call="contact_center_ui.Labels"/>
+                                <button t-if="state.labels.length" t-on-click="() => this.openPicker('tag')">
+                                    <i class="fa fa-tags" aria-hidden="true"/> Marcadores
+                                </button>
+                            </div>
+                            <div t-if="state.picker" class="cc_line cc_picker">
+                                <t t-if="state.picker === 'tag'">
+                                    <button t-att-disabled="state.busy" t-foreach="state.labels" t-as="tag" t-key="tag.id"
+                                            t-att-aria-pressed="c.tag_ids.includes(tag.id) ? 'true' : 'false'" t-on-click="() => this.perform('tag', tag.id)">
+                                        <i t-if="c.tag_ids.includes(tag.id)" class="fa fa-check" aria-hidden="true"/>
+                                        <t t-esc="tag.name"/>
+                                    </button>
+                                </t>
+                                <t t-elif="state.picker === 'resolve'">
+                                    Encerrar para todos?
+                                    <button class="cc_primary" t-att-disabled="state.busy" t-on-click="() => this.perform('resolve')">Confirmar</button>
+                                </t>
+                                <t t-else="">
+                                    <t t-set="people" t-value="choices"/>
+                                    <strong t-if="!people.length">Ninguém disponível nesta caixa.</strong>
+                                    <strong t-elif="state.picker === 'transfer'">Sair e transferir para:</strong>
+                                    <strong t-else="">Convidar e continuar com:</strong>
+                                    <button t-att-disabled="state.busy" t-foreach="people" t-as="person" t-key="person.id" class="cc_outline"
+                                            t-on-click="() => this.perform(state.picker, person.id)" t-esc="person.name"/>
+                                </t>
+                                <button t-on-click="() => state.picker = ''">Cancelar</button>
+                            </div>
+                        </div>
+                        <div class="cc_thread" t-ref="thread" role="log" aria-label="Histórico">
+                            <button t-if="state.hasOlder" t-on-click="loadOlder" t-att-disabled="state.busy">Mensagens anteriores</button>
+                            <small t-if="!state.messages.length">Sem mensagens.</small>
+                            <div t-foreach="state.messages" t-as="msg" t-key="msg.id" t-attf-class="cc_bubble cc_{{msg.direction}}">
+                                <strong>
+                                    <t t-esc="msg.author"/>
+                                    <t t-if="msg.direction === 'note'"> · Nota interna</t>
+                                </strong>
+                                <div t-if="msg.revoked"><em>Mensagem apagada</em></div>
+                                <t t-else="">
+                                    <blockquote t-if="msg.quote" t-esc="msg.quote"/>
+                                    <div t-esc="msg.body"/>
+                                </t>
+                                <small>
+                                    <t t-if="msg.edited and !msg.revoked">Editada · </t>
+                                    <t t-esc="msg.stamp"/>
+                                    <t t-if="msg.direction === 'out' and !msg.revoked"> · <t t-esc="status[msg.state] || status.unknown"/></t>
+                                </small>
+                                <t t-if="live and !msg.revoked">
+                                    <button t-if="msg.can_check" t-att-disabled="state.busy" t-on-click="() => this.perform('check', msg.id)">Verificar envio</button>
+                                    <button t-if="msg.can_resume and msg.state === 'pending'" t-att-disabled="state.busy"
+                                            t-on-click="() => this.perform('resume', msg.id)">Retomar envio</button>
+                                    <button t-if="canPost and draft and !draft.note and msg.quotable" t-att-disabled="state.busy"
+                                            t-on-click="() => draft.replyTo = msg.id"><i class="fa fa-reply" aria-hidden="true"/> Citar</button>
+                                </t>
+                            </div>
+                        </div>
+                        <div class="cc_panel cc_composer">
+                            <div class="cc_line cc_spaced">
+                                <small t-if="c.box.mode === 'observe'">Somente notas internas</small>
+                                <div t-elif="canPost and draft" class="cc_segment">
+                                    <button t-att-aria-pressed="!draft.note ? 'true' : 'false'" t-att-disabled="state.busy || !!draft.body"
+                                            t-on-click="() => draft.note = false">Resposta</button>
+                                    <button t-att-aria-pressed="draft.note ? 'true' : 'false'" t-att-disabled="state.busy || !!draft.body || !!draft.replyTo"
+                                            t-on-click="() => draft.note = true">Nota interna</button>
+                                </div>
+                                <button t-att-disabled="state.busy" t-on-click="() => this.perform(c.unread ? 'read' : 'unread')">
+                                    <t t-if="c.unread">Marcar lida no Odoo</t><t t-else="">Marcar não lida</t>
+                                </button>
+                            </div>
+                            <t t-set="quoted" t-value="draft and draft.replyTo and state.messages.find(m => m.id === draft.replyTo)"/>
+                            <div t-if="live and canPost and draft and draft.replyTo" class="cc_line">
+                                <blockquote class="cc_grow cc_cut">
+                                    <t t-if="quoted and quoted.quotable and !quoted.revoked"><strong t-esc="quoted.author"/>: <t t-esc="quoted.body"/></t>
+                                    <t t-elif="quoted">Mensagem indisponível. Remova a citação.</t>
+                                    <t t-else="">Citando mensagem anterior</t>
+                                </blockquote>
+                                <button t-att-disabled="state.busy" t-on-click="() => draft.replyTo = false">Remover citação</button>
+                            </div>
+                            <div t-if="canPost and draft" class="cc_line">
+                                <textarea class="cc_grow" rows="2" t-model="draft.body" aria-label="Rascunho" t-att-disabled="state.busy"
+                                          t-att-placeholder="draft.note ? 'Somente para a equipe' : live ? 'Mensagem para o cliente' : 'Simulação sem envio real'"/>
+                                <button class="cc_primary" t-att-disabled="state.busy || !draft.body.trim() || !!(quoted and (quoted.revoked || !quoted.quotable))" t-on-click="submit">
+                                    <t t-if="draft.note">Anotar</t><t t-elif="live">Enviar pelo WhatsApp</t><t t-else="">Simular envio</t>
+                                </button>
+                            </div>
+                            <small t-elif="c.resolved">Uma nova mensagem do cliente reabre o atendimento.</small>
+                            <small t-else="">Entre para participar. Ler não inclui você no atendimento.</small>
+                        </div>
+                    </t>
+                </section>
+            </div>
+        </div>
+    </t>
+    <t t-name="contact_center_ui.Stage" owl="1">
+        <t t-if="row.resolved">Resolvida</t>
+        <t t-elif="row.member_ids.length">Em curso</t>
+        <t t-else="">Na fila</t>
+    </t>
+    <t t-name="contact_center_ui.Labels" owl="1">
+        <span t-foreach="row.labels" t-as="label" t-key="label.id" class="cc_chip">
+            <i t-attf-class="cc_swatch cc_color_{{label.color}}" aria-hidden="true"/>
+            <t t-esc="label.name"/>
+        </span>
+    </t>
+</templates>

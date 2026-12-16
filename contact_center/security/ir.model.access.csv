@@ -1,0 +1,8 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_inbox,cc.inbox,model_cc_inbox,group_agent,1,0,0,0
+access_box_admin,cc.inbox admin,model_cc_inbox,group_manager,1,1,1,0
+access_episode,cc.episode,model_cc_episode,group_agent,1,0,0,0
+access_label,cc.label,model_cc_label,group_agent,1,0,0,0
+access_label_admin,cc.label admin,model_cc_label,group_manager,1,1,1,0
+access_preference,cc.preference,model_cc_preference,group_agent,1,0,0,0
+access_cc_alias,cc.alias technical,model_cc_alias,base.group_system,1,0,0,0

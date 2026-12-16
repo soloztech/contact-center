@@ -1,0 +1,45 @@
+<odoo>
+    <record id="group_agent" model="res.groups">
+        <field name="name">Contact Center / Agent</field>
+        <field name="implied_ids" eval="[(4, ref('base.group_user'))]"/>
+    </record>
+    <record id="group_manager" model="res.groups">
+        <field name="name">Contact Center / Configuration</field>
+        <field name="implied_ids" eval="[(4, ref('base.group_user'))]"/>
+    </record>
+    <record id="rule_box" model="ir.rule">
+        <field name="name">Contact Center | box</field>
+        <field name="model_id" ref="model_cc_inbox"/>
+        <field name="domain_force">[('company_id','in',company_ids)] if user.has_group('contact_center.group_manager') else [('company_id','in',company_ids),('active','=',True),('user_ids','in',[user.id])]</field>
+    </record>
+    <record id="rule_episode" model="ir.rule">
+        <field name="name">Contact Center | episode</field>
+        <field name="model_id" ref="model_cc_episode"/>
+        <field name="domain_force">[('channel_id.cc_box_id.company_id','in',company_ids),('channel_id.cc_box_id.active','=',True),('channel_id.cc_box_id.user_ids','in',[user.id])]</field>
+    </record>
+    <record id="rule_pref" model="ir.rule">
+        <field name="name">Contact Center | pref</field>
+        <field name="model_id" ref="model_cc_preference"/>
+        <field name="domain_force">[('channel_id.cc_box_id.company_id','in',company_ids),('channel_id.cc_box_id.active','=',True),('channel_id.cc_box_id.user_ids','in',[user.id]),('user_id','=',user.id)]</field>
+    </record>
+    <record id="rule_label" model="ir.rule">
+        <field name="name">Contact Center | label</field>
+        <field name="model_id" ref="model_cc_label"/>
+        <field name="domain_force">[('company_id','in',company_ids)]</field>
+    </record>
+    <record id="rule_channel" model="ir.rule">
+        <field name="name">Contact Center | channel</field>
+        <field name="model_id" ref="mail.model_mail_channel"/>
+        <field name="domain_force">['|',('cc_box_id','=',False),'&amp;','&amp;',('cc_box_id.company_id','in',company_ids),('cc_box_id.active','=',True),('cc_box_id.user_ids','in',[user.id])] if user.has_group('contact_center.group_agent') else [('cc_box_id','=',False)]</field>
+    </record>
+    <record id="rule_member" model="ir.rule">
+        <field name="name">Contact Center | member</field>
+        <field name="model_id" ref="mail.model_mail_channel_member"/>
+        <field name="domain_force">['|',('channel_id.cc_box_id','=',False),'&amp;','&amp;',('channel_id.cc_box_id.company_id','in',company_ids),('channel_id.cc_box_id.active','=',True),('channel_id.cc_box_id.user_ids','in',[user.id])] if user.has_group('contact_center.group_agent') else [('channel_id.cc_box_id','=',False)]</field>
+    </record>
+    <record id="rule_message" model="ir.rule">
+        <field name="name">Contact Center | message</field>
+        <field name="model_id" ref="mail.model_mail_message"/>
+        <field name="domain_force">['|',('cc_channel_id','=',False),'&amp;','&amp;',('cc_channel_id.cc_box_id.company_id','in',company_ids),('cc_channel_id.cc_box_id.active','=',True),('cc_channel_id.cc_box_id.user_ids','in',[user.id])] if user.has_group('contact_center.group_agent') else [('cc_channel_id','=',False)]</field>
+    </record>
+</odoo>

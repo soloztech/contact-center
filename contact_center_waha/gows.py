@@ -1,0 +1,139 @@
+# License AGPL-3.0-or-later
+"""Direct text only. No address is inferred from a name, and no HTTP calls are made."""
+
+import hmac
+import json
+import re
+from datetime import datetime, timezone
+
+
+def jid(raw):
+    match = isinstance(raw, str) and re.fullmatch(
+        r"([0-9]{1,32})(?::[0-9]+)?@(c\.us|s\.whatsapp\.net|lid)", raw
+    )
+    if not match:
+        raise ValueError("Invalid direct address")
+    return ("lid:" if match[2] == "lid" else "pn:") + match[1]
+
+
+ACK = {-1: "failed", 0: "accepted", 1: "sent", 2: "delivered", 3: "read", 4: "played"}
+EVENTS = ("message.any", "message.ack", "message.edited", "message.revoked")
+
+
+def native(value):
+    if (
+        not isinstance(value, str)
+        or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,200}", value)
+        or value in (".", "..")
+    ):
+        raise ValueError("Invalid message ID")
+    return value
+
+
+def sent_id(value):
+    direction, address, ref = value.split("_", 2)
+    if direction != "true":
+        raise ValueError("Not an outgoing message")
+    return jid(address), native(ref)
+
+
+def peer_prefix(owner):
+    return "whatsapp:" + jid(owner) + ":"
+
+
+def ack_state(value):
+    return ACK.get(value, "unknown") if type(value) is int else "unknown"
+
+
+def decode(raw, headers, key, session, owner):
+    sig = headers.get("X-Webhook-Hmac", "")
+    if not key or headers.get("X-Webhook-Hmac-Algorithm") != "sha512" or not sig.isascii():
+        raise PermissionError
+    if not hmac.compare_digest(hmac.digest(key, raw, "sha512").hex(), sig):
+        raise PermissionError
+    event = json.loads(raw)
+    if event["session"] != session or event["engine"] != "GOWS":
+        raise PermissionError
+    action = event["event"]
+    if action not in EVENTS:
+        return None
+    me = event["me"]
+    if jid(me["id"]) != jid(owner):
+        raise PermissionError
+    own = {jid(me[k]) for k in ("id", "lid") if me.get(k)}
+    prefix = peer_prefix(owner)
+    p = event["payload"]
+    data = p["after"] if action == "message.revoked" else p
+    receipt = action == "message.ack"
+    if receipt and data.get("fromMe") is False:
+        return None
+    info = data["_data"] if receipt else data["_data"]["Info"]
+    if info["IsGroup"] is not False or info["Chat"].endswith(
+        ("@g.us", "@broadcast", "@newsletter")
+    ):
+        return None
+    remote = jid(info["Chat"])
+    out = data["fromMe"]
+    if not isinstance(out, bool) or jid(data["from"]) != remote or remote in own:
+        raise ValueError("Inconsistent peer")
+    if receipt:
+        peer, ref = sent_id(data["id"])
+        # GOWS reverses the sender flag, and emits one webhook per item in the batch.
+        if (
+            peer != remote
+            or info["IsFromMe"] is not False
+            or not isinstance(info["MessageIDs"], list)
+            or ref not in info["MessageIDs"]
+        ):
+            raise ValueError("Inconsistent receipt")
+        return dict(
+            action=action,
+            remote=prefix + remote,
+            native_id=ref,
+            direction="out",
+            state=ack_state(data.get("ack")),
+        )
+    if out is not info["IsFromMe"]:
+        raise ValueError("Inconsistent direction")
+    alt = info.get("RecipientAlt" if out else "SenderAlt")
+    keys = {remote, jid(alt)} if alt else {remote}
+    if not out and jid(info["Sender"]) not in keys:
+        raise ValueError("Unrelated sender")
+    if own & keys or len({k.split(":")[0] for k in keys}) != len(keys):
+        raise ValueError("Unconfirmed addresses")
+    stamp = int(data["timestamp"])
+    if stamp <= 0 or stamp > int(event["timestamp"]) // 1000 + 300:
+        raise ValueError("Invalid date")
+    date = datetime.fromtimestamp(stamp, timezone.utc).replace(tzinfo=None)
+    target = {"message.revoked": "revokedMessageId", "message.edited": "editedMessageId"}.get(
+        action
+    )
+    ref = native(p[target] if target else info["ID"])
+    values = dict(
+        action=action,
+        remote=prefix + remote,
+        aliases=[prefix + k for k in keys - {remote}],
+        native_id=ref,
+        direction="out" if out else "in",
+        occurred_at=date,
+    )
+    if action == "message.revoked":
+        return values
+    body = data.get("body")
+    if data.get("hasMedia") or not isinstance(body, str) or not body.strip():
+        return None
+    if len(body) > 65536 or "\x00" in body:
+        raise ValueError("Invalid body")
+    values["text"] = body
+    if action == "message.edited":
+        return values
+    name = info.get("PushName") if not out else None
+    values["name"] = (
+        name[:120] if isinstance(name, str) and name.strip() else "WhatsApp " + remote[-4:]
+    )
+    if out:
+        values["state"] = ack_state(data.get("ack")) if data.get("ack") is not None else "accepted"
+    reply = (data.get("replyTo") or {}).get("id")
+    if isinstance(reply, str) and len(reply) <= 200:
+        values["quote"] = reply
+    return values

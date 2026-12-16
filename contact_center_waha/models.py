@@ -1,0 +1,151 @@
+# License AGPL-3.0-or-later
+import os
+import re
+import uuid
+from urllib.parse import urlsplit
+
+from odoo import _, api, fields, models
+from odoo.exceptions import ValidationError
+
+from .gows import decode, jid
+from .transport import Client, Unconfirmed
+
+
+class Server(models.Model):
+    _name = "cc.waha.server"
+    _description = "WAHA server"
+
+    name = fields.Char(required=True)
+    url = fields.Char(required=True, help="Server origin only, without credentials.")
+    company_id = fields.Many2one(
+        "res.company", required=True, default=lambda self: self.env.company
+    )
+
+    @api.constrains("url")
+    def _check_url(self):
+        for record in self:
+            url = urlsplit(record.url)
+            if (
+                url.scheme != "https"
+                or not url.hostname
+                or url.username is not None
+                or url.query
+                or url.fragment
+                or url.path not in ("", "/")
+            ):
+                raise ValidationError(_("Use an HTTPS origin without credentials or parameters."))
+
+    def write(self, vals):
+        if "company_id" in vals and any(s.company_id.id != vals["company_id"] for s in self):
+            raise ValidationError(_("Register a separate server for this company."))
+        if "url" in vals and self.env["cc.waha.connection"].sudo().search_count(
+            [("server_id", "in", self.ids), ("enabled", "=", True)]
+        ):
+            raise ValidationError(_("Disable connected sessions before changing the server URL."))
+        return super().write(vals)
+
+
+class Connection(models.Model):
+    _name = "cc.waha.connection"
+    _description = "WAHA direct text connection"
+    _rec_name = "session"
+    _check_company_auto = True
+
+    def _default_server(self):
+        servers = self.env["cc.waha.server"].search(
+            [("company_id", "=", self.env.company.id)], limit=2
+        )
+        return servers.id if len(servers) == 1 else False
+
+    company_id = fields.Many2one(
+        "res.company", required=True, default=lambda self: self.env.company
+    )
+    box_id = fields.Many2one("cc.inbox", required=True, check_company=True, ondelete="restrict")
+    server_id = fields.Many2one(
+        "cc.waha.server",
+        required=True,
+        check_company=True,
+        ondelete="restrict",
+        default=_default_server,
+    )
+    session = fields.Char(required=True, copy=False)
+    owner = fields.Char(required=True, copy=False, help="Expected WhatsApp account JID (phone).")
+    enabled = fields.Boolean(default=False, copy=False)
+    allow_send = fields.Boolean(string="Allow WhatsApp delivery", copy=False, default=False)
+    generation = fields.Char(
+        default=lambda self: uuid.uuid4().hex, required=True, readonly=True, copy=False
+    )
+    route_id = fields.Char(
+        default=lambda self: uuid.uuid4().hex, copy=False, required=True, readonly=True
+    )
+    webhook_path = fields.Char(compute="_paths")
+    secret_ref = fields.Char(compute="_paths")
+
+    api_ref = fields.Char(compute="_paths")
+    origin_ref = fields.Char(compute="_paths")
+
+    _sql_constraints = [
+        ("unique_session", "unique(server_id,session)", "Session already registered."),
+        ("unique_route", "unique(route_id)", "Duplicate webhook route."),
+        ("unique_box", "unique(box_id)", "Only one WAHA connection per inbox in this version."),
+    ]
+
+    @api.depends("route_id")
+    def _paths(self):
+        for record in self:
+            record.webhook_path = "/contact-center/waha/" + (record.route_id or "")
+            record.api_ref = "CC_WAHA_API_KEY_" + (record.route_id or "").upper()
+            record.origin_ref = "CC_WAHA_URL_" + (record.route_id or "").upper()
+            record.secret_ref = "CC_WAHA_HMAC_" + (record.route_id or "").upper()
+
+    @api.constrains("owner", "session", "route_id")
+    def _check_settings(self):
+        for conn in self:
+            try:
+                valid = jid(conn.owner).startswith("pn:") and re.fullmatch(
+                    r"[a-f0-9]{32}", conn.route_id
+                )
+            except ValueError:
+                valid = False
+            if not valid or not re.fullmatch(r"[A-Za-z0-9_-]{1,96}", conn.session):
+                raise ValidationError(_("Invalid session or expected account."))
+
+    def write(self, vals):
+        if {"generation", "route_id", "box_id", "owner", "company_id"} & vals.keys():
+            raise ValidationError(_("The account, company, route and inbox cannot be reassigned."))
+        if {"server_id", "session"} & vals.keys() and any(c.enabled for c in self):
+            raise ValidationError(_("Disable observation before changing the session."))
+        if {"server_id", "session", "enabled", "allow_send"} & vals.keys():
+            vals = dict(vals, generation=uuid.uuid4().hex)
+            if "enabled" in vals and not vals["enabled"]:
+                vals["allow_send"] = False
+        result = super().write(vals)
+        if "generation" in vals:
+            self.env["mail.message"].sudo().search(
+                [("cc_waha_id", "in", self.ids), ("cc_state", "=", "pending")]
+            ).write({"cc_state": "failed"})
+            self.sudo().box_id._notify_agents()
+        return result
+
+    @api.constrains("allow_send", "enabled")
+    def _check_sending(self):
+        if any(c.allow_send and not c.enabled for c in self):
+            raise ValidationError(_("Enable event reception before sending."))
+
+    def _client(self):
+        self.ensure_one()
+        origin = self.server_id.url.rstrip("/")
+        key = os.getenv(self.api_ref)
+        if not key or os.getenv(self.origin_ref) != origin or not os.getenv(self.secret_ref):
+            raise Unconfirmed()
+        return Client(origin, self.session, self.owner, key)
+
+    def _ingest(self, raw, headers):
+        self.ensure_one()
+        if not self.env.su or not self.enabled or not self.box_id.active:
+            raise PermissionError
+        secret = os.getenv(self.secret_ref, "").encode()
+        values = decode(raw, headers, secret, self.session, self.owner)
+        if values:
+            return self._apply_event(values)
+        return False

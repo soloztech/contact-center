@@ -1,0 +1,271 @@
+# License AGPL-3.0-or-later
+from odoo.exceptions import AccessError, UserError, ValidationError
+from odoo.tests.common import TransactionCase, new_test_user
+
+from ..inbox import CHANNEL
+
+
+class TestInbox(TransactionCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.a, cls.b, cls.c, cls.outside = [
+            new_test_user(cls.env, login="cc_" + login, groups="contact_center.group_agent")
+            for login in ("alpha", "beta", "gamma", "outside")
+        ]
+        cls.config = new_test_user(cls.env, login="cc_admin", groups="contact_center.group_manager")
+        cls.box = (
+            cls.env["cc.inbox"]
+            .sudo()
+            .create({"name": "Support", "user_ids": [(6, 0, (cls.a | cls.b | cls.c).ids)]})
+        )
+        cls.first = cls.box._receive("visitor", "Visitor", "Help", "id1")
+        cls.ch = cls.first.cc_channel_id
+        cls.episode = cls.ch.cc_episode_id
+
+    def act(self, user, operation, value=False):
+        return self.box.with_user(user).perform(self.ch.id, operation, value)
+
+    def row(self, user):
+        rows = self.box.with_user(user).get_panel()["conversations"]
+        return next(row for row in rows if row["id"] == self.ch.id)
+
+    def test_participation(self):
+        self.assertFalse(self.first.author_id)
+        self.assertEqual(self.first.author_guest_id, self.ch.cc_guest_id)
+        self.assertFalse(self.ch.channel_member_ids.guest_id)
+        self.assertEqual(self.first.subtype_id, self.env.ref("mail.mt_comment"))
+        self.assertFalse(self.row(self.b)["member_ids"])
+        with self.assertRaises(AccessError):
+            self.act(self.a, "send", "not joined")
+        self.act(self.a, "join")
+        self.act(self.a, "join")
+        self.act(self.a, "invite", self.b.id)
+        self.act(self.a, "invite", self.b.id)
+        self.act(self.b, "send", "Second participant")
+        self.assertEqual(self.ch.cc_latest_id.author_id, self.b.partner_id)
+        self.assertCountEqual(self.row(self.c)["member_ids"], [self.a.id, self.b.id])
+        self.act(self.a, "send", "Hello")
+        msg = self.ch.cc_latest_id
+        self.assertEqual(msg.author_id, self.a.partner_id)
+        self.assertEqual(msg.cc_state, "simulated")
+        self.act(self.a, "transfer", self.c.id)
+        self.assertCountEqual(self.row(self.a)["member_ids"], [self.b.id, self.c.id])
+        self.assertTrue(msg.with_user(self.a).read(["body"]))
+        for op in ("send", "note", "invite", "resolve", "transfer"):
+            with self.assertRaises(AccessError):
+                self.act(self.a, op, "no")
+        self.act(self.a, "join")
+        self.act(self.a, "send", "Back again")
+        self.act(self.a, "leave")
+        self.act(self.b, "leave")
+        self.act(self.c, "leave")
+        self.assertFalse(self.row(self.b)["member_ids"])
+        self.assertEqual(self.ch.cc_episode_id, self.episode)
+
+    def test_revocation_and_documents(self):
+        self.act(self.a, "join")
+        self.act(self.b, "join")
+        self.act(self.a, "send", "mine")
+        authored = self.ch.cc_latest_id
+        file = (
+            self.env["ir.attachment"]
+            .sudo()
+            .create(
+                {
+                    "name": "fixture.txt",
+                    "raw": b"fixture",
+                    "res_model": CHANNEL,
+                    "res_id": self.ch.id,
+                }
+            )
+        )
+        self.assertTrue(file.with_user(self.a).read(["datas"]))
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            file.with_user(self.a).generate_access_token()
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            file.sudo().write({"public": True})
+        self.assertFalse(file.access_token)
+        self.box.write({"user_ids": [(3, self.a.id)]})
+        self.assertFalse(self.box.with_user(self.a).get_panel()["conversations"])
+        for user in (self.a, self.outside, self.config):
+            for record in (self.ch, self.first, authored, self.episode, file):
+                with self.subTest(user=user.login, model=record._name, rid=record.id):
+                    target = record.with_user(user)
+                    with self.assertRaises(AccessError):
+                        target.read(["datas" if record == file else "create_date"])
+                    if record != self.episode or user != self.config:
+                        self.assertFalse(target.search([("id", "=", record.id)]))
+            with self.assertRaises(AccessError):
+                self.box.with_user(user).get_messages(self.ch.id)
+            with self.assertRaises(AccessError):
+                self.act(user, "join")
+        with self.assertRaises(AccessError):
+            authored.with_user(self.a).export_data(["body"])
+        self.assertTrue(file.with_user(self.b).read(["datas"]))
+        self.assertNotIn(self.a.partner_id, self.ch.channel_member_ids.partner_id)
+        self.assertEqual(self.row(self.b)["member_ids"], [self.b.id])
+
+    def test_inactive_transfer(self):
+        self.act(self.a, "join")
+        self.b.sudo().write({"active": False})
+        with self.assertRaises(AccessError):
+            self.act(self.a, "transfer", self.b.id)
+        self.assertEqual(self.row(self.c)["member_ids"], [self.a.id])
+
+    def test_no_bypass(self):
+        self.act(self.a, "join")
+        with self.assertRaises(AccessError):
+            self.act(self.a, "invite", self.outside.id)
+        with self.assertRaises(AccessError):
+            self.ch.with_user(self.a).add_members(partner_ids=self.outside.partner_id.ids)
+        with self.assertRaises(AccessError):
+            self.ch.with_user(self.a).message_post(body="outside")
+        with self.assertRaises(AccessError):
+            self.first.with_user(self.a).write({"body": "edit"})
+        with self.assertRaises(AccessError):
+            self.ch.with_user(self.a).write({"cc_box_id": False})
+        with self.assertRaises(AccessError):
+            self.env["mail.message"].with_user(self.a).create(
+                {"model": CHANNEL, "res_id": self.ch.id, "body": "other"}
+            )
+        with self.assertRaises(AccessError):
+            self.box.with_user(self.a).write({"name": "other"})
+        with self.assertRaises(AccessError):
+            self.box.with_user(self.config).get_panel()
+        self.assertTrue(self.box.with_user(self.config).read(["name"]))
+
+    def test_control_channel(self):
+        channel = self.env[CHANNEL].with_user(self.a).create({"name": "Ordinary channel"})
+        msg = channel.message_post(body="Internal control", message_type="comment")
+        self.assertFalse(msg.cc_channel_id)
+        self.assertTrue(msg.with_user(self.a).read(["body"]))
+
+    def test_local_state(self):
+        tag = self.env["cc.label"].sudo().create({"name": "Support"})
+        self.act(self.a, "read")
+        self.act(self.a, "archive")
+        self.act(self.a, "tag", tag.id)
+        self.assertTrue(self.row(self.a)["archived"])
+        self.assertFalse(self.row(self.a)["unread"])
+        self.assertTrue(self.row(self.b)["unread"])
+        self.assertFalse(self.row(self.b)["archived"])
+        self.assertIn(tag.id, self.row(self.b)["tag_ids"])
+        self.act(self.b, "join")
+        self.act(self.b, "note", "<i>not HTML</i>")
+        note = (
+            self.env["mail.message"]
+            .sudo()
+            .search([("cc_channel_id", "=", self.ch.id), ("cc_direction", "=", "note")])
+        )
+        self.assertEqual(note.subtype_id, self.env.ref("mail.mt_note"))
+        self.assertTrue(note.is_internal)
+        self.assertTrue(self.ch.cc_due)
+        self.assertFalse(self.episode.last_agent_id)
+        self.assertFalse(note.notification_ids)
+        self.assertIn("&lt;i&gt;", note.body)
+        self.box._receive("visitor", "", "Next", "id2")
+        self.assertFalse(self.row(self.a)["archived"])
+
+    def test_reopen_once(self):
+        self.act(self.a, "join")
+        self.act(self.a, "send", "done")
+        self.act(self.a, "resolve")
+        self.assertTrue(self.row(self.a)["resolved"])
+        with self.assertRaises(UserError):
+            self.act(self.b, "join")
+        self.assertEqual(self.box._receive("visitor", "", "Help", "id1"), self.first)
+        self.box._receive("visitor", "", "Echo", "id2", "out")
+        self.assertFalse(self.ch.cc_episode_id)
+        msg = self.box._receive("visitor", "", "New", "id3")
+        again = self.box._receive("visitor", "", "Further", "id4")
+        self.assertEqual(msg.cc_episode_id, again.cc_episode_id)
+        self.assertNotEqual(self.episode, msg.cc_episode_id)
+        self.assertTrue(self.row(self.a)["preferred"])
+        self.assertFalse(self.row(self.a)["member_ids"])
+        self.act(self.b, "join")
+        self.assertFalse(self.row(self.a)["preferred"])
+
+    def test_reopen_inactive(self):
+        self.act(self.a, "join")
+        self.act(self.a, "send", "done")
+        self.act(self.a, "resolve")
+        self.a.sudo().write({"active": False})
+        self.box._receive("visitor", "", "Fresh", "id2")
+        self.assertFalse(self.ch.cc_episode_id.preferred_id)
+        self.assertFalse(self.row(self.b)["member_ids"])
+
+    def test_reopen_removed(self):
+        self.act(self.a, "join")
+        self.act(self.a, "send", "done")
+        self.act(self.a, "resolve")
+        self.box.write({"user_ids": [(3, self.a.id)]})
+        self.box._receive("visitor", "", "Fresh", "id3")
+        self.assertFalse(self.ch.cc_episode_id.preferred_id)
+
+    def test_other_company(self):
+        other = self.env["res.company"].sudo().create({"name": "Other"})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.env["cc.inbox"].sudo().create(
+                {"name": "Foreign", "company_id": other.id, "user_ids": [(4, self.a.id)]}
+            )
+        box = self.env["cc.inbox"].sudo().create({"name": "Foreign", "company_id": other.id})
+        msg = box._receive("visitor", "Other", "Another", "id1")
+        self.assertNotEqual(msg.cc_channel_id, self.ch)
+        with self.assertRaises(AccessError):
+            msg.with_user(self.a).read(["body"])
+
+    def test_invoice_is_separate(self):
+        if "account.move" not in self.env:
+            self.skipTest("Install account to exercise the document boundary")
+        clerk = new_test_user(self.env, login="cc_billing", groups="account.group_account_invoice")
+        journal = (
+            self.env["account.journal"]
+            .sudo()
+            .create({"name": "Test sales", "code": "CCINV", "type": "sale"})
+        )
+        invoice = (
+            self.env["account.move"]
+            .sudo()
+            .create(
+                {
+                    "move_type": "out_invoice",
+                    "journal_id": journal.id,
+                    "partner_id": self.a.partner_id.id,
+                }
+            )
+        )
+        file = (
+            self.env["ir.attachment"]
+            .sudo()
+            .create(
+                {
+                    "name": "invoice.txt",
+                    "raw": b"fixture",
+                    "res_model": "account.move",
+                    "res_id": invoice.id,
+                }
+            )
+        )
+        self.act(self.a, "join")
+        self.assertTrue(self.first.with_user(self.a).read(["body"]))
+        self.assertTrue(invoice.with_user(clerk).read(["name"]))
+        self.assertTrue(file.with_user(clerk).read(["datas"]))
+        for record, user, field in [
+            (self.ch, clerk, "name"),
+            (self.first, clerk, "body"),
+            (invoice, self.a, "name"),
+            (file, self.a, "datas"),
+        ]:
+            with self.assertRaises(AccessError):
+                record.with_user(user).read([field])
+
+    def test_history_pagination(self):
+        for i in range(50):
+            self.box._receive("visitor", "", "Next", "page-%s" % i)
+        inbox = self.box.with_user(self.a)
+        last = inbox.get_messages(self.ch.id)
+        self.assertEqual(len(last), 50)
+        self.assertEqual(
+            [m["id"] for m in inbox.get_messages(self.ch.id, last[0]["id"])], [self.first.id]
+        )

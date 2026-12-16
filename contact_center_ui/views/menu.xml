@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="action_inbox" model="ir.actions.client">
+        <field name="name">Atendimento</field>
+        <field name="tag">contact_center_ui.inbox</field>
+    </record>
+    <menuitem id="menu_root" name="Contact Center" sequence="45"
+              groups="contact_center.group_agent" action="action_inbox"/>
+</odoo>

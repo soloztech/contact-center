@@ -1,0 +1,30 @@
+<odoo>
+    <record id="inbox_form" model="ir.ui.view">
+        <field name="name">cc.inbox.form</field>
+        <field name="model">cc.inbox</field>
+        <field name="arch" type="xml">
+            <form><sheet>
+                <div class="alert alert-info" role="alert">Sem conector, as respostas são simuladas. Confira o modo da caixa antes de responder.</div>
+                <group>
+                    <field name="name"/>
+                    <field name="company_id"/>
+                    <field name="active"/>
+                    <field name="user_ids" widget="many2many_tags" options="{'no_create': True}"/>
+                </group>
+            </sheet></form>
+        </field>
+    </record>
+    <record id="boxes" model="ir.actions.act_window">
+        <field name="name">Caixas</field>
+        <field name="res_model">cc.inbox</field>
+        <field name="view_mode">tree,form</field>
+    </record>
+    <record id="labels" model="ir.actions.act_window">
+        <field name="name">Marcadores</field>
+        <field name="res_model">cc.label</field>
+        <field name="view_mode">tree,form</field>
+    </record>
+    <menuitem id="admin_root" name="Configuração de atendimento" sequence="49" groups="group_manager"/>
+    <menuitem id="menu_boxes" action="boxes" parent="admin_root"/>
+    <menuitem id="menu_labels" action="labels" parent="admin_root"/>
+</odoo>

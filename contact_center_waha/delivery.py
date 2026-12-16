@@ -1,0 +1,276 @@
+# License AGPL-3.0-or-later
+import logging
+import re
+from html import unescape
+
+from odoo import SUPERUSER_ID, _, api, fields, models
+from odoo.addons.contact_center.inbox import CHANNEL
+from odoo.exceptions import AccessError, UserError, ValidationError
+
+from .gows import peer_prefix
+from .transport import Unconfirmed
+
+_logger = logging.getLogger(__name__)
+
+
+class Inbox(models.Model):
+    _inherit = "cc.inbox"
+
+    def _connections(self):
+        return self.env["cc.waha.connection"].sudo().search([("box_id", "in", self.ids)])
+
+    def _delivery_modes(self):
+        modes = super()._delivery_modes()
+        for conn in self._connections():
+            modes[conn.box_id.id] = "live" if conn.enabled and conn.allow_send else "observe"
+        return modes
+
+    def _send_text(self, ch, value):
+        conn = self._connections()
+        if not conn:
+            return super()._send_text(ch, value)
+        if not conn.enabled or not conn.allow_send or not isinstance(value, dict):
+            raise UserError(_("Delivery mode changed or disabled. Refresh the inbox."))
+        text, key = value.get("text"), value.get("key")
+        self._validate_text(text)
+        if not isinstance(key, str) or not re.fullmatch("[0-9a-f]{32}", key):
+            raise ValidationError(_("Invalid request identifier."))
+        Msg = self.env["mail.message"].sudo()
+        previous = Msg.search(
+            [("cc_sender_id", "=", self.env.uid), ("cc_send_key", "=", key)], limit=1
+        )
+        reply = value.get("reply_to") or False
+        if previous:
+            if (
+                previous.cc_channel_id.id != ch.id
+                or previous.cc_quote_id.id != reply
+                or previous._plain() != text
+            ):
+                raise ValidationError(_("Request identifier already used."))
+            return
+        if reply:
+            parent = Msg.search(
+                [
+                    ("id", "=", int(reply)),
+                    ("cc_channel_id", "=", ch.id),
+                    ("cc_external_id", "!=", False),
+                    ("cc_revoked", "=", False),
+                    ("cc_direction", "!=", "note"),
+                ],
+                limit=1,
+            )
+            if not parent or parent.cc_state in ("pending", "uncertain", "failed"):
+                raise AccessError(_("This message cannot be quoted."))
+            reply = parent.id
+        if not conn._addresses(ch):
+            raise UserError(_("No confirmed address for this account."))
+        msg = ch.sudo()._cc_add(text, "out", self.env.user.partner_id.id)
+        msg.write(
+            {
+                "cc_sender_id": self.env.uid,
+                "cc_state": "pending",
+                "cc_waha_id": conn.id,
+                "cc_send_key": key,
+                "cc_generation": conn.generation,
+                "cc_quote_id": reply or False,
+            }
+        )
+        if msg._plain() != text:
+            raise ValidationError(_("Cannot send modified text. Check the message formatting."))
+        ch.sudo().cc_latest_id = msg
+        msg._after_commit()
+
+    def _delivery_action(self, ch, action, message_id):
+        msg = (
+            self.env["mail.message"]
+            .sudo()
+            .search([("cc_channel_id", "=", ch.id), ("id", "=", message_id)], limit=1)
+        )
+        if not msg or msg.cc_sender_id.id != self.env.uid or not msg._allowed(action == "check"):
+            raise AccessError(_("This operation is not available."))
+        msg._after_commit(check=action == "check")
+
+    def write(self, vals):
+        result = super().write(vals)
+        if {"user_ids", "active"} & vals.keys():
+            for box in self.sudo():
+                self.env["mail.message"].sudo().search(
+                    [
+                        ("cc_channel_id.cc_box_id", "=", box.id),
+                        ("cc_state", "=", "pending"),
+                        ("cc_sender_id", "not in", box.user_ids.ids if box.active else []),
+                    ]
+                ).write({"cc_state": "failed"})
+        return result
+
+
+class Channel(models.Model):
+    _inherit = CHANNEL
+
+    def write(self, vals):
+        if "cc_episode_id" in vals and not vals["cc_episode_id"] and self.env.su:
+            self.env["mail.message"].sudo().search(
+                [
+                    ("cc_channel_id", "in", self.ids),
+                    ("cc_state", "=", "pending"),
+                    ("cc_sender_id", "!=", False),
+                ]
+            ).write({"cc_state": "failed"})
+        return super().write(vals)
+
+    def _cc_leave(self, uid):
+        super()._cc_leave(uid)
+        self.env["mail.message"].sudo().search(
+            [
+                ("cc_channel_id", "=", self.id),
+                ("cc_sender_id", "=", uid),
+                ("cc_state", "=", "pending"),
+            ]
+        ).write({"cc_state": "failed"})
+
+
+class Message(models.Model):
+    _inherit = "mail.message"
+
+    cc_sender_id = fields.Many2one("res.users", copy=False, groups="base.group_system")
+    cc_send_key = fields.Char(copy=False, groups="base.group_system")
+    cc_waha_id = fields.Many2one(
+        "cc.waha.connection", copy=False, groups="base.group_system", ondelete="restrict"
+    )
+    cc_generation = fields.Char(copy=False, groups="base.group_system")
+
+    def init(self):
+        super().init()
+        self.env.cr.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS cc_send_once "
+            "ON mail_message(cc_sender_id,cc_send_key) WHERE cc_send_key IS NOT NULL"
+        )
+
+    def _plain(self):
+        # Only our own escaped plaintext is outbound, never arbitrary HTML from Discuss.
+        body = str(self.body or "")
+        return unescape(body[3:-4] if body.startswith("<p>") and body.endswith("</p>") else body)
+
+    def _cc_controls(self):
+        msg = self.sudo()
+        mine = (
+            msg.cc_sender_id.id == self.env.uid
+            and msg.cc_channel_id.cc_episode_id
+            and not msg.cc_revoked
+            and msg.cc_generation == msg.cc_waha_id.generation
+        )
+        return dict(
+            quotable=bool(
+                msg.cc_external_id
+                and not msg.cc_revoked
+                and msg.cc_state not in ("pending", "uncertain", "failed")
+            ),
+            can_check=bool(mine and msg.cc_state in ("accepted", "uncertain", "unknown", "sent")),
+            can_resume=bool(
+                mine
+                and msg.cc_state == "pending"
+                and not msg.cc_external_id
+                and not msg.cc_quote_id.cc_revoked
+            ),
+        )
+
+    def _allowed(self, check):
+        self.ensure_one()
+        if not self.env.su or self.cc_revoked or self.cc_direction != "out":
+            return False
+        conn = self.cc_waha_id
+        ch = self.cc_channel_id
+        box = ch.cc_box_id
+        author = self.cc_sender_id
+        if not (
+            conn
+            and conn.enabled
+            and conn.allow_send
+            and conn.generation == self.cc_generation
+            and box
+            and box.active
+            and conn.box_id == box
+            and author
+            and author.partner_id == self.author_id
+            and author in ch._cc_active(box._eligible())
+            and ch.cc_episode_id
+            and (check or ch.cc_episode_id == self.cc_episode_id)
+        ):
+            return False
+        if check:
+            return bool(
+                self.cc_external_id
+                and self.cc_state in ("accepted", "uncertain", "unknown", "sent")
+            )
+        return (
+            self.cc_state == "pending"
+            and not self.cc_external_id
+            and not self.cc_quote_id.cc_revoked
+        )
+
+    def _after_commit(self, check=False):
+        # Never capture an open cursor or run the POST in a retryable ERP transaction.
+        registry, mid = self.env.registry, self.id
+        self.env.cr.postcommit.add(lambda: _dispatch(registry, mid, check))
+
+    def _reserve(self, client, ref, check):
+        """This transaction ends before calling sendText."""
+        self.cc_channel_id._cc_lock(change=True)
+        if not self._allowed(check) or self.cc_waha_id._client() != client:
+            return
+        conn = self.cc_waha_id
+        prefix = peer_prefix(conn.owner)
+        peers = [a[len(prefix) :] for a in conn._addresses(self.cc_channel_id)]
+        if not peers:
+            return
+        address = next((k for k in peers if k.startswith("pn:")), peers[0])
+        kind, number = address.split(":")
+        chat = number + ("@c.us" if kind == "pn" else "@lid")
+        payload = {"session": conn.session, "chatId": chat, "id": ref}
+        if not check:
+            parent = self.cc_quote_id
+            if parent:
+                if parent.cc_channel_id != self.cc_channel_id or not parent.cc_external_id:
+                    return
+                payload["reply_to"] = "{}_{}_{}".format(
+                    "true" if parent.cc_direction == "out" else "false", chat, parent.cc_external_id
+                )
+            payload.update(text=self._plain(), linkPreview=False)
+            # From this point recovery can only query, never automatically resend.
+            self.write({"cc_external_id": ref, "cc_state": "uncertain"})
+            self.cc_channel_id.cc_box_id._notify_agents()
+        return payload, peers
+
+
+def _dispatch(registry, mid, check):
+    def record(cr):
+        return api.Environment(cr, SUPERUSER_ID, {})["mail.message"].browse(mid).exists()
+
+    try:
+        with registry.cursor() as cr:
+            msg = record(cr)
+            if not msg or not msg._allowed(check):
+                return
+            client = msg.cc_waha_id._client()
+            ref = msg.cc_external_id
+        client.verify()
+        if not check:
+            ref = client.new_id()
+        with registry.cursor() as cr:
+            msg = record(cr)
+            reserved = msg and msg._reserve(client, ref, check)
+        if not reserved:
+            return
+        payload, peers = reserved
+        state = client.deliver(payload, peers, check)
+        with registry.cursor() as cr:
+            msg = record(cr)
+            if msg and msg.cc_external_id == ref:
+                msg.cc_channel_id._cc_lock(change=True)
+                msg._cc_progress(state)
+    except (Unconfirmed, ValueError, TypeError, AttributeError):
+        _logger.warning("Delivery not confirmed for local message %s", mid)
+    except Exception as error:
+        # A callback failure must not roll back the original operation or leak
+        # credentials, the phone, HTTP response or message body into logs.
+        _logger.error("Delivery interrupted for local message %s (%s)", mid, type(error).__name__)
