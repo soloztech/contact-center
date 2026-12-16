@@ -16,11 +16,11 @@
                 <div class="alert alert-info" role="alert">GOWS · message.any, message.ack, message.edited e message.revoked. Configure os segredos fora do Odoo. Habilitar o envio permite mensagens reais aos clientes desta caixa.</div>
                 <group>
                     <field name="id" invisible="1"/>
-                    <field name="company_id" attrs="{'readonly':[('id','!=',False)]}"/>
-                    <field name="box_id" attrs="{'readonly':[('id','!=',False)]}"/>
+                    <field name="company_id" readonly="id"/>
+                    <field name="box_id" readonly="id"/>
                     <field name="server_id"/>
                     <field name="session"/>
-                    <field name="owner" attrs="{'readonly':[('id','!=',False)]}"/>
+                    <field name="owner" readonly="id"/>
                     <field name="webhook_path"/>
                     <field name="secret_ref"/>
                     <field name="origin_ref" string="Variável da URL autorizada"/>
@@ -34,12 +34,12 @@
     <record id="servers" model="ir.actions.act_window">
         <field name="name">Servidores WAHA</field>
         <field name="res_model">cc.waha.server</field>
-        <field name="view_mode">tree,form</field>
+        <field name="view_mode">list,form</field>
     </record>
     <record id="connections" model="ir.actions.act_window">
         <field name="name">Conexões WAHA</field>
         <field name="res_model">cc.waha.connection</field>
-        <field name="view_mode">tree,form</field>
+        <field name="view_mode">list,form</field>
     </record>
     <menuitem id="menu_servers" action="servers" groups="group_waha" parent="contact_center.admin_root"/>
     <menuitem id="menu_connections" action="connections" groups="group_waha" parent="contact_center.admin_root"/>

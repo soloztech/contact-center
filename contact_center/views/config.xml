@@ -17,12 +17,12 @@
     <record id="boxes" model="ir.actions.act_window">
         <field name="name">Caixas</field>
         <field name="res_model">cc.inbox</field>
-        <field name="view_mode">tree,form</field>
+        <field name="view_mode">list,form</field>
     </record>
     <record id="labels" model="ir.actions.act_window">
         <field name="name">Marcadores</field>
         <field name="res_model">cc.label</field>
-        <field name="view_mode">tree,form</field>
+        <field name="view_mode">list,form</field>
     </record>
     <menuitem id="admin_root" name="Configuração de atendimento" sequence="49" groups="group_manager"/>
     <menuitem id="menu_boxes" action="boxes" parent="admin_root"/>
