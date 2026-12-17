@@ -23,13 +23,35 @@ class ContactDialog extends Component {
         this.title = _t("Gerenciar contato");
         this.orm = useService("orm");
         this.addDialog = useOwnedDialogs();
-        this.s = useState({ data: null, query: "", term: "", busy: false, error: "", next: null });
+        this.s = useState({
+            data: null, query: "", term: "", busy: false, error: "",
+            // The first record stays in the dialog while we choose its counterpart.
+            anchor: null, other: null, target: false, created: false, removing: false,
+        });
         onWillStart(() => this.search());
     }
 
     get editable() {
         const d = this.s.data;
         return this.props.canManage && d && d.can_manage && !d.locked;
+    }
+
+    get person() {
+        return this.s.anchor.company ? this.s.other : this.s.anchor;
+    }
+
+    get company() {
+        return this.s.anchor.company ? this.s.anchor : this.s.other;
+    }
+
+    get pairing() {
+        return this.s.other && !this.person.parent_id;
+    }
+
+    get choosing() {
+        const s = this.s;
+        return !s.removing && !s.other && (!s.anchor ||
+            (s.data.can_write && (s.anchor.company || !s.anchor.parent_id)));
     }
 
     async search() {
@@ -39,13 +61,57 @@ class ContactDialog extends Component {
         s.error = "";
         s.term = s.query.trim();
         try {
-            s.data = await this.orm.call("cc.inbox", "contact_options", [this.props.channelId, s.term]);
+            const data = await this.orm.call("cc.inbox", "contact_options", [
+                this.props.channelId, s.term, s.anchor?.id || false,
+            ]);
+            if (s.data && s.data.current?.id !== data.current?.id) {
+                this.reset();
+                s.error = _t("O vínculo mudou. Confira o contato atual antes de continuar.");
+            }
+            if (s.anchor) s.anchor = data.anchor;
+            s.data = data;
         } catch {
+            this.reset();
             s.data = null;
             s.error = _t("Não foi possível consultar o vínculo. Verifique o acesso e tente novamente.");
         } finally {
             s.busy = false;
         }
+    }
+
+    reset() {
+        Object.assign(this.s, { anchor: null, other: null, query: "", term: "",
+            target: false, removing: false, created: false, error: "" });
+    }
+
+    choose(p, created = false) {
+        const s = this.s;
+        s.error = "";
+        if (!s.anchor) {
+            s.anchor = p;
+            s.target = p.id;
+            s.created = created;
+            s.query = "";
+            return this.search();
+        }
+        if (p.company === s.anchor.company ||
+            (!p.company && p.parent_id && p.parent_id !== s.anchor.id)) {
+            s.error = _t("Cadastro salvo, mas incompatível com a seleção. Confira a pessoa e a empresa.");
+            return;
+        }
+        s.other = p;
+        s.created = s.created || created;
+    }
+
+    back() {
+        if (this.s.other) {
+            this.s.other = null;
+            this.s.target = this.s.anchor.id;
+            this.s.error = "";
+            return;
+        }
+        this.reset();
+        return this.search();
     }
 
     create(company) {
@@ -56,29 +122,27 @@ class ContactDialog extends Component {
             context: { default_is_company: company, default_company_type: company ? "company" : "person" },
             onRecordSaved: record => {
                 const p = record.data;
-                this.s.next = {
+                return this.choose({
                     id: record.resId, name: p.name || p.display_name,
-                    company: p.company_type === "company" || p.is_company,
-                    parent: p.parent_id && p.parent_id[1], created: true,
-                };
+                    company: Boolean(p.company_type === "company" || p.is_company),
+                    parent: p.parent_id && p.parent_id[1], parent_id: p.parent_id && p.parent_id[0],
+                }, true);
             },
         });
     }
 
     async save() {
         const s = this.s;
-        // null: browsing, false: unlink, record: link or replace.
-        if (s.busy || !this.editable || s.next === null) return;
-        const id = this.props.channelId;
+        if (s.busy || !this.editable || (!s.anchor && !s.removing)) return;
         s.busy = true;
+        const id = this.props.channelId;
         try {
             await this.orm.call("cc.inbox", "set_contact", [
-                id, s.data.current ? s.data.current.id : false, s.next ? s.next.id : false,
+                id, s.data.current?.id || false, s.removing ? false : s.target,
+                this.pairing ? this.person.id : false, this.pairing ? this.company.id : false,
             ]);
-        } catch {
-            s.data = null;
-            s.next = null;
-            s.error = _t("O vínculo não foi confirmado. Consulte novamente antes de repetir.");
+        } catch (error) {
+            s.error = error.data?.message || _t("O vínculo não foi confirmado. Volte e confira os cadastros.");
             return;
         } finally {
             s.busy = false;
