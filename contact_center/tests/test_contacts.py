@@ -1,0 +1,181 @@
+# License AGPL-3.0-or-later
+from odoo.exceptions import AccessError, UserError, ValidationError
+from odoo.tests.common import TransactionCase, new_test_user
+
+
+class TestContacts(TransactionCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.agent, cls.peer, cls.other = [
+            new_test_user(cls.env, login="contact_" + login, groups="contact_center.group_agent")
+            for login in ("agent", "peer", "other")
+        ]
+        cls.box = (
+            cls.env["cc.inbox"]
+            .sudo()
+            .create({"name": "Inbox", "user_ids": [(6, 0, [cls.agent.id, cls.peer.id])]})
+        )
+        cls.first = cls.box._receive("demo:1", "Visitor", "Hello", "ref1")
+        cls.ch = cls.first.cc_channel_id
+        cls.panel = cls.box.with_user(cls.agent)
+        cls.panel.perform(cls.ch.id, "join")
+        Partner = cls.env["res.partner"].sudo()
+        cls.co = Partner.create({"name": "Contact Test Workshop", "is_company": True})
+        cls.person = Partner.create(
+            {"name": "Maria Sample", "parent_id": cls.co.id, "phone": "+55 (11) 1234-5678"}
+        )
+        cls.single = Partner.create({"name": "Other customer"})
+
+    def test_person_company_and_unlink(self):
+        cid = self.ch.id
+        self.assertFalse(self.panel.contact_options(cid)["current"])
+        self.assertFalse(self.panel._commercial_context(cid)[0])
+        self.assertEqual(
+            {p["id"] for p in self.panel.contact_options(cid, "Test Workshop")["rows"]},
+            {self.co.id, self.person.id},
+        )
+        self.assertEqual(
+            self.panel.contact_options(cid, "11 1234-5678")["rows"][0]["id"], self.person.id
+        )
+        self.panel.set_contact(cid, False, self.person.id)
+        person, company = self.panel._commercial_context(cid)
+        self.assertEqual((person, company), (self.person, self.co))
+        self.assertFalse(person.env.su)
+        self.assertEqual(person.env.uid, self.agent.id)
+        self.assertEqual(
+            self.panel.get_panel()["conversations"][0]["contact"]["commercial"], self.co.name
+        )
+        self.assertEqual(self.ch.name, "Visitor")
+        self.assertEqual(self.box._receive("demo:1", "Visitor", "Hello", "ref1"), self.first)
+        self.assertEqual(self.first.author_guest_id, self.ch.cc_guest_id)
+        self.assertFalse(self.first.author_id)
+        self.assertEqual(self.ch.channel_member_ids.partner_id, self.agent.partner_id)
+        self.panel.set_contact(cid, self.person.id, self.co.id)
+        self.assertEqual(self.panel._commercial_context(cid), (self.co, self.co))
+        self.assertTrue(self.panel.contact_options(cid)["current"]["company"])
+        self.panel.set_contact(cid, self.co.id, self.single.id)
+        self.assertEqual(self.panel._commercial_context(cid), (self.single, self.single))
+        self.panel.set_contact(cid, self.single.id, False)
+        self.assertFalse(self.panel.get_panel()["conversations"][0]["contact"])
+        self.assertEqual(self.person.parent_id, self.co)
+        self.assertEqual(self.person.phone, "+55 (11) 1234-5678")
+
+    def test_no_cross_inbox_or_implicit_propagation(self):
+        self.panel.set_contact(self.ch.id, False, self.person.id)
+        box = self.env["cc.inbox"].sudo().create({"name": "Next", "user_ids": [(4, self.other.id)]})
+        ch = box._receive("demo:1", "Visitor", "Hello", "ref1").cc_channel_id
+        self.assertFalse(box.with_user(self.other).contact_options(ch.id)["current"])
+        for method in (self.panel.contact_options, self.panel._commercial_context):
+            with self.assertRaises(AccessError):
+                method(ch.id)
+        with self.assertRaises(AccessError):
+            self.panel.set_contact(ch.id, False, self.co.id)
+        with self.assertRaises(AccessError):
+            self.ch.with_user(self.agent).write({"cc_partner_id": self.single.id})
+        with self.assertRaises(AccessError):
+            self.ch.with_user(self.agent).read(["cc_partner_id"])
+
+    def test_members_only_and_stale_choice(self):
+        other = self.box.with_user(self.peer)
+        cid = self.ch.id
+        self.assertFalse(other.contact_options(cid, "Maria")["rows"])
+        with self.assertRaises(AccessError):
+            other.set_contact(cid, False, self.co.id)
+        other.perform(cid, "join")
+        self.panel.set_contact(cid, False, self.co.id)
+        with self.assertRaises(UserError):
+            other.set_contact(cid, False, self.person.id)
+        self.panel.perform(cid, "resolve")
+        with self.assertRaises(AccessError):
+            other.set_contact(cid, self.co.id, False)
+        self.assertEqual(other.contact_options(cid)["current"]["id"], self.co.id)
+        self.box._receive("demo:1", "Visitor", "Hello again", "ref2")
+        self.assertEqual(other._commercial_context(cid)[0], self.co)
+        self.box.write({"user_ids": [(3, self.peer.id)]})
+        with self.assertRaises(AccessError):
+            other._commercial_context(cid)
+
+    def test_invalid_targets(self):
+        p = self.env["res.partner"].sudo()
+        for obj in (
+            self.agent.partner_id,
+            p.create({"name": "No", "type": "delivery"}),
+            p.create({"name": "Archived", "active": False}),
+        ):
+            with self.assertRaises(AccessError):
+                self.panel.with_context(active_test=False).set_contact(self.ch.id, False, obj.id)
+        for fake in (True, 0, "1", None, [1]):
+            with self.assertRaises(ValidationError):
+                self.panel.set_contact(self.ch.id, False, fake)
+        with self.assertRaises(ValidationError):
+            self.panel.contact_options(self.ch.id, ["bad"])
+        self.assertFalse(self.ch.cc_partner_id)
+
+    def test_current_company_and_recheck(self):
+        cid = self.ch.id
+        other = self.env["res.company"].sudo().create({"name": "Other tenant"})
+        self.agent.sudo().write({"company_ids": [(4, other.id)]})
+        foreign = (
+            self.env["res.partner"]
+            .sudo()
+            .create({"name": "Foreign client", "company_id": other.id})
+        )
+        panel = self.panel.with_context(allowed_company_ids=[self.box.company_id.id, other.id])
+        self.assertFalse(panel.contact_options(cid, "Foreign client")["rows"])
+        with self.assertRaises(AccessError):
+            panel.set_contact(cid, False, foreign.id)
+        panel.set_contact(cid, False, self.person.id)
+        self.person.parent_id = False
+        self.assertEqual(panel._commercial_context(cid), (self.person, self.person))
+        self.person.company_id = other
+        self.assertFalse(panel.get_panel()["conversations"][0]["contact"])
+        self.assertTrue(panel.contact_options(cid)["locked"])
+        self.assertFalse(panel._commercial_context(cid)[0])
+        with self.assertRaises(AccessError):
+            panel.set_contact(cid, self.person.id, self.co.id)
+
+    def test_parent_record_rules(self):
+        self.panel.set_contact(self.ch.id, False, self.person.id)
+        self.env["ir.rule"].sudo().create(
+            {
+                "name": "Hide selected company",
+                "model_id": self.env.ref("base.model_res_partner").id,
+                "domain_force": str([("id", "!=", self.co.id)]),
+            }
+        )
+        self.assertFalse(self.panel._commercial_context(self.ch.id)[0])
+        self.assertFalse(self.panel.sudo()._commercial_context(self.ch.id)[0])
+        self.assertFalse(self.panel.contact_options(self.ch.id)["current"])
+        self.assertFalse(self.panel.get_panel()["conversations"][0]["contact"])
+
+    def test_link_does_not_open_invoices(self):
+        if "account.move" not in self.env:
+            self.skipTest("Install account to exercise the document boundary")
+        journal = (
+            self.env["account.journal"]
+            .sudo()
+            .create({"name": "Test sales", "code": "CCCTX", "type": "sale"})
+        )
+        invoice = (
+            self.env["account.move"]
+            .sudo()
+            .create(
+                {"move_type": "out_invoice", "journal_id": journal.id, "partner_id": self.co.id}
+            )
+        )
+        self.panel.set_contact(self.ch.id, False, self.person.id)
+        exact, commercial = self.panel._commercial_context(self.ch.id)
+        self.assertEqual(exact, self.person)
+        self.assertEqual(commercial, invoice.partner_id)
+        with self.assertRaises(AccessError):
+            commercial.env["account.move"].browse(invoice.id).read(["name"])
+        self.assertNotIn("invoice", self.panel.contact_options(self.ch.id)["current"])
+
+    def test_create_and_link_permissions_are_distinct(self):
+        self.assertFalse(self.panel.contact_options(self.ch.id)["can_create"])
+        self.panel.set_contact(self.ch.id, False, self.co.id)
+        self.agent.sudo().write({"groups_id": [(4, self.env.ref("base.group_partner_manager").id)]})
+        self.assertTrue(self.panel.contact_options(self.ch.id)["can_create"])
+        self.panel.perform(self.ch.id, "leave")
+        self.assertFalse(self.panel.contact_options(self.ch.id)["can_create"])

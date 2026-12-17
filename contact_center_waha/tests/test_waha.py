@@ -76,6 +76,32 @@ class TestWaha(TransactionCase):
         }
         return (route or self.route)._ingest(raw + (b" " if tamper else b""), headers)
 
+    def test_contact_suggestions_only_remote_phone(self):
+        self.route.allow_send = True
+        msg = self.process(self.event(peer="000123@lid", alt=None))
+        cid = msg.cc_channel_id.id
+        panel = self.box.with_user(self.agent)
+        panel.perform(cid, "join")
+        self.assertFalse(panel.contact_options(cid)["phone"])
+        Partner = self.env["res.partner"].sudo()
+        company = Partner.create(
+            {"name": "Central", "is_company": True, "phone": "+99 (000) 0000-002"}
+        )
+        person = Partner.create(
+            {"name": "Visitor", "mobile": "990000000002", "parent_id": company.id}
+        )
+        Partner.create({"name": "Other phone", "mobile": "9900000000021"})
+        self.assertEqual(self.process(self.event()), msg)
+        with patch("requests.request", side_effect=AssertionError("unexpected HTTP")):
+            opts = panel.contact_options(cid)
+            self.assertEqual(opts["phone"], "+990000000002")
+            self.assertEqual({row["id"] for row in opts["rows"]}, {company.id, person.id})
+            self.assertFalse(opts["current"])
+            before = panel.get_panel()["conversations"][0]["destination"]
+            panel.set_contact(cid, False, person.id)
+            self.assertEqual(self.process(self.event()), msg)
+            self.assertEqual(panel.get_panel()["conversations"][0]["destination"], before)
+
     def test_alias_replay_and_own_echo(self):
         msg = self.process(self.event())
         self.assertEqual(self.process(self.event(peer="000123@lid", alt=None)), msg)
@@ -912,6 +938,9 @@ class TestWaha(TransactionCase):
         with self.assertRaises(AccessError):
             self.route.with_user(self.agent).write({"technical_author_id": self.agent.id})
         self.route.technical_author_id = self.agent
+        # Like the webhook transaction, observe the persisted cutoff, not
+        # a deferred recompute that could cross a second after the fixture.
+        self.route.flush_recordset(["technical_author_since"])
         original = self.process(self._device_event("before"))
         self.box.write({"user_ids": [(3, self.agent.id), (4, outside.id)]})
         self.assertFalse(self.process(self._device_event("removed")).author_id)
