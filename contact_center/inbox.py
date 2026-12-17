@@ -24,6 +24,17 @@ class Inbox(models.Model):
     )
     user_ids = fields.Many2many("res.users", string="Agents", domain=[("share", "=", False)])
     active = fields.Boolean(default=True)
+    delivery_notice = fields.Char(compute="_compute_delivery_notice")
+
+    @api.depends("active")
+    @api.depends_context("lang")
+    def _compute_delivery_notice(self):
+        for box in self:
+            box.delivery_notice = (
+                _("Simulação · Sem conector. As respostas não são enviadas.")
+                if box.active
+                else _("Caixa arquivada · Recepção e envio desativados.")
+            )
 
     @api.constrains("user_ids", "company_id")
     def _check_agents(self):

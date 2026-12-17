@@ -710,3 +710,28 @@ class TestWaha(TransactionCase):
         self.assertEqual(len(self.route._addresses(msg.cc_channel_id)), 1)
         self.assertTrue(self.box.with_user(self.agent).get_panel()["conversations"][0]["blocked"])
         self.assertFalse(self.process(self.event("A", "990000000003@c.us", "000123@lid")))
+
+    def test_inbox_notice_tracks_config_without_http(self):
+        tech_box = self.box.with_user(self.tech)
+        agent_box = self.box.with_user(self.agent)
+        with patch("requests.request", side_effect=AssertionError("unexpected HTTP")):
+            self.assertIn("WAHA · fixture", tech_box.delivery_notice)
+            self.assertIn("Recepção habilitada. Envio bloqueado", tech_box.delivery_notice)
+            self.assertNotIn("Sem conector", tech_box.delivery_notice)
+            self.assertNotIn("fixture", agent_box.delivery_notice)
+            with self.assertRaises(AccessError):
+                agent_box.read(["waha_connection_ids"])
+            self.route.allow_send = True
+            self.assertIn("envio real habilitados", tech_box.delivery_notice)
+            self.assertEqual(agent_box._delivery_modes()[self.box.id], "live")
+            self.route.enabled = False
+            self.assertIn("Conexão desativada", tech_box.delivery_notice)
+            self.route.session = "changed"
+            self.assertIn("WAHA · changed", tech_box.delivery_notice)
+            self.box.active = False
+            self.assertIn("Caixa arquivada", tech_box.delivery_notice)
+
+    def test_inbox_notice_obeys_sender_map(self):
+        self.route.allow_send = True
+        with patch.dict(os.environ, {"CC_WAHA_SENDERS": "{}"}):
+            self.assertIn("Envio bloqueado", self.box.with_user(self.tech).delivery_notice)
