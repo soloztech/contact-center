@@ -98,7 +98,7 @@ class Inbox(models.Model):
         )
 
     def _resolve(self, keys, unbound=None):
-        """Resolve once per event. Only the text path may create a channel."""
+        """Resolve once per event. Never create a channel for a technical update."""
         self.ensure_one()
         Alias = self.env["cc.alias"]
 
@@ -126,6 +126,27 @@ class Inbox(models.Model):
             ch._cc_bind(missing)
         return ch, addresses, bool(missing)
 
+    def _new_channel(self, name, keys):
+        """Only after validating the sender or a manual direct destination."""
+        self.ensure_one()
+        if not self.env.su or not self.active or not keys:
+            raise AccessError(_("Invalid admission."))
+        Channel = self.env[CHANNEL]
+        guest = self.env["mail.guest"].create({"name": name or _("Visitor")})
+        ch = Channel.create(
+            {
+                "name": guest.name,
+                "channel_type": "channel",
+                "group_public_id": self.env.ref("contact_center.group_agent").id,
+                "cc_guest_id": guest.id,
+                "cc_box_id": self.id,
+            }
+        )
+        # Native channel creation adds the technical creator; it is not an agent.
+        ch.channel_member_ids.unlink()
+        ch._cc_bind(keys)
+        return ch
+
     def _receive(
         self,
         remote,
@@ -151,21 +172,8 @@ class Inbox(models.Model):
         if origin not in ("live", "recovery", "import"):
             raise ValidationError(_("Invalid admission origin."))
         ch, keys, learned = resolved or self._resolve({remote, *aliases})
-        Channel = self.env[CHANNEL]
         if not ch:
-            guest = self.env["mail.guest"].create({"name": name or _("Visitor")})
-            ch = Channel.create(
-                {
-                    "name": guest.name,
-                    "channel_type": "channel",
-                    "group_public_id": self.env.ref("contact_center.group_agent").id,
-                    "cc_guest_id": guest.id,
-                    "cc_box_id": self.id,
-                }
-            )
-            # Native channel creation adds the technical creator; it is not an agent.
-            ch.channel_member_ids.unlink()
-            ch._cc_bind(keys)
+            ch = self._new_channel(name, keys)
         Msg = self.env["mail.message"]
         found = Msg.search(
             [
@@ -257,7 +265,7 @@ class Inbox(models.Model):
         raise UserError(_("This operation requires an active connector."))
 
     @api.model
-    def get_panel(self):
+    def get_panel(self, focus_id=False):
         boxes = self._authorized()
         modes = boxes._delivery_modes()
         pool = {b.id: b._eligible() for b in boxes}
@@ -272,6 +280,9 @@ class Inbox(models.Model):
             order="cc_latest_at desc,id desc",
             limit=500,
         )
+        if focus_id and len(channels) == 500 and int(focus_id) not in channels.ids:
+            # A contact opened by number can be older than the visible window.
+            channels = self._checked(focus_id) | channels[:499]
         prefs = {
             p.channel_id.id: p
             for p in self.env["cc.preference"].search(
@@ -402,6 +413,8 @@ class Inbox(models.Model):
             ch._cc_leave(uid)
         elif action == "resolve":
             ep.sudo().closed_at = fields.Datetime.now()
+            # Release the partial unique index before a same-transaction reopen.
+            ep.sudo().flush_recordset(["closed_at"])
             ch.sudo().write({"cc_episode_id": False, "cc_due": False})
         elif action == "note":
             box._validate_text(value)

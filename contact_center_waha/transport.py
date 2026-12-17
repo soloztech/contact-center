@@ -62,6 +62,35 @@ class Client:
 
         return me
 
+    def lookup(self, number):
+        """Verify one explicit international number, never guess a local variant."""
+        me = self.verify()
+        expected = "pn:" + number
+        if jid(self.owner) == expected:
+            raise ValueError("Own number")
+        result = self.request(
+            "/api/contacts/check-exists?" + urlencode({"phone": number, "session": self.session})
+        )
+        if result.get("numberExists") is not True:
+            raise ValueError("Number not registered")
+        chat = jid(result["chatId"])
+        # Some engines reply with a LID. Require positive evidence of the PN
+        # before associating it with a conversation.
+        pn = jid(result["pn"]) if result.get("pn") else chat
+        if pn != expected or (chat.startswith("pn:") and chat != expected):
+            raise ValueError("Unconfirmed phone")
+        keys = {chat, pn}
+        if chat == pn:
+            pair = self.request("/api/" + quote(self.session, safe="") + "/lids/pn/" + number)
+            if pair.get("lid"):
+                lid = jid(pair["lid"])
+                if jid(pair["pn"]) != pn or not lid.startswith("lid:"):
+                    raise ValueError("Inconsistent pair")
+                keys.add(lid)
+        if keys.intersection(jid(me[k]) for k in ("id", "lid") if me.get(k)):
+            raise ValueError("Own address")
+        return keys
+
     def history(self, start, end, limit):
         params = urlencode(
             {

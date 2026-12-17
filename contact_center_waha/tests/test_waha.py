@@ -735,3 +735,115 @@ class TestWaha(TransactionCase):
         self.route.allow_send = True
         with patch.dict(os.environ, {"CC_WAHA_SENDERS": "{}"}):
             self.assertIn("Envio bloqueado", self.box.with_user(self.tech).delivery_notice)
+
+    def _open_phone(self, number="+99 (000) 000-0002", box=None, user=None):
+        return self.box.with_user(user or self.agent).start_conversation(
+            (box or self.box).id, number
+        )
+
+    def _lookup(self, reply=None):
+        from ..transport import Client
+
+        self.route.allow_send = True
+        env = patch.dict(
+            os.environ, {self.route.api_ref: "fixture", self.route.origin_ref: self.server.url}
+        )
+        env.start()
+        self.addCleanup(env.stop)
+        self.queries = []
+
+        def serve(path, body=None):
+            self.assertIsNone(body)
+            self.queries.append(path)
+            if path == "/api/sessions/fixture":
+                return {
+                    "name": "fixture",
+                    "status": "WORKING",
+                    "me": {"id": self.owner, "lid": "99999@lid"},
+                }
+            if path == "/api/fixture/lids/pn/990000000002":
+                return {"pn": "990000000002@c.us", "lid": "000123@lid"}
+            self.assertEqual(path, "/api/contacts/check-exists?phone=990000000002&session=fixture")
+            return reply or {
+                "numberExists": True,
+                "chatId": "000123@lid",
+                "pn": "990000000002@c.us",
+            }
+
+        ctx = patch.object(Client, "request", side_effect=serve)
+        ctx.start()
+        self.addCleanup(ctx.stop)
+
+    def test_start_opens_but_never_sends(self):
+        self._lookup()
+        agent = self.box.with_user(self.agent)
+        self.assertTrue(agent.get_panel()["boxes"][0]["can_start"])
+        with patch.object(type(self.env["mail.message"]), "_after_commit") as send:
+            result = self._open_phone()
+            self.assertEqual(len(self.queries), 2)
+            self.assertEqual(agent.get_messages(result["id"]), [])
+            self.assertEqual(self._open_phone(), result)
+            (row,) = agent.get_panel(result["id"])["conversations"]
+            self.assertFalse(row["due"] or row["resolved"] or row["archived"])
+            self.assertEqual(row["member_ids"], [self.agent.id])
+            self.assertEqual(row["destination"], "pn:990000000002")
+            send.assert_not_called()
+            agent.perform(
+                result["id"],
+                "send",
+                {"text": "User confirmed", "key": "d" * 32, "destination": row["destination"]},
+            )
+            send.assert_called_once()
+        self.assertEqual(len(agent.get_messages(result["id"])), 1)
+
+    def test_start_joins_existing_lid_and_preserves_history(self):
+        msg = self.process(self.event(peer="000123@lid", alt=None))
+        ch = msg.cc_channel_id
+        agent = self.box.with_user(self.agent)
+        agent.perform(ch.id, "join")
+        agent.perform(ch.id, "archive")
+        agent.perform(ch.id, "resolve")
+        self._lookup({"numberExists": True, "chatId": "990000000002@c.us"})
+        self.assertEqual(self._open_phone()["id"], ch.id)
+        self.assertNotEqual(msg.cc_episode_id, ch.cc_episode_id)
+        self.assertEqual(len(self.route._addresses(ch)), 2)
+        (row,) = agent.get_panel()["conversations"]
+        self.assertFalse(row["archived"])
+        self.assertEqual(row["destination"], "lid:000123")
+        self.assertEqual(agent.get_messages(ch.id)[0]["id"], msg.id)
+
+    def test_start_scopes_and_syntax_before_network(self):
+        with self.assertRaises(AccessError):
+            self._open_phone()
+        self._lookup()
+        foreign = self.env["cc.inbox"].sudo().create({"name": "Foreign"})
+        with self.assertRaises(AccessError):
+            self._open_phone(box=foreign)
+        with self.assertRaises(AccessError):
+            self._open_phone(user=self.tech)
+        for bad in ("", None, "+0 12345678", "111@g.us", "111@lid", "123", "1?session=other"):
+            with self.assertRaises(ValidationError):
+                self._open_phone(bad)
+        self.assertEqual(self.queries, [])
+
+    def test_start_rejects_unconfirmed_and_own_address(self):
+        response = {"numberExists": False}
+        self._lookup(response)
+        for change in (
+            {"numberExists": False},
+            {"numberExists": True, "chatId": "99999@lid", "pn": "990000000002@c.us"},
+            {"numberExists": True, "chatId": "990000000003@c.us", "pn": "990000000003@c.us"},
+            {"numberExists": True, "chatId": "000123@lid", "pn": None},
+        ):
+            response.update(change)
+            with self.assertRaises(UserError):
+                self._open_phone()
+        self.assertFalse(self.box.with_user(self.agent).get_panel()["conversations"])
+
+    def test_start_conflict_creates_review_not_another_conversation(self):
+        self.process(self.event(alt="100@lid"))
+        self._lookup()
+        self.assertEqual(self._open_phone(), {"blocked": True})
+        rows = self.box.with_user(self.agent).get_panel()["conversations"]
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0]["blocked"])

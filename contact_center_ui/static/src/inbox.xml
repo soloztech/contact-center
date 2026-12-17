@@ -12,11 +12,36 @@
                     <t t-elif="c.box.mode === 'simulation'">Simulação · sem envio externo</t>
                     <t t-else="">Observação · sem envio externo</t>
                 </span>
+                <button class="cc_primary cc_start" t-if="availableBoxes.length" t-on-click="newConversation" t-att-disabled="state.busy">
+                    <i class="fa fa-plus" aria-hidden="true"/> Nova conversa
+                </button>
                 <button t-on-click="() => this.refresh()" t-att-disabled="state.busy">
                     <i class="fa fa-refresh" t-att-class="{'fa-spin': state.busy}" aria-hidden="true"/>
                     Atualizar
                 </button>
             </header>
+            <dialog class="cc_start_dialog" t-ref="startDialog" aria-labelledby="cc_start_title" t-on-cancel="ev => state.busy and ev.preventDefault()">
+                <form t-on-submit.prevent="openDirect">
+                    <h2 id="cc_start_title">Nova conversa</h2>
+                    <label>Caixa
+                        <select t-on-change="ev => state.start.box = ev.target.value" required="required" t-att-disabled="state.busy">
+                            <option value="" t-att-selected="!state.start.box">Selecione a caixa de envio</option>
+                            <option t-foreach="availableBoxes" t-as="entry" t-key="entry.id" t-att-value="entry.id" t-att-selected="entry.id.toString() === state.start.box" t-esc="entry.name"/>
+                        </select>
+                    </label>
+                    <label>Telefone com DDI e DDD
+                        <input type="tel" t-model="state.start.phone" placeholder="+55 (DDD) número" required="required" maxlength="40" t-att-disabled="state.busy"/>
+                    </label>
+                    <small>Vamos conferir o número e abrir o atendimento. Se houver histórico, ele será mantido. Nada será enviado nesta etapa.</small>
+                    <p t-if="state.start.error" role="alert" t-esc="state.start.error"/>
+                    <div class="cc_line">
+                        <button type="button" class="cc_outline" t-att-disabled="state.busy" t-on-click="() => this.startDialog.el.close()">Cancelar</button>
+                        <button class="cc_primary cc_grow" type="submit" t-att-disabled="state.busy or !state.start.box or !state.start.phone.trim()">
+                            <t t-if="state.busy">Conferindo…</t><t t-else="">Conferir e abrir</t>
+                        </button>
+                    </div>
+                </form>
+            </dialog>
             <div class="cc_grid">
                 <aside>
                     <button class="cc_mobile cc_primary" t-on-click="() => state.screen = 'list'">Ver lista</button>
