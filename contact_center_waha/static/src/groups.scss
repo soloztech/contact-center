@@ -1,0 +1,12 @@
+.o_cc_groups {
+    overflow: auto;
+    padding: 18px;
+    background: #f5f8fa;
+    .cc_wrap { max-width: 980px; margin: auto; color: #183642; }
+    .cc_group, .cc_tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .cc_group { padding: 16px; background: white; border: 1px solid #dce5e9; border-radius: 10px; margin-bottom: 8px; }
+    .cc_name, .cc_confirm span, input.form-control { flex: 1 1 210px; min-width: 0; overflow-wrap: anywhere; }
+    .cc_confirm { width: 100%; padding: 12px; background: #fff2d6; border-radius: 8px; }
+    .btn[aria-pressed="true"] { background: #00685b; border-color: #00685b; color: white; opacity: 1; }
+    @media (max-width: 600px) { padding: 10px; .cc_group { padding: 12px; } .cc_group .cc_tools { width: 100%; } }
+}

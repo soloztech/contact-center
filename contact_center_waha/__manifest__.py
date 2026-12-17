@@ -1,9 +1,16 @@
 {
     "name": "Contact Center - WAHA",
-    "version": "18.0.1.1.0",
+    "version": "18.0.1.2.0",
     "category": "Productivity/Discuss",
     "license": "AGPL-3",
     "author": "Contact Center Contributors",
-    "depends": ["contact_center"],
+    "depends": ["contact_center", "web"],
+    "assets": {
+        "web.assets_backend": [
+            "contact_center_waha/static/src/groups.js",
+            "contact_center_waha/static/src/groups.xml",
+            "contact_center_waha/static/src/groups.scss",
+        ]
+    },
     "data": ["security/groups.xml", "security/ir.model.access.csv", "views/config.xml"],
 }

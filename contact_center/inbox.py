@@ -126,16 +126,21 @@ class Inbox(models.Model):
             ch._cc_bind(missing)
         return ch, addresses, bool(missing)
 
-    def _new_channel(self, name, keys):
+    def _new_channel(self, name, keys, *, group=False):
         """Only after validating the sender or a manual direct destination."""
         self.ensure_one()
         if not self.env.su or not self.active or not keys:
             raise AccessError(_("Invalid admission."))
         Channel = self.env[CHANNEL]
-        guest = self.env["mail.guest"].create({"name": name or _("Visitor")})
+        guest = (
+            self.env["mail.guest"]
+            if group
+            else self.env["mail.guest"].create({"name": name or _("Visitor")})
+        )
         ch = Channel.create(
             {
-                "name": guest.name,
+                "name": name if group else guest.name,
+                "cc_is_group": group,
                 "channel_type": "channel",
                 "group_public_id": self.env.ref("contact_center.group_agent").id,
                 "cc_guest_id": guest.id,
@@ -160,6 +165,8 @@ class Inbox(models.Model):
         origin="live",
         external_source=False,
         technical_author=False,
+        group=False,
+        participant=False,
     ):
         """Trusted adapter only: remote and native_id are scoped, normalized keys."""
         self.ensure_one()
@@ -175,13 +182,16 @@ class Inbox(models.Model):
             raise ValidationError(_("Invalid admission origin."))
         ch, keys, learned = resolved or self._resolve({remote, *aliases})
         if not ch:
-            ch = self._new_channel(name, keys)
+            ch = self._new_channel(name, keys, group=group)
+        if ch.cc_is_group != bool(group) or bool(participant) != bool(group and direction == "in"):
+            raise AccessError(_("Invalid group participant."))
         Msg = self.env["mail.message"]
         found = Msg.search(
             [
                 ("cc_channel_id", "=", ch.id),
                 ("cc_external_id", "=", native_id),
                 ("cc_direction", "=", direction),
+                *([("author_guest_id", "=", participant.id)] if participant else []),
             ],
             limit=1,
         )
@@ -198,6 +208,7 @@ class Inbox(models.Model):
         )
         metadata = dict(
             native_id=native_id,
+            participant=participant,
             occurred_at=occurred_at,
             external_source=external_source if not inbound else False,
             partner=technical_author.partner_id.id if assigned else False,
@@ -312,7 +323,7 @@ class Inbox(models.Model):
                     id=ch.id,
                     box_id=ch.cc_box_id.id,
                     name=ch.name,
-                    kind="direct",
+                    kind="group" if ch.cc_is_group else "direct",
                     member_ids=members.ids,
                     team=members.mapped("name"),
                     tag_ids=ch.cc_tag_ids.ids,

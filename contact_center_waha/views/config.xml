@@ -32,6 +32,8 @@
                     <field name="enabled" string="Receber eventos"/>
                     <field name="allow_send" string="Permitir envio real"/>
                 </group>
+                <button name="action_groups" type="object" string="Grupos do WhatsApp"
+                    groups="contact_center.group_agent" class="btn-primary me-2"/>
                 <button name="action_recovery" type="object" string="Conferir intervalo"
                     groups="contact_center.group_agent" class="btn-secondary"/>
             </sheet></form>

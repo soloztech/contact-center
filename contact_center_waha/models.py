@@ -48,7 +48,7 @@ class Server(models.Model):
 
 class Connection(models.Model):
     _name = "cc.waha.connection"
-    _description = "WAHA direct text connection"
+    _description = "WAHA text connection"
     _rec_name = "session"
     _check_company_auto = True
 

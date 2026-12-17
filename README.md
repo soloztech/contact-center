@@ -9,7 +9,7 @@ O projeto não depende do repositório anterior em tempo de execução.
 |---|---|
 | `contact_center` | Caixas, participação em canais nativos, episódios, permissões, aliases e histórico em Mail. |
 | `contact_center_ui` | Painel OWL, filtros, convites, transferências, notas, marcadores e arquivo pessoal. |
-| `contact_center_waha` | Conector opcional de texto direto GOWS: entrada, saída, citação, edição e revogação recebidas, recibos e conciliação por ID. |
+| `contact_center_waha` | Conector opcional de texto direto e em grupos autorizados GOWS: entrada, saída, citação, edição e revogação recebidas, recibos e conciliação por ID. |
 | `contact_center_waha_manager` | Extensão opcional: provisionamento de sessão, pareamento delegado e verificação do titular. |
 
 ## Experimentar em uma base isolada
@@ -95,10 +95,36 @@ fila. Somente atualizações sem mensagem usam um registro mínimo temporariamen
 uma revogação anterior ao original mantém a marca de exclusão. Não há prazo automático.
 Não ligar a uma conta operacional sem validar o tratamento de dados e retenção.
 
-- 204: aceito, repetição ou tipo fora do escopo (inclusive grupos e mídia).
+- 204: aceito, repetição ou tipo fora do escopo (inclusive grupos não autorizados e mídia).
 - 403: rota, titular, sessão ou assinatura inválidos. 400, 413 e 415: dados inválidos.
 - 409: conflito de identidade; sem fusão automática. 503: colisão de inserção;
   a recuperação depende de nova entrega do provedor. Não há arquivo de contingência.
+
+### Grupos por caixa
+
+Em **Configuração de atendimento → Conexões WAHA**, abra a conexão e clique
+em **Grupos do WhatsApp**. É preciso administrar WAHA e ser atendente ativo
+da caixa na empresa atual. **Configurados** usa apenas o Odoo.
+**Buscar na WAHA** verifica o titular e consulta uma página de até 100 grupos
+sem os participantes. A lista é validada ao confirmar a inclusão ou reativação.
+A busca não importa grupos, membros nem histórico.
+
+| Modo | Funcionamento |
+|---|---|
+| Desativado (padrão) | Ignora eventos novos, bloqueia respostas e mantém o histórico anterior. |
+| Só receber | Registra novos textos, inclusive saídas feitas por outro dispositivo. Permite notas internas, não respostas pelo painel. |
+| Receber e responder | Além de receber, permite respostas reais ao grupo se a conexão permitir envio e o operador participar do atendimento. |
+
+O primeiro texto aceito abre a conversa. Cada caixa tem seu próprio histórico.
+Só quem escreve é identificado: telefone e LID comprovados no evento vinculam
+o participante a um convidado do grupo, não a um cliente ou membro do canal.
+A autoria distingue IDs repetidos no mesmo grupo. Uma citação ambígua não é enviada.
+Não se interpreta a leitura de uma pessoa como leitura coletiva. A recuperação de
+intervalo continua exclusiva de conversas diretas.
+
+Para atualizar a partir da versão anterior desta reescrita, atualize juntos
+`contact_center,contact_center_ui,contact_center_waha` com `-u`, quando instalados.
+A migração troca a chave de deduplicação sem reclassificar o histórico.
 
 ### Conferir intervalo e recuperar textos
 
@@ -257,8 +283,8 @@ simuladas; não exigem uma conta WhatsApp.
 operação. [Testes do núcleo](contact_center/tests/test_inbox.py) e
 [exemplos sintéticos WAHA](contact_center_waha/tests/test_waha.py).
 O painel filtra as 500 conversas mais recentes e pagina o histórico em blocos
-de 50. Não há migração, envio de mídia, retenção automática, processamento de
-grupos ou integração comercial nesta versão. A validação com serviço simulado
+de 50. Não há migração do legado, envio de mídia, retenção automática, recibos
+individuais em grupos ou integração comercial nesta versão. A validação com serviço simulado
 não substitui homologação do motor, da conta e dos addons do ERP de destino.
 
 Licença: [AGPL-3.0](LICENSE).

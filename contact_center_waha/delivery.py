@@ -7,7 +7,7 @@ from odoo import SUPERUSER_ID, _, api, fields, models
 from odoo.addons.contact_center.inbox import CHANNEL, AddressConflict
 from odoo.exceptions import AccessError, UserError, ValidationError
 
-from .gows import peer_prefix
+from .gows import group_key, peer_prefix
 from .transport import Unconfirmed
 
 _logger = logging.getLogger(__name__)
@@ -61,7 +61,37 @@ class Inbox(models.Model):
         prefixes = {c.box_id.id: peer_prefix(c.owner) for c in live._connections()}
         for box in data["boxes"]:
             box["can_start"] = box["id"] in prefixes
-        if not rows or not live:
+        if not rows:
+            return data
+        group_rows = {k: r for k, r in rows.items() if r["kind"] == "group"}
+        if group_rows:
+            groups = (
+                self.env["cc.waha.group"]
+                .sudo()
+                .search(
+                    [
+                        (
+                            "connection_id.box_id",
+                            "in",
+                            list({r["box_id"] for r in group_rows.values()}),
+                        )
+                    ]
+                )
+            )
+            policies = {
+                (
+                    g.connection_id.box_id.id,
+                    peer_prefix(g.connection_id.owner) + group_key(g.jid),
+                ): g.mode
+                for g in groups
+            }
+            for r in group_rows.values():
+                r.update(group_mode="off", read_only=True)
+            for a in self.env["cc.alias"].sudo().search([("channel_id", "in", list(group_rows))]):
+                r = group_rows[a.channel_id.id]
+                mode = policies.get((r["box_id"], a.key), "off")
+                r.update(group_mode=mode, read_only=mode != "reply" or r["box_id"] not in prefixes)
+        if not live:
             return data
         blocked = self.env["cc.address.review"]._blocked_keys(live)
         aliases = (
@@ -133,6 +163,8 @@ class Inbox(models.Model):
             return super()._send_text(ch, value)
         if not conn._can_send() or not isinstance(value, dict):
             raise UserError(_("Delivery mode changed or disabled. Refresh the inbox."))
+        if ch.cc_is_group and conn._group_for_channel(ch).mode != "reply":
+            raise AccessError(_("Este grupo não está autorizado para respostas."))
         text, key = value.get("text"), value.get("key")
         self._validate_text(text)
         if not isinstance(key, str) or not re.fullmatch("[0-9a-f]{32}", key):
@@ -163,6 +195,8 @@ class Inbox(models.Model):
             )
             if not parent or parent.cc_state in ("pending", "uncertain", "failed"):
                 raise AccessError(_("This message cannot be quoted."))
+            if ch.cc_is_group and not parent._group_quote():
+                raise UserError(_("Não é possível confirmar o autor da citação."))
             reply = parent.id
         addresses = conn._addresses(ch)
         if not addresses or conn._disputed(addresses):
@@ -288,6 +322,28 @@ class Message(models.Model):
             ),
         )
 
+    def _group_quote(self):
+        """GOWS ultimately quotes by ID. Do not send an ambiguous quote."""
+        self.ensure_one()
+        ch = self.cc_channel_id
+        if (
+            self.search_count(
+                [("cc_channel_id", "=", ch.id), ("cc_external_id", "=", self.cc_external_id)]
+            )
+            != 1
+        ):
+            return False
+        if self.cc_direction == "out":
+            return ch.cc_box_id._connections().owner
+        person = self.env["cc.waha.speaker"].search(
+            [("guest_id", "=", self.author_guest_id.id)], limit=1
+        )
+        if not person:
+            return False
+        key = (person.lid or person.pn).split("/")[-1]
+        kind, num = key.split(":")
+        return num + ("@lid" if kind == "lid" else "@c.us")
+
     def _allowed(self, check):
         self.ensure_one()
         if not self.env.su or self.cc_revoked or self.cc_direction != "out":
@@ -314,6 +370,10 @@ class Message(models.Model):
                     and author in ch._cc_active(author)
                 )
             )
+        ):
+            return False
+        if ch.cc_is_group and conn._group_for_channel(ch).mode not in (
+            ("receive", "reply") if check else ("reply",)
         ):
             return False
         if check:
@@ -348,7 +408,9 @@ class Message(models.Model):
         if address not in peers:
             return
         kind, number = address.split(":")
-        chat = number + ("@c.us" if kind == "pn" else "@lid")
+        if (kind == "group") != self.cc_channel_id.cc_is_group:
+            return
+        chat = number + {"pn": "@c.us", "lid": "@lid", "group": "@g.us"}[kind]
         payload = {"session": conn.session, "chatId": chat, "id": ref}
         if not check:
             parent = self.cc_quote_id
@@ -358,6 +420,11 @@ class Message(models.Model):
                 payload["reply_to"] = "{}_{}_{}".format(
                     "true" if parent.cc_direction == "out" else "false", chat, parent.cc_external_id
                 )
+                if kind == "group":
+                    participant = parent._group_quote()
+                    if not participant:
+                        return
+                    payload["reply_to"] += "_" + participant
             payload.update(text=self._plain(), linkPreview=False)
             # From this point recovery can only query, never automatically resend.
             self.write({"cc_external_id": ref, "cc_state": "uncertain"})

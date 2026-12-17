@@ -106,9 +106,25 @@ class Event(models.Model):
         state = values.pop("state", False)
         quote = values.pop("quote", False)
         ref, direction = values["native_id"], values["direction"]
+        group_jid = values.pop("group_jid", None)
+        speakers = values.pop("speakers", [])
+        group = self._group(group_jid) if group_jid else None
+        if group_jid:
+            if not group or group.mode == "off" or values["occurred_at"] < group.since:
+                return False
+            # Serialize admission with revocation, before binding any author.
+            self.env.cr.execute("SELECT id FROM cc_waha_group WHERE id=%s FOR SHARE", [group.id])
+            values["group"] = True
         ch, keys, learned = self.box_id._resolve(
             {values["remote"], *values.get("aliases", [])}, self._unbound
         )
+        channel_keys = keys
+        guest = False
+        if group and speakers:
+            # Updates are scoped to the speaker, not merely to the group JID.
+            keys = {values["remote"] + "/" + actor for actor in speakers}
+            person, learned = group._speaker(keys)
+            guest = person.guest_id
         if learned:
             updates = self._updates(keys)
             pending = updates.filtered(lambda d: d.ref == ref and d.direction == direction)
@@ -122,9 +138,23 @@ class Event(models.Model):
             if d.edited_at and (not edited or d.edited_at >= edited):
                 edited, replacement = d.edited_at, d.replacement
         is_text = action == "message.any" and not revoked
+        if group:
+            if speakers and is_text:
+                for delta in pending:
+                    keys.add(delta.peer)
+                    if delta.alternate:
+                        keys.add(delta.alternate)
+                if not guest or pending:
+                    person, added = group._speaker(keys, values["name"])
+                    guest = person.guest_id
+                    if added:
+                        learned = True
+                        updates = self._updates(keys)
+                values["participant"] = guest
+            values["name"] = group.name
         msg = False
         if is_text and not (
-            direction == "out" and len(keys) == 1 and self._possible_echo(ref, keys)
+            not group and direction == "out" and len(keys) == 1 and self._possible_echo(ref, keys)
         ):
             if edited:
                 values["text"] = replacement
@@ -135,14 +165,17 @@ class Event(models.Model):
                 and values["occurred_at"] >= self.technical_author_since
             ):
                 values["technical_author"] = self.technical_author_id
-            msg = self.box_id._receive(**values, resolved=(ch, keys, learned), origin=origin)
+            msg = self.box_id._receive(
+                **values, resolved=(ch, channel_keys, learned), origin=origin
+            )
             ch = msg.cc_channel_id
-        elif ch:
+        elif ch and (not speakers or guest):
             msg = self.env["mail.message"].search(
                 [
                     ("cc_channel_id", "=", ch.id),
                     ("cc_direction", "=", direction),
                     ("cc_external_id", "=", ref),
+                    *([("author_guest_id", "=", guest.id)] if guest else []),
                 ],
                 limit=1,
             )
@@ -165,14 +198,14 @@ class Event(models.Model):
                     dict(
                         delta,
                         connection_id=self.id,
-                        peer=values["remote"],
-                        alternate=next(iter(keys - {values["remote"]}), False),
+                        peer=sorted(keys)[0],
+                        alternate=next(iter(keys - {sorted(keys)[0]}), False),
                         direction=direction,
                         ref=ref,
                     )
                 )
-        if ch and learned:
-            self._reconcile(ch, updates - pending)
+        if ch and learned and (not speakers or guest):
+            self._reconcile(ch, updates - pending, guest)
         if ch and (learned or (msg and action in ("message.any", "message.revoked"))):
             self._quotes(ch, msg, quote, keys, learned)
         return msg
@@ -205,13 +238,28 @@ class Event(models.Model):
         for target in targets:
             by_id.setdefault(target.cc_external_id, []).append(target)
         changed = False
+        speakers = {}
+        if ch.cc_is_group:
+            group = self._group_for_channel(ch)
+            people = self.env["cc.waha.speaker"].search(
+                [("group_id", "=", group.id), ("guest_id", "in", targets.author_guest_id.ids)]
+            )
+            speakers = {key: p.guest_id.id for p in people for key in (p.pn, p.lid) if key}
         for row in refs:
             author = row.cc_quote_author
             direction = "in" if author in keys else author
+            if ch.cc_is_group:
+                direction = "out" if author == "out" else "in"
             matches = [
                 t
                 for t in by_id.get(row.cc_quote_ref, ())
-                if t != row and (not direction or t.cc_direction == direction)
+                if t != row
+                and (not direction or t.cc_direction == direction)
+                and (
+                    not ch.cc_is_group
+                    or direction == "out"
+                    or t.author_guest_id.id == speakers.get(author)
+                )
             ]
             # Count revoked candidates too: never substitute the opposite author.
             target = matches[0].id if len(matches) == 1 and not matches[0].cc_revoked else False
@@ -221,11 +269,15 @@ class Event(models.Model):
         if changed:
             self.box_id._notify_agents()
 
-    def _reconcile(self, ch, updates):
+    def _reconcile(self, ch, updates, guest=False):
         if not updates:
             return
         targets = self.env["mail.message"].search(
-            [("cc_channel_id", "=", ch.id), ("cc_external_id", "in", updates.mapped("ref"))]
+            [
+                ("cc_channel_id", "=", ch.id),
+                ("cc_external_id", "in", updates.mapped("ref")),
+                *([("author_guest_id", "=", guest.id)] if guest else []),
+            ]
         )
         lookup = {(m.cc_external_id, m.cc_direction): m for m in targets}
         applied = self.env["cc.waha.delta"]
