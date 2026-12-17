@@ -4,7 +4,7 @@ import re
 from html import unescape
 
 from odoo import SUPERUSER_ID, _, api, fields, models
-from odoo.addons.contact_center.inbox import CHANNEL
+from odoo.addons.contact_center.inbox import CHANNEL, AddressConflict
 from odoo.exceptions import AccessError, UserError, ValidationError
 
 from .gows import peer_prefix
@@ -54,13 +54,15 @@ class Inbox(models.Model):
         return modes
 
     @api.model
-    def get_panel(self):
-        data = super().get_panel()
+    def get_panel(self, focus_id=False):
+        data = super().get_panel(focus_id)
         rows = {r["id"]: r for r in data["conversations"]}
         live = self.browse([b["id"] for b in data["boxes"] if b["mode"] == "live"])
+        prefixes = {c.box_id.id: peer_prefix(c.owner) for c in live._connections()}
+        for box in data["boxes"]:
+            box["can_start"] = box["id"] in prefixes
         if not rows or not live:
             return data
-        prefixes = {c.box_id.id: peer_prefix(c.owner) for c in live._connections()}
         blocked = self.env["cc.address.review"]._blocked_keys(live)
         aliases = (
             self.env["cc.alias"]
@@ -76,6 +78,54 @@ class Inbox(models.Model):
                 if (bid, alias.key) in blocked:
                     row["blocked"] = True
         return data
+
+    @api.model
+    def start_conversation(self, box_id, phone):
+        """Open a direct thread without creating or dispatching any message."""
+        self = self.with_context({}, allowed_company_ids=self.env.companies.ids)
+        box = self._authorized().filtered(lambda b: b.id == box_id)
+        if not box or self.env.user not in box._eligible():
+            raise AccessError(_("Caixa não autorizada."))
+        conn = box._connections()
+        if not conn or not conn._can_send():
+            raise AccessError(_("O envio não está habilitado nesta caixa."))
+        if not isinstance(phone, str) or len(phone) > 40:
+            raise ValidationError(_("Telefone inválido."))
+        number = re.sub(r"[ ().-]", "", phone.strip()).removeprefix("+")
+        if not re.fullmatch("[1-9][0-9]{7,14}", number):
+            raise ValidationError(_("Informe o telefone com código do país e DDD."))
+        try:
+            addresses = conn._client().lookup(number)
+        except (Unconfirmed, AttributeError, KeyError, TypeError, ValueError):
+            raise UserError(
+                _("Número não confirmado. Confira o DDI, o DDD, o número e a permissão da caixa.")
+            ) from None
+        # Lock only after the read-only HTTP calls. A concurrent route change
+        # invalidates this snapshot before we can join or create anything.
+        self.env.cr.execute("SELECT id FROM cc_waha_connection WHERE id=%s FOR UPDATE", [conn.id])
+        keys = {peer_prefix(conn.owner) + key for key in addresses}
+        if conn._disputed(keys):
+            return {"blocked": True}
+        try:
+            ch, keys, learned = box.sudo()._resolve(keys, conn._unbound)
+        except AddressConflict:
+            # Commit the restricted review, never the contradictory link.
+            return {"blocked": True}
+        if conn._disputed(keys):
+            return {"blocked": True}
+        if not ch:
+            ch = box.sudo()._new_channel("+" + number, keys)
+        elif learned:
+            conn._reconcile(ch, conn._updates(keys))
+            conn._quotes(ch, False, False, keys, True)
+        if not ch.cc_episode_id:
+            ch.cc_episode_id = self.env["cc.episode"].sudo().create({"channel_id": ch.id})
+        ch._cc_join(self.env.uid)
+        self.env["cc.preference"].sudo().search(
+            [("user_id", "=", self.env.uid), ("channel_id", "=", ch.id), ("archived", "=", True)]
+        ).write({"archived": False})
+        box._notify_agents()
+        return {"id": ch.id}
 
     def _send_text(self, ch, value):
         conn = self._connections()

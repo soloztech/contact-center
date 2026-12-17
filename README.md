@@ -173,6 +173,22 @@ entre servidores: a operação deve manter a configuração coerente, desativar 
 rota antiga, conferir as pendências, atualizar os processos e só então habilitar
 a nova. Mudanças não disparam reenvio.
 
+### Iniciar conversa pelo painel
+
+**Nova conversa** aparece para atendentes com acesso a uma caixa que permite
+envio real. Escolha a caixa, informe o número completo com DDI e DDD e clique
+em **Conferir e abrir**. A consulta é pontual: valida a sessão, o titular e
+o telefone no provedor. Não adicione nem remova dígitos por tentativa.
+Se o provedor devolver apenas um LID sem comprovar o número ou informar
+outro telefone, a ação não prossegue. Um conflito entre vínculos existentes
+é encaminhado à revisão.
+
+O atendente entra na conversa existente ou inicia uma nova ocorrência na
+mesma caixa. Abrir não grava um texto fictício, não cria um cliente no ERP
+e não envia nada. Revise a identificação e a caixa antes de usar **Enviar
+pelo WhatsApp**. Para responder a uma conversa em curso, basta entrar nela;
+não há nova consulta de número a cada resposta.
+
 ### Saída e conciliação
 
 **Permitir envio real** autoriza os participantes ativos a enviar a clientes.

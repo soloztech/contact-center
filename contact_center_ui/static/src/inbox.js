@@ -51,8 +51,9 @@ class Inbox extends Component {
             boxes: [], agents: [], labels: [], rows: [], limited: false,
             filter: filters(), grouped: false, screen: "list",
             current: null, messages: [], picker: "", busy: false,
-            drafts: {}, error: false,
+            drafts: {}, error: false, start: { box: "", phone: "", error: "" },
         });
+        this.startDialog = useRef("startDialog");
         const thread = useRef("thread");
         useEffect(() => {
             if (thread.el) {
@@ -164,9 +165,55 @@ class Inbox extends Component {
         };
     }
 
-    async loadPanel() {
+    get availableBoxes() {
+        return this.state.boxes.filter(box => box.can_start);
+    }
+
+    newConversation() {
+        const s = this.state;
+        const boxes = this.availableBoxes;
+        const selected = boxes.find(box => box.id === s.filter.box) || (boxes.length === 1 && boxes[0]);
+        s.start = { box: selected ? String(selected.id) : "", phone: "", error: "" };
+        this.startDialog.el.showModal();
+    }
+
+    async openDirect() {
+        const s = this.state;
+        const form = s.start;
+        if (this.background) {
+            await this.background;
+        }
+        if (s.busy || !form.box || !form.phone.trim()) {
+            return;
+        }
+        form.error = "";
+        s.busy = true;
+        let id;
+        try {
+            const result = await this.orm.call("cc.inbox", "start_conversation",
+                [Number(form.box), form.phone.trim()]);
+            if (result.blocked) {
+                form.error = _t("Destino em revisão. Confira os conflitos de endereço da caixa.");
+                return;
+            }
+            id = result.id;
+            await this.loadPanel(id);
+            this.startDialog.el.close();
+            s.filter = { ...filters(), box: Number(form.box) };
+            s.current = null;
+            s.messages = [];
+        } catch (error) {
+            form.error = error.data && error.data.message || _t("Não foi possível abrir a conversa. Nada foi enviado.");
+            return;
+        } finally {
+            s.busy = false;
+        }
+        await this.refresh(id);
+    }
+
+    async loadPanel(focusId = false) {
         const { me, boxes, agents, labels, conversations, limit } =
-            await this.orm.call("cc.inbox", "get_panel", []);
+            await this.orm.call("cc.inbox", "get_panel", focusId ? [focusId] : []);
         const s = this.state;
         const rows = conversations.map(row => {
             const member = row.member_ids.includes(me);
@@ -237,7 +284,7 @@ class Inbox extends Component {
                 }
             }
             if (action || !id || (s.current && s.current.id === id)) {
-                await this.loadPanel();
+                await this.loadPanel(id);
             }
             const row = s.rows.find(item => item.id === id);
             if (!row || (action && !row.views.includes(s.filter.view))) {
