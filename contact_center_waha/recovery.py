@@ -168,6 +168,7 @@ class Recovery(models.TransientModel):
             .search_count(
                 [
                     ("cc_channel_id.cc_box_id", "=", conn.box_id.id),
+                    ("cc_channel_id.cc_is_group", "=", False),
                     ("cc_direction", "in", ["in", "out"]),
                     ("cc_external_id", "!=", False),
                     ("cc_revoked", "=", False),

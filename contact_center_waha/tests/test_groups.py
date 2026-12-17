@@ -365,3 +365,22 @@ class TestGroups(TransactionCase):
         self.assertEqual(
             self.process(self.event(name="")).author_guest_id.name, "Participante 0002"
         )
+
+    def test_direct_recovery_does_not_report_group_as_missing(self):
+        self.permit()
+        msg = self.process(self.event())
+        wiz = (
+            self.env["cc.waha.recovery"]
+            .with_user(self.manager)
+            .create(
+                {
+                    "connection_id": self.conn.id,
+                    "start": msg.date,
+                    "stop": msg.date,
+                }
+            )
+        )
+        with patch.object(Client, "history", return_value=[]):
+            wiz.action_preview()
+        self.assertIn("Só no Odoo: 0", wiz.summary)
+        self.assertFalse(wiz.fingerprint)
