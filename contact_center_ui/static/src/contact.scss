@@ -1,0 +1,28 @@
+.o_cc_contact {
+    overflow-wrap: anywhere;
+
+    .cc_identity, .cc_option {
+        padding: 12px;
+        border: 1px solid #d8e3e6;
+        border-radius: 9px;
+        color: #132e3b;
+        background: #f6f9fa;
+    }
+    .cc_option {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-top: 8px;
+        width: 100%;
+        text-align: start;
+        background: white;
+        &:hover:not(:disabled), &:focus-visible {
+            background: #e7f6f2;
+            border-color: #00685b;
+        }
+        &:disabled { opacity: .55; }
+    }
+    .form-control { min-width: 0; }
+    form .btn { flex-shrink: 0; white-space: nowrap; }
+}

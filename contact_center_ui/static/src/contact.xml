@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<templates xml:space="preserve">
+    <t t-name="contact_center_ui.ContactButton" owl="1">
+        <button type="button" class="cc_outline" t-att-disabled="props.busy" t-on-click="open">
+            <i class="fa fa-address-card-o" aria-hidden="true"/> Gerenciar contato
+        </button>
+    </t>
+    <t t-name="contact_center_ui.ContactLabel" owl="1">
+        <strong t-esc="p.name"/> <small class="text-muted">#<t t-esc="p.id"/></small>
+        <small class="d-block text-muted">
+            <t t-if="p.company">Empresa · número geral</t>
+            <t t-else="">Pessoa<t t-if="p.parent"> · <t t-esc="p.parent"/></t></t>
+            <t t-if="p.commercial and p.commercial !== p.parent and p.commercial !== p.name">
+                · Entidade comercial: <t t-esc="p.commercial"/>
+            </t>
+        </small>
+    </t>
+    <t t-name="contact_center_ui.ContactDialog" owl="1">
+        <Dialog title="title" size="'md'">
+            <div class="o_cc_contact">
+                <div t-if="s.error" class="alert alert-warning" role="alert" t-esc="s.error"/>
+                <t t-if="s.data">
+                    <t t-set="d" t-value="s.data"/>
+                    <div class="cc_identity">
+                        <small class="d-block text-muted mb-1">Vínculo atual<t t-if="d.phone"> · <t t-esc="d.phone"/></t></small>
+                        <strong t-if="d.locked">Contato indisponível para seu usuário</strong>
+                        <t t-elif="d.current">
+                            <t t-call="contact_center_ui.ContactLabel"><t t-set="p" t-value="d.current"/></t>
+                        </t>
+                        <strong t-else="">Visitante · sem vínculo</strong>
+                    </div>
+                    <p t-if="!editable" class="my-3">
+                        <t t-if="!d.locked">Entre no atendimento aberto para gerenciar o contato.</t>
+                        <t t-else="">Confira o cadastro, a empresa e o acesso antes de alterar o vínculo.</t>
+                    </p>
+                    <t t-elif="s.next !== null">
+                        <div t-if="s.next" class="cc_identity mt-3">
+                            <small class="d-block text-muted mb-1">Vincular esta conversa a</small>
+                            <t t-call="contact_center_ui.ContactLabel"><t t-set="p" t-value="s.next"/></t>
+                        </div>
+                        <h5 t-else="" class="mt-3">Desvincular e continuar como visitante?</h5>
+                        <p t-if="s.next and s.next.created" class="mt-2">Cadastro salvo. Voltar não apaga o contato.</p>
+                        <p class="mt-3 mb-0">Só o vínculo desta conversa muda. O histórico e o destinatário permanecem os mesmos. O vínculo não libera documentos.</p>
+                    </t>
+                    <t t-else="">
+                        <form class="d-flex gap-2 mt-3" t-on-submit.prevent="search">
+                            <input type="search" class="form-control" placeholder="Nome, empresa ou telefone" aria-label="Nome, empresa ou telefone" maxlength="80" t-model="s.query" t-att-disabled="s.busy"/>
+                            <button type="submit" class="btn btn-secondary" t-att-disabled="s.busy">Buscar</button>
+                        </form>
+                        <p t-if="s.busy" class="mt-2" role="status">Consultando…</p>
+                        <p t-elif="s.query.trim() !== s.term" class="mt-2 text-muted">Clique em Buscar ou pressione Enter.</p>
+                        <div t-else="" class="mt-2">
+                            <small class="text-muted" t-if="s.term">Resultados da busca</small>
+                            <small class="text-muted" t-elif="d.phone">Sugestões pelo número · confirme com o cliente</small>
+                            <small class="text-muted" t-else="">Sem telefone confirmado. Busque pelo nome.</small>
+                            <p t-if="!d.rows.length and (s.term or d.phone)" class="mt-2">Nenhum contato encontrado. Use ao menos duas letras ou três dígitos.</p>
+                            <button type="button" class="cc_option" t-foreach="d.rows" t-as="p" t-key="p.id"
+                                    t-att-disabled="d.current and d.current.id === p.id" t-on-click="() => s.next = p">
+                                <span><t t-call="contact_center_ui.ContactLabel"/></span><i class="fa fa-angle-right" aria-hidden="true"/>
+                            </button>
+                        </div>
+                        <p class="text-muted mt-3 mb-2">Se várias pessoas usam o número, escolha a própria empresa.</p>
+                        <div t-if="d.can_create" class="d-flex gap-2 flex-wrap">
+                            <button type="button" class="btn btn-link px-0" t-att-disabled="s.busy" t-on-click="() => this.create(false)">＋ Criar pessoa</button>
+                            <button type="button" class="btn btn-link px-0" t-att-disabled="s.busy" t-on-click="() => this.create(true)">＋ Criar empresa</button>
+                        </div>
+                    </t>
+                </t>
+            </div>
+            <t t-set-slot="footer">
+                <t t-if="editable and s.next !== null">
+                    <button class="btn btn-primary" t-att-disabled="s.busy" t-on-click="save">
+                        <t t-if="!s.next">Confirmar desvínculo</t>
+                        <t t-elif="s.data.current">Confirmar alteração</t>
+                        <t t-else="">Vincular</t>
+                    </button>
+                    <button class="btn btn-secondary" t-att-disabled="s.busy" t-on-click="() => s.next = null">Voltar</button>
+                </t>
+                <t t-else="">
+                    <button class="btn btn-secondary" t-on-click="props.close">
+                        <t t-if="editable and !s.data.current">Continuar como visitante</t><t t-else="">Fechar</t>
+                    </button>
+                    <button t-if="s.error" class="btn btn-primary" t-att-disabled="s.busy" t-on-click="search">Consultar novamente</button>
+                    <button t-if="editable and s.data.current" class="btn btn-link text-danger" t-att-disabled="s.busy" t-on-click="() => s.next = false">Desvincular</button>
+                </t>
+            </t>
+        </Dialog>
+    </t>
+</templates>

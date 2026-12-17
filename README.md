@@ -38,6 +38,33 @@ caixa, sim. Resolver encerra o atendimento para todos. Outra demanda no mesmo ca
 prefere o último operador elegível sem reservar a conversa. Arquivar e marcar como
 lida não alteram o WhatsApp. Links públicos em anexos da conversa são bloqueados.
 
+## Gerenciar contato
+
+Em uma conversa individual, **Gerenciar contato** mostra o vínculo atual.
+Para alterar, entre no atendimento aberto. Busque por nome, empresa ou telefone.
+A conexão WAHA pode sugerir contatos pelo telefone já confirmado do interlocutor,
+sem consulta ao provedor. Um LID não é um telefone e nenhuma coincidência vincula
+automaticamente. O operador ainda pode continuar atendendo sem cadastro.
+
+- Número pessoal: selecione a pessoa. A empresa, quando houver, vem do cadastro.
+- Número geral: selecione diretamente a empresa, sem criar um contato fictício.
+- Com acesso de criação e escrita em Contatos, **Criar pessoa** ou **Criar empresa**
+  abre o formulário do Odoo. Salvar o cadastro e confirmar o vínculo são decisões
+  separadas. Desfazer um vínculo não remove o cadastro.
+
+Cada conversa tem no máximo um vínculo comercial, independente do autor, do
+endereço de transporte, da equipe e de outras caixas. O contato não se torna
+membro do canal; as mensagens anteriores preservam a autoria original. Grupos
+não têm vínculo de cliente. Cadastros inativos ou indisponíveis para o operador
+não fornecem contexto; o acesso ao cadastro precisa ser revisto antes da troca.
+
+Para extensões, `cc.inbox._commercial_context(channel_id)` retorna o contato
+exato e a entidade comercial nativa como recordsets do operador, ou conjuntos
+vazios quando não há vínculo utilizável. Chame no contexto do usuário e empresa
+da caixa. Isso **não** concede acesso a faturas, vendas ou CRM, não confirma o
+destinatário e não exporta contexto para IA. A extensão deve validar as próprias
+permissões e o destino no momento da ação.
+
 ## Identidade, histórico e revisão
 
 Telefone e LID são chaves diferentes. Somente uma associação confiável no mesmo
@@ -124,7 +151,8 @@ intervalo continua exclusiva de conversas diretas.
 
 Para atualizar a partir da versão anterior desta reescrita, atualize juntos
 `contact_center,contact_center_ui,contact_center_waha` com `-u`, quando instalados.
-A migração troca a chave de deduplicação sem reclassificar o histórico.
+A migração troca a chave de deduplicação sem reclassificar o histórico. A versão 1.3.0
+adiciona o vínculo opcional de contato; não preenche conversas anteriores.
 
 ### Conferir intervalo e recuperar textos
 

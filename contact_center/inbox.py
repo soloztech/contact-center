@@ -312,8 +312,10 @@ class Inbox(models.Model):
                 [("user_id", "=", self.env.uid), ("channel_id", "in", channels.ids)]
             )
         }
+        contacts = self._linked_contacts(channels)
         rows = []
         for ch in channels:
+            partner = contacts.get(ch.id)
             ep = ch.cc_episode_id
             members = ch._cc_active(pool[ch.cc_box_id.id])
             pref = prefs.get(ch.id)
@@ -323,6 +325,7 @@ class Inbox(models.Model):
                     id=ch.id,
                     box_id=ch.cc_box_id.id,
                     name=ch.name,
+                    contact=self._contact_label(partner) if partner else False,
                     kind="group" if ch.cc_is_group else "direct",
                     member_ids=members.ids,
                     team=members.mapped("name"),

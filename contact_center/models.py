@@ -63,6 +63,11 @@ class Channel(models.Model):
 
     cc_box_id = fields.Many2one("cc.inbox", ondelete="restrict", index=True, copy=False)
     cc_is_group = fields.Boolean(copy=False)
+    # Internal routing does not depend on the commercial contact. The panel
+    # exposes only partners visible in the requesting user's current company.
+    cc_partner_id = fields.Many2one(
+        "res.partner", copy=False, ondelete="set null", groups="base.group_system"
+    )
     cc_guest_id = fields.Many2one("mail.guest", copy=False, ondelete="restrict")
     cc_episode_id = fields.Many2one("cc.episode", copy=False, ondelete="set null")
     cc_latest_id = fields.Many2one("mail.message", copy=False, index=True, ondelete="set null")

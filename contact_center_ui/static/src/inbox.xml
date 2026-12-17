@@ -140,7 +140,7 @@
                                 <span t-attf-class="cc_avatar cc_avatar_{{row.id % 4}}" t-esc="row.initials"/>
                                 <span class="cc_grow">
                                     <span class="cc_line">
-                                        <strong class="cc_grow cc_cut" t-esc="row.name"/>
+                                        <strong class="cc_grow cc_cut" t-esc="row.contact ? row.contact.name : row.name"/>
                                         <small t-esc="row.stamp"/>
                                     </span>
                                     <small class="cc_cut">
@@ -177,7 +177,13 @@
                                 <button class="cc_mobile cc_outline" t-on-click="() => state.screen = 'list'">Voltar</button>
                                 <span t-attf-class="cc_avatar cc_avatar_{{c.id % 4}}" t-esc="c.initials"/>
                                 <div class="cc_grow">
-                                    <h2 t-esc="c.name"/>
+                                    <h2 t-esc="c.contact ? c.contact.name : c.name"/>
+                                    <small t-if="c.contact" class="d-block">
+                                        <t t-if="c.contact.company">Empresa · número geral</t>
+                                        <t t-elif="c.contact.parent" t-esc="c.contact.parent"/>
+                                        <t t-else="">Pessoa</t>
+                                        <t t-if="c.name !== c.contact.name"> · No canal: <t t-esc="c.name"/></t>
+                                    </small>
                                     <strong t-if="c.blocked" role="alert">Destino em revisão · envio bloqueado</strong>
                                     <small t-elif="live and c.destination">Destino: <t t-esc="c.destination"/> · </small>
                                     <small>
@@ -186,6 +192,8 @@
                                         · <t t-call="contact_center_ui.Stage"/>
                                     </small>
                                 </div>
+                                <ContactButton t-if="c.kind === 'direct'" t-key="c.id + ':' + canPost"
+                                    channelId="c.id" canManage="!!canPost" busy="state.busy" onChanged.bind="contactChanged"/>
                                 <button class="cc_outline" t-att-disabled="state.busy" title="Somente para mim"
                                         t-on-click="() => this.perform(c.archived ? 'unarchive' : 'archive')">
                                     <i class="fa fa-archive" aria-hidden="true"/>

@@ -5,6 +5,7 @@ import { deserializeDateTime } from "@web/core/l10n/dates";
 import { _t } from "@web/core/l10n/translation";
 import { registry } from "@web/core/registry";
 import { useService } from "@web/core/utils/hooks";
+import { ContactButton } from "./contact";
 
 function filters() {
     return {
@@ -232,8 +233,9 @@ class Inbox extends Component {
                 box: boxes.find(box => box.id === row.box_id),
                 labels: labels.filter(label => row.tag_ids.includes(label.id)),
                 initials: row.kind === "group" ? "#" :
-                    row.name.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join("").toUpperCase(),
-                search: normalized(row.name + " " + (row.preview || "")),
+                    (row.contact?.name || row.name).trim().split(/\s+/).slice(0, 2).map(word => word[0]).join("").toUpperCase(),
+                search: normalized([row.name, row.preview || "", row.contact?.name || "",
+                    row.contact?.parent || "", row.contact?.commercial || ""].join(" ")),
             };
         });
         Object.assign(s, { me, boxes, agents, labels, rows, limited: rows.length >= limit });
@@ -246,6 +248,12 @@ class Inbox extends Component {
                 && row.mode === s.drafts[id].mode)) {
                 delete s.drafts[id];
             }
+        }
+    }
+
+    async contactChanged(id) {
+        if (this.state.current?.id === id) {
+            await this.refresh(id);
         }
     }
 
@@ -368,5 +376,6 @@ class Inbox extends Component {
     }
 }
 
+Inbox.components = { ContactButton };
 Inbox.template = "contact_center_ui.Inbox";
 registry.category("actions").add("contact_center_ui.inbox", Inbox);

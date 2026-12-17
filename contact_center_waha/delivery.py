@@ -44,6 +44,19 @@ class Inbox(models.Model):
                 mode = _("Recepção habilitada. Envio bloqueado. Apenas notas internas.")
             box.delivery_notice = f"{label} — {mode}"
 
+    def _contact_phone(self, ch):
+        conn = ch.cc_box_id._connections()
+        if not conn:
+            return super()._contact_phone(ch)
+        keys = conn._addresses(ch)
+        prefix = peer_prefix(conn.owner) + "pn:"
+        numbers = {key[len(prefix) :] for key in keys if key.startswith(prefix)}
+        if len(numbers) == 1 and not conn._disputed(keys):
+            number = numbers.pop()
+            if re.fullmatch("[1-9][0-9]{7,14}", number):
+                return "+" + number
+        return ""
+
     def _connections(self):
         return self.env["cc.waha.connection"].sudo().search([("box_id", "in", self.ids)])
 

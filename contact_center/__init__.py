@@ -1,1 +1,1 @@
-from . import inbox, models
+from . import inbox, models, contacts

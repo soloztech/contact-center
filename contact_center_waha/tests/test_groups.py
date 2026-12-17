@@ -149,6 +149,16 @@ class TestGroups(TransactionCase):
         self.admin.set_group_mode(GROUP, mode, 0)
         self.calls.clear()
 
+    def test_group_is_not_a_partner(self):
+        self.permit()
+        ch = self.process(self.event()).cc_channel_id
+        self.panel.perform(ch.id, "join")
+        with self.assertRaises(AccessError):
+            self.panel.contact_options(ch.id)
+        with self.assertRaises(AccessError):
+            self.panel.set_contact(ch.id, False, self.agent.partner_id.id)
+        self.assertFalse(self.panel._commercial_context(ch.id)[0])
+
     def test_no_automatic_admission_or_contact_import(self):
         guest_count = self.env["mail.guest"].sudo().search_count([])
         self.assertFalse(self.process(self.event()))
