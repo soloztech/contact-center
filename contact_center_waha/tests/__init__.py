@@ -1,1 +1,1 @@
-from . import test_waha
+from . import test_recovery, test_waha

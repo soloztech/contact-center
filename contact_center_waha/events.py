@@ -101,7 +101,7 @@ class Event(models.Model):
                 return True
         return False
 
-    def _apply_event(self, values):
+    def _apply_event(self, values, *, origin="live"):
         action = values.pop("action")
         state = values.pop("state", False)
         quote = values.pop("quote", False)
@@ -128,7 +128,7 @@ class Event(models.Model):
         ):
             if edited:
                 values["text"] = replacement
-            msg = self.box_id._receive(**values, resolved=(ch, keys, learned))
+            msg = self.box_id._receive(**values, resolved=(ch, keys, learned), origin=origin)
             ch = msg.cc_channel_id
         elif ch:
             msg = self.env["mail.message"].search(

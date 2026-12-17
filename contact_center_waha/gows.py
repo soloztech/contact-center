@@ -54,6 +54,10 @@ def decode(raw, headers, key, session, owner):
     event = json.loads(raw)
     if event["session"] != session or event["engine"] != "GOWS":
         raise PermissionError
+    return _normalize(event, owner)
+
+
+def _normalize(event, owner):
     action = event["event"]
     if action not in EVENTS:
         return None
@@ -150,3 +154,42 @@ def decode(raw, headers, key, session, owner):
         except (ValueError, AttributeError):
             values["quote"] = ("?", "invalid")
     return values
+
+
+def history_text(data, me, owner):
+    """Normalize an authenticated REST result, not a client-supplied webhook."""
+    raw = data.get("_data") or {}
+    info = raw.get("Info") or {}
+    if raw.get("IsReal") is not True or data.get("hasMedia") or data.get("isGroupStatus"):
+        return None
+    if any(
+        raw.get(k)
+        for k in ("IsViewOnce", "IsViewOnceV2", "IsViewOnceV2Extension", "IsEphemeral", "IsEdit")
+    ):
+        return None
+    message = raw.get("Message") or {}
+    extended = message.get("extendedTextMessage") or {}
+    text = message.get("conversation") or extended.get("text")
+    if (
+        not text
+        or text != data.get("body")
+        or (extended.get("contextInfo") or {}).get("expiration")
+    ):
+        return None
+    if info.get("IsGroup") is not False or info.get("Chat", "").endswith(
+        ("@broadcast", "@newsletter", "@g.us")
+    ):
+        return None
+    if jid(info["Chat"]) in {jid(me[k]) for k in ("id", "lid") if me.get(k)}:
+        return None
+    direction, peer, ref = data["id"].split("_", 2)
+    if (
+        direction != str(data["fromMe"]).lower()
+        or jid(peer) != jid(info["Chat"])
+        or ref != info["ID"]
+    ):
+        raise ValueError("History identity mismatch")
+    return _normalize(
+        {"event": "message.any", "timestamp": data["timestamp"] * 1000, "me": me, "payload": data},
+        owner,
+    )

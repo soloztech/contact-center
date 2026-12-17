@@ -5,6 +5,7 @@ from odoo.tools import html2plaintext
 
 CHANNEL = "mail.channel" if release.version_info[0] == 16 else "discuss.channel"
 MEMBER = CHANNEL + ".member"
+BATCH_REFRESH = object()
 ANSWERS = ("accepted", "sent", "delivered", "read", "played", "simulated")
 
 
@@ -45,6 +46,9 @@ class Inbox(models.Model):
         return result
 
     def _notify_agents(self, users=None):
+        # A recovery window signals once after processing, not once per row.
+        if self.env.context.get("cc_refresh") is BATCH_REFRESH:
+            return
         # Invalidate, never deliver conversation data via bus.
         team = self.sudo().user_ids if users is None else users
         for partner in team.partner_id:

@@ -94,6 +94,37 @@ Não ligar a uma conta operacional sem validar o tratamento de dados e retençã
 - 409: conflito de identidade; sem fusão automática. 503: colisão de inserção;
   a recuperação depende de nova entrega do provedor. Não há arquivo de contingência.
 
+### Conferir intervalo e recuperar textos
+
+Em uma base de homologação com a revisão anterior desta reescrita, atualize os
+addons com `-u contact_center,contact_center_waha` antes de abrir o assistente.
+
+Em **Configuração de atendimento → Conexões WAHA**, abra a conexão e clique em
+**Conferir intervalo**. Requer **WAHA configuration** e operador ativo na caixa
+da empresa atual. A conexão precisa receber eventos, com origem HTTPS e credencial
+de leitura da sessão configuradas; não precisa de permissão de envio ou do gestor.
+
+1. Selecione um intervalo passado (padrão: últimos 30 minutos; máximo: uma hora).
+   **Conferir** lê o histórico da conta sem baixar mídia e compara os textos
+   diretos pelo canal da caixa, direção e ID nativo. Não grava mensagens.
+2. **Só na WAHA** sinaliza candidatos, não prova perda. **Só no Odoo** pode ser
+   diferença de horário ou retenção do provedor. Nenhum item local é apagado.
+   Se o retorno atingir 100 registros brutos, divida o intervalo. Horários nos
+   limites são inclusivos; uma sobreposição é segura.
+3. **Recuperar textos** consulta o mesmo recorte outra vez. Mudança de rota ou
+   resultado exige nova conferência. Eventos válidos usam o mesmo processamento
+   da entrada, incluindo vínculos, proteção de destino e recibos. Apenas perguntas
+   sem resposta podem voltar à fila. Mesmo com sobreposição, não há reenvio.
+   Um erro não tratado reverte a janela. Conflitos de endereço ficam em revisão;
+   tombstones ou ecos sem prova podem ficar retidos.
+
+O assistente é manual: não cria cron, não envia mensagens, não marca leituras
+no provedor nem guarda o conteúdo do intervalo para a segunda etapa. Cada etapa
+consulta a sessão antes e depois de um único GET de histórico. Não inclui grupos,
+arquivos, mensagens temporárias ou de visualização única e não reconstitui uma
+sequência perdida de edições, revogações ou confirmações. Depende do histórico
+disponível no GOWS. Uma consulta após indisponibilidade não prova que o provedor reteve todos os fatos.
+
 ### Gestão opcional
 
 Instalar o gestor, por si só, **não cria nem conecta sessões**. As ações de
