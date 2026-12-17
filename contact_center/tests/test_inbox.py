@@ -350,3 +350,16 @@ class TestInbox(TransactionCase):
         self.assertFalse(self.ch.cc_episode_id)
         self.box._receive("visitor", "", "Tie", "at", occurred_at=end)
         self.assertTrue(self.ch.cc_episode_id and self.ch.cc_due)
+
+    def test_discuss_lists_only_ordinary_channels(self):
+        self.act(self.a, "join")
+        normal = self.env[CHANNEL].with_user(self.a).create({"name": "Ordinary"})
+        target = self.a.partner_id if CHANNEL == "mail.channel" else self.env[CHANNEL]
+        visible = target.with_user(self.a)._get_channels_as_member()
+        self.assertIn(normal, visible)
+        self.assertNotIn(self.ch, visible)
+        self.assertFalse(self.env[CHANNEL].with_user(self.a).search([("id", "=", self.ch.id)]))
+        self.assertTrue(self.row(self.a)["member_ids"])
+        self.assertTrue(self.box.with_user(self.b).get_messages(self.ch.id))
+        self.act(self.a, "send", "Still works")
+        self.assertEqual(self.ch.cc_latest_id.author_id, self.a.partner_id)
