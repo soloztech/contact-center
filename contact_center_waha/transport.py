@@ -13,6 +13,10 @@ class Unconfirmed(Exception):
     """A transport result that is unsafe to treat as success."""
 
 
+class Missing(Unconfirmed):
+    """The exact session lookup returned HTTP 404."""
+
+
 @dataclass(frozen=True)
 class Client:
     origin: str
@@ -26,11 +30,17 @@ class Client:
             response = requests.request(
                 "GET" if body is None else "POST",
                 self.origin + path,
-                headers={"X-Api-Key": self.api_key},
+                headers={"X-Api-Key": self.api_key, "Accept": "application/json"},
                 json=body,
                 timeout=(3, 8),
                 allow_redirects=False,
             )
+            if (
+                response.status_code == 404
+                and body is None
+                and path == "/api/sessions/" + self.session
+            ):
+                raise Missing()
             if 200 <= response.status_code < 300:
                 data = response.json()
                 if isinstance(data, dict):

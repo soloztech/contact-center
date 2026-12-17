@@ -417,3 +417,296 @@ class TestWaha(TransactionCase):
         pending = ch.cc_latest_id
         agent.perform(ch.id, "resolve")
         self.assertEqual(pending.cc_state, "failed")
+
+    def _mutation(self, ref, peer, alt=None, text=None):
+        event = self.update(ref, text)
+        data = event["payload"] if text else event["payload"]["after"]
+        data["from"] = peer
+        data["_data"]["Info"].update(Chat=peer, Sender=peer, SenderAlt=alt)
+        return event
+
+    def _intent(self, ch, key="b"):
+        agent = self.box.with_user(self.agent)
+        agent.perform(ch.id, "join")
+        agent.perform(ch.id, "send", {"key": key * 32, "text": "Test"})
+        return ch.cc_latest_id
+
+    def _reserve(self, msg, ref="R"):
+        with patch.dict(
+            os.environ, {self.route.api_ref: "fixture", self.route.origin_ref: self.server.url}
+        ):
+            return msg._reserve(self.route._client(), ref, False)
+
+    def test_late_address_reconciles_other_ids(self):
+        lid = "000123@lid"
+        deleted = self.process(self.event("A", alt=None))
+        edited = self.process(self.event("B", alt=None))
+        outgoing = self.process(self.event("C", alt=None, out=True))
+        self.process(self._mutation("A", lid))
+        self.process(self._mutation("B", lid, text="replacement"))
+        self.process(self.ack("C", peer=lid))
+        self.process(self._mutation("D", lid))
+        self.process(self.ack("C", peer="00991@lid"))
+        self.process(self.event("E"))
+        self.assertTrue(deleted.cc_revoked)
+        self.assertIn("replacement", edited.body)
+        self.assertEqual(outgoing.cc_state, "read")
+        self.assertFalse(self.process(self.event("D", alt=None)))
+        pending = self.env["cc.waha.delta"].sudo().search([("connection_id", "=", self.route.id)])
+        self.assertCountEqual(pending.mapped("ref"), ["D", "C"])
+        self.assertFalse(pending.filtered("revoked").replacement)
+
+    def test_updates_can_prove_pairs(self):
+        for i, text in enumerate(("fixed", None)):
+            lid, phone = f"10{i}@lid", f"900{i}@c.us"
+            first = self.process(self.event("A", lid, None))
+            ch = first.cc_channel_id
+            self.process(self._mutation("A", lid, phone, text))
+            self.assertEqual(len(self.route._addresses(ch)), 2)
+            self.assertEqual(self.process(self.event("B", phone, None)).cc_channel_id, ch)
+            self.assertEqual(first.cc_episode_id, ch.cc_episode_id)
+        self.process(self._mutation("late", "333@lid", "3333@c.us", "fixed"))
+        ch = self.process(self.event("unrelated", "3333@c.us", None)).cc_channel_id
+        self.assertEqual(len(self.route._addresses(ch)), 2)
+
+    def _conflict(self, event):
+        from odoo.addons.contact_center.inbox import AddressConflict
+
+        # Match the controller: catch inside the savepoint. Odoo's
+        # assertRaises rolls it back and would erase the review.
+        with self.env.cr.savepoint():
+            try:
+                self.process(event)
+            except AddressConflict:
+                return
+            self.fail("Disputed addresses accepted")
+
+    def test_conflict_holds_old_and_new_intents(self):
+        self.route.allow_send = True
+        ch = self.process(self.event()).cc_channel_id
+        msg = self._intent(ch)
+        for _i in range(2):
+            self._conflict(self.event("bad", alt="00123@lid"))
+        agent = self.box.with_user(self.agent)
+        self.assertTrue(agent.get_panel()["conversations"][0]["blocked"])
+        self.assertFalse(self._reserve(msg))
+        with self.assertRaises(UserError):
+            self._intent(ch, "c")
+        agent.perform(ch.id, "note", "Internal only")
+        other = self.process(self.event("x", "999@c.us", "888@lid")).cc_channel_id
+        self.assertTrue(self._reserve(self._intent(other, "e"), "separate"))
+        review = self.env["cc.address.review"].sudo().search([("box_id", "=", self.box.id)])
+        self.assertEqual(len(review), 1)
+        with self.assertRaises(AccessError):
+            review.with_user(self.agent).action_keep_separate()
+        self.assertFalse(review.with_user(self.tech).search([("id", "=", review.id)]))
+        self.agent.sudo().write(
+            {"groups_id": [(4, self.env.ref("contact_center.group_manager").id)]}
+        )
+        review.with_user(self.agent).action_keep_separate()
+        self.assertEqual(review.reviewer_id, self.agent)
+        self.assertEqual(msg.cc_state, "pending")
+        self.assertFalse(msg.cc_external_id)
+        self.assertTrue(self._reserve(msg))
+
+    def test_existing_channels_not_merged(self):
+        self.route.allow_send = True
+        left = self.process(self.event(alt=None)).cc_channel_id
+        right = self.process(self.event(peer="000123@lid", alt=None)).cc_channel_id
+        self._conflict(self.event("bad"))
+        self.assertNotEqual(left, right)
+        for ch in (left, right):
+            with self.assertRaises(UserError):
+                self._intent(ch)
+
+    def test_unknown_echo_waits_for_proof(self):
+        self.route.allow_send = True
+        ch = self.process(self.event(alt=None)).cc_channel_id
+        msg = self._intent(ch)
+        self.assertTrue(self._reserve(msg))
+        for _i in range(2):
+            self.assertFalse(self.process(self.event("R", "000123@lid", None, True)))
+        self.assertEqual(msg.cc_state, "uncertain")
+        self.assertEqual(len(self.box.with_user(self.agent).get_panel()["conversations"]), 1)
+        self.process(self.event("link"))
+        self.assertEqual(msg.cc_state, "accepted")
+        self.assertEqual(msg.author_id, self.agent.partner_id)
+        self.assertEqual(
+            self.env["mail.message"].sudo().search([("cc_external_id", "=", "R")]), msg
+        )
+        other = self.process(self.event("R", "999@c.us", None, True))
+        self.assertNotEqual(other, msg)
+        self.assertFalse(other.cc_sender_id)
+
+    def test_destination_pinned_at_intent(self):
+        self.route.allow_send = True
+        ch = self.process(self.event(peer="000123@lid", alt=None)).cc_channel_id
+        msg = self._intent(ch)
+        self.process(self.event("pair"))
+        packet, peers = self._reserve(msg)
+        self.assertEqual(packet["chatId"], "000123@lid")
+        self.assertIn("pn:990000000002", peers)
+        with self.assertRaises(UserError):
+            self.box.with_user(self.agent).perform(
+                ch.id, "send", {"text": "Test", "key": "c" * 32, "destination": "pn:999"}
+            )
+
+    def test_failure_recalculates_demand(self):
+        self.route.allow_send = True
+        ch = self.process(self.event()).cc_channel_id
+        first = self._intent(ch)
+        self._reserve(first, "X_1")
+        first._cc_progress("accepted")
+        self.assertFalse(ch.cc_due)
+        self.assertEqual(ch.cc_episode_id.last_agent_id, self.agent)
+        self.process(self.ack(ack=-1))
+        self.assertEqual(first.cc_state, "failed")
+        self.assertTrue(ch.cc_due)
+        self.assertFalse(ch.cc_episode_id.last_agent_id)
+        second = self._intent(ch, "e")
+        second._cc_progress("delivered")
+        second._cc_progress("failed")
+        self.assertEqual(second.cc_state, "delivered")
+        self.assertFalse(ch.cc_due)
+        self.assertEqual(ch.cc_episode_id.last_agent_id, self.agent)
+
+    def test_check_closed_no_resume(self):
+        self.route.allow_send = True
+        ch = self.process(self.event()).cc_channel_id
+        msg = self._intent(ch)
+        self._reserve(msg, "X_1")
+        agent = self.box.with_user(self.agent)
+        agent.perform(ch.id, "resolve")
+        self.assertTrue(
+            next(m["can_check"] for m in agent.get_messages(ch.id) if m["id"] == msg.id)
+        )
+        with patch.object(type(msg), "_after_commit") as schedule:
+            agent.perform(ch.id, "check", msg.id)
+            schedule.assert_called_once_with(check=True)
+        self.assertFalse(ch.cc_episode_id)
+        self.assertFalse(msg._allowed(False))
+        self.assertTrue(msg._allowed(True))
+        self.box._receive("whatsapp:pn:990000000001:pn:990000000002", "", "More", "new")
+        self.process(self.ack())
+        self.assertTrue(ch.cc_due)
+        self.assertFalse(ch.cc_episode_id.last_agent_id)
+        self.box.write({"user_ids": [(3, self.agent.id)]})
+        with self.assertRaises(AccessError):
+            agent.perform(ch.id, "check", msg.id)
+
+    def test_quote_late_and_direction(self):
+        reply = self.event("quote")
+        reply["payload"]["replyTo"] = {"id": "A", "participant": self.owner, "body": "not trusted"}
+        cited = self.process(reply)
+        self.assertFalse(cited.cc_quote_id)
+        wrong = self.process(self.event("A"))
+        self.assertFalse(cited.cc_quote_id)
+        data = self.box.with_user(self.agent).get_messages(cited.cc_channel_id.id)
+        row = next(row for row in data if row["id"] == cited.id)
+        self.assertEqual(row["quote"], "Referência indisponível")
+        right = self.process(self.event("A", out=True))
+        self.assertEqual(cited.cc_quote_id, right)
+        peer = self.event("peer-quote")
+        peer["payload"]["replyTo"] = {"id": "A", "participant": "000123@lid"}
+        self.assertEqual(self.process(peer).cc_quote_id, wrong)
+        with self.assertRaises(AccessError):
+            cited.with_user(self.agent).read(["cc_quote_ref"])
+
+    def test_quote_ambiguity_and_late_alias(self):
+        target = self.process(self.event("A", alt=None))
+        reply = self.event("quote", alt=None)
+        reply["payload"]["replyTo"] = {"id": "A", "participant": "000123@lid"}
+        cited = self.process(reply)
+        self.assertFalse(cited.cc_quote_id)
+        unknown = self.event("other-quote", alt=None)
+        unknown["payload"]["replyTo"] = {"id": "A"}
+        bare = self.process(unknown)
+        self.assertEqual(bare.cc_quote_id, target)
+        self.process(self.event("link"))
+        self.assertEqual(cited.cc_quote_id, target)
+        self.process(self.event("A", out=True))
+        self.assertFalse(bare.cc_quote_id)
+        self.assertEqual(cited.cc_quote_id, target)
+
+    def test_quote_never_learns_a_foreign_identity(self):
+        self.process(self.event("A"))
+        for i, who in enumerate(["990000000003@c.us", "123@g.us", "status@broadcast"]):
+            event = self.event("ref%d" % i)
+            event["payload"]["replyTo"] = {"id": "A", "participant": who}
+            msg = self.process(event)
+            self.assertFalse(msg.cc_quote_id)
+        self.assertEqual(len(self.route._addresses(msg.cc_channel_id)), 2)
+        status = self.event("status-quote")
+        status["payload"]["replyTo"] = {"id": "A", "participant": "990000000002@c.us"}
+        status["payload"]["_data"]["Message"] = {
+            "extendedTextMessage": {"contextInfo": {"remoteJID": "status@broadcast"}}
+        }
+        self.assertFalse(self.process(status).cc_quote_id)
+
+    def test_edit_tie_is_not_an_order(self):
+        msg = self.process(self.event("A"))
+        for action, body in [("z", "first edit"), ("a", "second edit"), ("zzz", "third")]:
+            edit = self.update("A", body)
+            edit["payload"]["_data"]["Info"]["ID"] = action
+            self.process(edit)
+            self.assertIn("first edit", msg.body)
+        self.process(self.update("A"))
+        self.process(self.update("A", "never restore"))
+        self.assertTrue(msg.cc_revoked)
+        self.assertNotIn("first edit", msg.body)
+
+    def test_observer_cannot_be_second_sender(self):
+        from odoo.tools import mute_logger
+        from psycopg2 import IntegrityError
+
+        second = self.env["cc.inbox"].sudo().create({"name": "Observer"})
+        mirror = self.route.copy(
+            {
+                "session": "mirror",
+                "owner": "990000000001:4@s.whatsapp.net",
+                "box_id": second.id,
+                "enabled": True,
+            }
+        )
+        self.route.allow_send = True
+        with mute_logger("odoo.sql_db"), self.assertRaises(IntegrityError), self.env.cr.savepoint():
+            mirror.allow_send = True
+            self.env.flush_all()
+        self.assertTrue(mirror.enabled)
+        self.assertFalse(mirror.allow_send)
+        self.route.allow_send = False
+        mirror.allow_send = True
+        self.assertEqual(mirror.sender_key, "pn:990000000001")
+
+    def test_shared_sender_map_rechecked_before_reservation(self):
+        account = "pn:990000000001"
+
+        def mapping(name):
+            return patch.dict(
+                os.environ,
+                {"CC_WAHA_SENDERS": json.dumps({account: name + ":" + self.route.route_id})},
+            )
+
+        with mapping("another_database"), self.assertRaises(ValidationError):
+            self.route.allow_send = True
+        with mapping(self.env.cr.dbname):
+            self.route.allow_send = True
+            ch = self.process(self.event()).cc_channel_id
+            msg = self._intent(ch)
+        with mapping("another_database"):
+            self.assertFalse(self._reserve(msg))
+            self.assertEqual(self.box._delivery_modes()[self.box.id], "observe")
+        with patch.dict(os.environ, {"CC_WAHA_SENDERS": "{invalid"}):
+            self.assertFalse(self._reserve(msg))
+
+    def test_unseen_alternate_must_not_apply_foreign_revocation(self):
+        self.route.allow_send = True
+        # The LID isn't bound to a channel yet, but a prior deletion proves
+        # it was used with a different phone. Do not consume that tombstone.
+        self.process(self._mutation("A", "000123@lid", "990000000003@c.us"))
+        msg = self.process(self.event("A", alt=None))
+        self._conflict(self.event("link"))
+        self.assertFalse(msg.cc_revoked)
+        self.assertEqual(len(self.route._addresses(msg.cc_channel_id)), 1)
+        self.assertTrue(self.box.with_user(self.agent).get_panel()["conversations"][0]["blocked"])
+        self.assertFalse(self.process(self.event("A", "990000000003@c.us", "000123@lid")))

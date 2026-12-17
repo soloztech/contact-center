@@ -1,0 +1,18 @@
+{
+    "name": "Contact Center - WAHA Session Manager",
+    "summary": "Provisionamento e pareamento delegado de sessões GOWS",
+    "version": "18.0.1.0.0",
+    "category": "Productivity/Discuss",
+    "installable": True,
+    "license": "AGPL-3",
+    "author": "Contact Center Contributors",
+    "depends": ["contact_center_waha", "web"],
+    "data": ["views/config.xml"],
+    "assets": {
+        "web.assets_backend": [
+            "contact_center_waha_manager/static/src/pairing.js",
+            "contact_center_waha_manager/static/src/pairing.xml",
+            "contact_center_waha_manager/static/src/pairing.scss",
+        ],
+    },
+}

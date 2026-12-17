@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<templates xml:space="preserve">
+    <t t-name="contact_center_waha_manager.Pairing" owl="1">
+        <section class="o_action o_cc_pairing">
+            <div class="cc_pair_card">
+                <h2><i class="fa fa-whatsapp" aria-hidden="true"/> Parear WhatsApp</h2>
+                <p>Use somente o aparelho da conta autorizada. Não compartilhe o QR Code.</p>
+                <t t-if="state.options.length">
+                    <label for="cc_pair_connection">Conexão</label>
+                    <div class="cc_pair_line">
+                        <select id="cc_pair_connection" class="form-select" t-on-change="select">
+                            <option value="" t-if="!state.id">Selecione uma conexão</option>
+                            <option t-foreach="state.options" t-as="item" t-key="item.id" t-att-value="item.id"
+                                    t-att-selected="state.id === item.id" t-esc="item.name"/>
+                        </select>
+                        <button class="btn btn-secondary" t-att-disabled="!state.id || state.busy" t-on-click="verify">Verificar</button>
+                    </div>
+                </t>
+                <p t-elif="!state.warning">Nenhuma conexão autorizada para este usuário.</p>
+                <div role="status" aria-live="polite">
+                    <p t-if="state.warning" class="cc_pair_warning" t-esc="state.warning"/>
+                    <p t-elif="state.status" t-esc="labels[state.status]"/>
+                </div>
+                <div t-if="state.url" class="cc_pair_qr">
+                    <img t-att-src="state.url" t-key="state.url" draggable="false" alt="QR Code para parear o aparelho" t-on-error="unavailable"/>
+                    <p>No WhatsApp, abra <strong>Aparelhos conectados</strong> e toque em <strong>Conectar aparelho</strong>. O código fica visível por até 20 segundos.</p>
+                    <button class="btn btn-secondary" t-on-click="() => this.clear()">Ocultar QR Code</button>
+                </div>
+                <button t-elif="state.status === 'SCAN_QR_CODE'" class="btn btn-primary"
+                        t-att-disabled="state.busy" t-on-click="showCode">Exibir QR Code</button>
+            </div>
+        </section>
+    </t>
+</templates>

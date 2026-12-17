@@ -1,4 +1,5 @@
 # License AGPL-3.0-or-later
+import json
 import os
 import re
 import uuid
@@ -71,6 +72,7 @@ class Connection(models.Model):
     session = fields.Char(required=True, copy=False)
     owner = fields.Char(required=True, copy=False, help="Expected WhatsApp account JID (phone).")
     enabled = fields.Boolean(default=False, copy=False)
+    sender_key = fields.Char(compute="_compute_sender", store=True, copy=False)
     allow_send = fields.Boolean(string="Allow WhatsApp delivery", copy=False, default=False)
     generation = fields.Char(
         default=lambda self: uuid.uuid4().hex, required=True, readonly=True, copy=False
@@ -85,6 +87,11 @@ class Connection(models.Model):
     origin_ref = fields.Char(compute="_paths")
 
     _sql_constraints = [
+        (
+            "single_sender",
+            "unique(sender_key)",
+            "This WhatsApp account already has an outbound route.",
+        ),
         ("unique_session", "unique(server_id,session)", "Session already registered."),
         ("unique_route", "unique(route_id)", "Duplicate webhook route."),
         ("unique_box", "unique(box_id)", "Only one WAHA connection per inbox in this version."),
@@ -127,10 +134,38 @@ class Connection(models.Model):
             self.sudo().box_id._notify_agents()
         return result
 
+    @api.depends("owner", "enabled", "allow_send")
+    def _compute_sender(self):
+        for route in self:
+            try:
+                route.sender_key = jid(route.owner) if route.allow_send and route.enabled else False
+            except ValueError:
+                raise ValidationError(_("Invalid WhatsApp account.")) from None
+
+    def _selected(self):
+        """Multi-ERP deployments share a routing map, never their credentials."""
+        self.ensure_one()
+        raw = os.getenv("CC_WAHA_SENDERS")
+        if raw is None:
+            return True
+        try:
+            routes = json.loads(raw)
+            return (
+                isinstance(routes, dict)
+                and routes.get(jid(self.owner)) == f"{self.env.cr.dbname}:{self.route_id}"
+            )
+        except ValueError:
+            return False
+
     @api.constrains("allow_send", "enabled")
     def _check_sending(self):
         if any(c.allow_send and not c.enabled for c in self):
             raise ValidationError(_("Enable event reception before sending."))
+        for route in self.filtered("allow_send"):
+            if not route._selected():
+                raise ValidationError(
+                    _("This installation is not the selected sender for this account.")
+                )
 
     def _client(self):
         self.ensure_one()

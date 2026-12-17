@@ -1,0 +1,23 @@
+.o_cc_pairing {
+    overflow: auto;
+    padding: 20px;
+    background: #f6f9fa;
+    color: #132e3b;
+    .cc_pair_card {
+        margin: 0 auto;
+        max-width: 480px;
+        padding: 20px;
+        background: white;
+        border: 1px solid #dfe7eb;
+        border-radius: 12px;
+    }
+    h2 { font-size: 19px; font-weight: 650; }
+    i { color: #00685b; margin-right: 4px; }
+    p { margin: 10px 0; }
+    label { font-weight: 600; }
+    .cc_pair_line { display: flex; gap: 8px; }
+    select { min-width: 0; }
+    .cc_pair_warning { color: #845306; }
+    .cc_pair_qr { text-align: center; }
+    img { width: 300px; max-width: 100%; height: auto; }
+}

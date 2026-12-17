@@ -10,6 +10,7 @@ O projeto não depende do repositório anterior em tempo de execução.
 | `contact_center` | Caixas, participação em canais nativos, episódios, permissões, aliases e histórico em Mail. |
 | `contact_center_ui` | Painel OWL, filtros, convites, transferências, notas, marcadores e arquivo pessoal. |
 | `contact_center_waha` | Conector opcional de texto direto GOWS: entrada, saída, citação, edição e revogação recebidas, recibos e conciliação por ID. |
+| `contact_center_waha_manager` | Extensão opcional: provisionamento de sessão, pareamento delegado e verificação do titular. |
 
 ## Experimentar em uma base isolada
 
@@ -30,6 +31,34 @@ transferir substitui apenas quem transfere. Sair não revoga a leitura; remover 
 caixa, sim. Resolver encerra o atendimento para todos. Outra demanda no mesmo canal
 prefere o último operador elegível sem reservar a conversa. Arquivar e marcar como
 lida não alteram o WhatsApp. Links públicos em anexos da conversa são bloqueados.
+
+## Identidade, histórico e revisão
+
+Telefone e LID são chaves diferentes. Somente uma associação confiável no mesmo
+papel, caixa e conta pode ligá-las. Se um par chegar por edição ou exclusão,
+também vale como prova. Ao aprender um endereço, a mesma transação reavalia
+as atualizações antecipadas dos endereços envolvidos, não o histórico inteiro.
+Um eco com ID reservado mas destinatário ainda desconhecido aguarda prova;
+o ID sozinho não autoriza atribuir a mensagem ao atendente. Não há fusão de
+canais nem redirecionamento automático de uma intenção a outro endereço.
+
+Em conflito, a rota responde 409 e registra os identificadores em disputa sem
+o conteúdo da mensagem. A saída é bloqueada, inclusive para reservas pendentes.
+Quem ainda tem acesso pode ler e registrar notas. Em **Configuração de
+atendimento → Conflitos de endereço**, o usuário com **Configuration** e **Agent**
+da caixa pode conferir os vínculos e confirmar a manutenção dos destinos separados.
+A decisão registra data e revisor, não reaplica eventos nem dispara um envio.
+Quando os vínculos anteriores não forem confiáveis, mantenha o bloqueio; ainda
+não há rotina de transferência de histórico ou de correção cadastral automática.
+
+O método interno `_receive` admite `origin="live"` (padrão),
+`origin="recovery"` para lacuna e `origin="import"` para histórico silencioso.
+Não aceite a origem do cliente HTTP. Uma importação não abre atendimento,
+não muda a prévia e não notifica. O horário de uma nota não resolve uma pergunta
+atrasada. Falha posterior ao aceite pode devolver a pendência; confirmação de
+um episódio antigo não encerra o novo. Citação sem alvo seguro não exibe corpo
+fornecido pelo remetente. Edições empatadas mantêm o estado conhecido e uma
+revogação tem precedência.
 
 ## WAHA · comece pela observação
 
@@ -65,6 +94,48 @@ Não ligar a uma conta operacional sem validar o tratamento de dados e retençã
 - 409: conflito de identidade; sem fusão automática. 503: colisão de inserção;
   a recuperação depende de nova entrega do provedor. Não há arquivo de contingência.
 
+### Gestão opcional
+
+Instalar o gestor, por si só, **não cria nem conecta sessões**. As ações de
+**Contact Center / WAHA provisioning** usam segredos externos adicionais:
+
+- `CC_WAHA_ADMIN_KEY_<ROTA>`: consulta e criação de sessão.
+- `CC_WAHA_CONTROL_KEY_<ROTA>`: controle restrito da sessão, consulta e QR.
+- `CC_WAHA_CALLBACK_ORIGIN`: origem HTTPS do Odoo receptor, sem caminho.
+
+Crie a conexão desativada e salve-a antes de definir as variáveis. No formulário,
+**Provisionar** cria a sessão parada com o marcador de rota, os quatro eventos
+e HMAC. Se a resposta falhar, o gestor confere o estado por GET. Não adota uma
+sessão de mesmo nome sem o marcador e o webhook esperados. **Iniciar para
+parear** inicia uma sessão gerida parada. Não há exclusão ou desconexão
+automática. Mudanças de configuração remota exigem revisão.
+
+Em **Autorizar pareamento** selecione operadores internos da caixa. **Parear
+WhatsApp → Verificar → Exibir QR Code** só funciona para sessões autorizadas
+em espera. O QR não é anexo: a tela descarta a imagem ao sair, ao perder acesso
+na próxima consulta ou após 20 segundos. Ocultar a imagem não invalida uma
+cópia já obtida nem substitui a expiração no provedor. **Conferir e habilitar
+recepção** exige o titular esperado e inicia somente observação. Use credenciais
+com o mínimo de permissões no servidor ou proxy.
+
+### Uma rota emissora por conta
+
+O banco impõe uma única saída por titular normalizado, permitindo espelhos de
+leitura. **Se mais de uma instalação usa as mesmas contas**, configure em todos
+os processos o mesmo mapa externo `CC_WAHA_SENDERS` antes de habilitar saídas:
+
+```json
+{"pn:9990001":"demo_db:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+```
+
+À direita ficam o nome do banco, dois pontos e o identificador da rota do
+webhook. Use rotas distintas e não replique as credenciais para clones. Com o
+mapa definido, conta ausente, mapa inválido ou rota diferente não autoriza
+envio. Sem a variável o controle é apenas local. O mapa não faz descoberta
+entre servidores: a operação deve manter a configuração coerente, desativar a
+rota antiga, conferir as pendências, atualizar os processos e só então habilitar
+a nova. Mudanças não disparam reenvio.
+
 ### Saída e conciliação
 
 **Permitir envio real** autoriza os participantes ativos a enviar a clientes.
@@ -79,7 +150,8 @@ disparam envio. A tela diferencia simulação, observação e envio ativo.
 3. **Pendente** ainda não fez POST e permite retomada validada pelo autor.
    **Envio incerto** já reservou ID: não repetir; **Verificar envio** consulta
    somente o ID e exige correspondência de conversa e direção. Ausência no
-   provedor não prova que o cliente não recebeu. Reconfigurar a conexão invalida
+   provedor não prova que o cliente não recebeu. O autor que continua autorizado
+   na caixa pode consultar um envio incerto mesmo após resolver, sem reabrir. Reconfigurar a conexão invalida
    a rota anterior. Evite trocas com envios em andamento.
 4. Aceite HTTP não equivale a entrega. Eco, ACK e resposta usam o mesmo ID no
    contexto da conta, conversa e direção; não há correspondência por texto.
@@ -99,6 +171,10 @@ odoo-bin -d cc_test -i account,contact_center_ui,contact_center_waha \
   --without-demo=all --max-cron-threads=0 --stop-after-init --test-enable \
   --test-tags /contact_center,/contact_center_waha
 ```
+
+Para incluir a gestão opcional, adicione `contact_center_waha_manager` à lista
+de instalação e `/contact_center_waha_manager` às tags. Os testes usam respostas
+simuladas; não exigem uma conta WhatsApp.
 
 `account` habilita o teste de separação de faturas, não é uma dependência de
 operação. [Testes do núcleo](contact_center/tests/test_inbox.py) e

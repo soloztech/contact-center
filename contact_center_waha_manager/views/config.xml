@@ -1,0 +1,34 @@
+<odoo>
+    <record id="group_provision" model="res.groups">
+        <field name="name">Contact Center / WAHA provisioning</field>
+        <field name="implied_ids" eval="[(4,ref('contact_center_waha.group_waha'))]"/>
+    </record>
+    <record id="manager_form" model="ir.ui.view">
+        <field name="name">cc.waha.connection.manager</field>
+        <field name="model">cc.waha.connection</field>
+        <field name="inherit_id" ref="contact_center_waha.conn_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//sheet" position="inside">
+                <group string="Gestão de sessão" groups="contact_center_waha_manager.group_provision">
+                    <field name="managed" string="Provisionada pelo Odoo"/>
+                    <field name="pair_user_ids" string="Autorizar pareamento" widget="many2many_tags" domain="[('share','=',False)]" options="{'no_create': True}"/>
+                    <field name="admin_ref" string="Variável de provisionamento"/>
+                    <field name="control_ref" string="Variável de pareamento"/>
+                    <field name="admin_status" string="Última verificação"/>
+                    <field name="checked_by" string="Verificada por"/>
+                    <field name="checked_at" string="Em"/>
+                </group>
+                <div groups="contact_center_waha_manager.group_provision" class="d-flex flex-wrap gap-2">
+                    <button type="object" name="action_provision" string="1. Provisionar" confirm="Criar a sessão parada com os eventos de texto, se ainda não existir?"/>
+                    <button type="object" name="action_start_pairing" string="2. Iniciar para parear" confirm="Iniciar a sessão parada na WAHA?"/>
+                    <button type="object" name="action_verify_account" string="3. Conferir e habilitar recepção" confirm="Conferir o titular e habilitar a recepção se estiver correto? Esta ação não permite o envio."/>
+                </div>
+            </xpath>
+        </field>
+    </record>
+    <record id="action_pair" model="ir.actions.client">
+        <field name="name">Parear WhatsApp</field>
+        <field name="tag">contact_center_waha_manager.pairing</field>
+    </record>
+    <menuitem id="menu_pair" name="Parear WhatsApp" sequence="51" action="action_pair" groups="contact_center.group_agent,contact_center_waha_manager.group_provision"/>
+</odoo>

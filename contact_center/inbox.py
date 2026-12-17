@@ -5,6 +5,11 @@ from odoo.tools import html2plaintext
 
 CHANNEL = "mail.channel" if release.version_info[0] == 16 else "discuss.channel"
 MEMBER = CHANNEL + ".member"
+ANSWERS = ("accepted", "sent", "delivered", "read", "played", "simulated")
+
+
+class AddressConflict(ValidationError):
+    """A rejected association whose review must survive webhook admission."""
 
 
 class Inbox(models.Model):
@@ -72,8 +77,46 @@ class Inbox(models.Model):
             )
         )
 
+    def _resolve(self, keys, unbound=None):
+        """Resolve once per event. Only the text path may create a channel."""
+        self.ensure_one()
+        Alias = self.env["cc.alias"]
+
+        def lookup(addresses):
+            return Alias.search([("box_id", "=", self.id), ("key", "in", sorted(addresses))])
+
+        known = lookup(keys)
+        if unbound and len(known) < len(keys):
+            # A newly asserted alternate can itself be part of an orphaned
+            # pair. Validate it before attaching or applying any old updates.
+            extra = unbound(keys.difference(known.mapped("key"))) - keys
+            if extra:
+                known |= lookup(extra)
+                keys = keys | extra
+        ch = known.channel_id
+        for channel in ch.sorted("id"):
+            channel._cc_lock(change=True)
+        existing = set(Alias.search([("channel_id", "in", ch.ids)]).mapped("key")) if ch else set()
+        addresses = existing | keys
+        if len(ch) > 1 or len({k.rpartition(":")[0] for k in addresses}) != len(addresses):
+            self.env["cc.address.review"]._block(self, keys)
+            raise AddressConflict(_("Conflicting addresses. Outbound delivery blocked for review."))
+        missing = keys - existing
+        if ch and missing:
+            ch._cc_bind(missing)
+        return ch, addresses, bool(missing)
+
     def _receive(
-        self, remote, name, text, native_id, direction="in", aliases=(), occurred_at=False
+        self,
+        remote,
+        name,
+        text,
+        native_id,
+        direction="in",
+        aliases=(),
+        occurred_at=False,
+        resolved=None,
+        origin="live",
     ):
         """Trusted adapter only: remote and native_id are scoped, normalized keys."""
         self.ensure_one()
@@ -85,13 +128,10 @@ class Inbox(models.Model):
             or direction not in ("in", "out")
         ):
             raise AccessError(_("Invalid admission."))
+        if origin not in ("live", "recovery", "import"):
+            raise ValidationError(_("Invalid admission origin."))
+        ch, keys, learned = resolved or self._resolve({remote, *aliases})
         Channel = self.env[CHANNEL]
-        keys = {remote, *aliases}
-        Alias = self.env["cc.alias"]
-        known = Alias.search([("box_id", "=", self.id), ("key", "in", list(keys))])
-        ch = known.channel_id
-        if len(ch) > 1:
-            raise ValidationError(_("Address conflict: manual review required."))
         if not ch:
             guest = self.env["mail.guest"].create({"name": name or _("Visitor")})
             ch = Channel.create(
@@ -105,16 +145,7 @@ class Inbox(models.Model):
             )
             # Native channel creation adds the technical creator; it is not an agent.
             ch.channel_member_ids.unlink()
-        ch._cc_lock()
-        missing = keys.difference(known.mapped("key"))
-        if missing:
-            # Direct addresses use scoped namespace:value. A second number for
-            # one LID must not silently merge two different conversations.
-            all_keys = missing | set(Alias.search([("channel_id", "=", ch.id)]).mapped("key"))
-            namespaces = {key.rpartition(":")[0] for key in all_keys}
-            if len(namespaces) != len(all_keys):
-                raise ValidationError(_("Address conflict: manual review required."))
-            Alias.create([{"channel_id": ch.id, "key": key} for key in sorted(missing)])
+            ch._cc_bind(keys)
         Msg = self.env["mail.message"]
         found = Msg.search(
             [
@@ -126,22 +157,38 @@ class Inbox(models.Model):
         )
         if found:
             return found
-        # Late history must not reopen a resolved conversation or move its preview backwards.
-        late = bool(occurred_at and ch.cc_latest_id and occurred_at < ch.cc_latest_id.date)
-        inbound = direction == "in"
-        if inbound and not ch.cc_episode_id:
-            prev = self.env["cc.episode"].search(
-                [("channel_id", "=", ch.id)], order="id desc", limit=1
-            )
-            if occurred_at and prev.closed_at and occurred_at < prev.closed_at:
-                late = True
-        if late:
-            msg = ch._cc_add(
+        if origin == "import":
+            return ch._cc_add(
                 text, direction, native_id=native_id, occurred_at=occurred_at, history=True
             )
-            self._notify_agents()
-            return msg
-        if inbound and not ch.cc_episode_id:
+        inbound = direction == "in"
+        ep = ch.cc_episode_id
+        late = bool(occurred_at and ch.cc_latest_id and occurred_at < ch.cc_latest_id.date)
+        # The webhook timestamp may predate local reception. Only a known
+        # resolution or a valid answer can remove an unseen customer question.
+        if not ep or (occurred_at and occurred_at < ep.opened_at):
+            prev = self.env["cc.episode"].search(
+                [("channel_id", "=", ch.id), ("closed_at", "!=", False)], order="id desc", limit=1
+            )
+            if occurred_at and prev.closed_at and occurred_at < prev.closed_at:
+                return ch._cc_add(
+                    text, direction, native_id=native_id, occurred_at=occurred_at, history=True
+                )
+        answered = False
+        if late and inbound:
+            answered = bool(
+                Msg.search(
+                    [
+                        ("cc_channel_id", "=", ch.id),
+                        ("cc_direction", "=", "out"),
+                        ("cc_revoked", "=", False),
+                        ("cc_state", "in", ANSWERS),
+                        ("date", ">", occurred_at),
+                    ],
+                    limit=1,
+                )
+            )
+        if inbound and not ep and not answered:
             previous = prev.last_agent_id
             ch.cc_episode_id = self.env["cc.episode"].create(
                 {
@@ -152,11 +199,21 @@ class Inbox(models.Model):
                 }
             )
         msg = ch._cc_add(text, direction, native_id=native_id, occurred_at=occurred_at)
-        ch.write({"cc_due": inbound, "cc_latest_id": msg.id})
-        if inbound:
-            self.env["cc.preference"].search(
-                [("channel_id", "=", ch.id), ("archived", "=", True)]
-            ).write({"archived": False})
+        if not late:
+            ch.write({"cc_due": inbound, "cc_latest_id": msg.id})
+        elif inbound and not answered:
+            ch.cc_due = True
+        elif not inbound:
+            ch._cc_refresh_due()
+        if inbound and not answered:
+            domain = [("channel_id", "=", ch.id)]
+            values = {"archived": False}
+            if late:
+                # Leave the newer preview intact but mark a missed question unread.
+                values["read_through"] = 0
+            else:
+                domain.append(("archived", "=", True))
+            self.env["cc.preference"].search(domain).write(values)
         self._notify_agents()
         return msg
 
@@ -262,7 +319,13 @@ class Inbox(models.Model):
                 state=m.cc_state,
                 revoked=m.cc_revoked,
                 edited=bool(m.cc_edited_at),
-                quote=html2plaintext(m.cc_quote_id.body or "")[:150] if m.cc_quote_id else False,
+                quote=(
+                    html2plaintext(m.cc_quote_id.body or "")[:150]
+                    if m.cc_quote_id and not m.cc_quote_id.cc_revoked
+                    else _("Referência indisponível")
+                    if m.cc_quote_id or m.sudo().cc_quote_ref
+                    else False
+                ),
                 **m._cc_controls(),
             )
             for m in reversed(msgs)
@@ -297,6 +360,9 @@ class Inbox(models.Model):
                 raise AccessError(_("Invalid label."))
             ch.sudo().write({"cc_tag_ids": [(3 if tag in ch.cc_tag_ids else 4, tag.id)]})
             return True
+        if action == "check":
+            box._delivery_action(ch, action, int(value))
+            return True
         ep = ch.cc_episode_id
         if not ep:
             raise UserError(_("This interaction has ended."))
@@ -320,7 +386,7 @@ class Inbox(models.Model):
             ch.sudo().cc_latest_id = ch.sudo()._cc_add(value, "note", self.env.user.partner_id.id)
         elif action == "send":
             box._send_text(ch, value)
-        elif action in ("resume", "check"):
+        elif action == "resume":
             box._delivery_action(ch, action, int(value))
         elif action not in ("invite", "leave", "transfer"):
             raise UserError(_("Unknown operation."))
