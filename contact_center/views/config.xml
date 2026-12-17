@@ -27,4 +27,36 @@
     <menuitem id="admin_root" name="Configuração de atendimento" sequence="49" groups="group_manager"/>
     <menuitem id="menu_boxes" action="boxes" parent="admin_root"/>
     <menuitem id="menu_labels" action="labels" parent="admin_root"/>
+    <record id="review_form" model="ir.ui.view">
+        <field name="name">cc.address.review.form</field>
+        <field name="model">cc.address.review</field>
+        <field name="arch" type="xml">
+            <form create="0" edit="0" delete="0"><sheet>
+                <group>
+                    <field name="box_id"/>
+                    <field name="first_key"/>
+                    <field name="second_key"/>
+                    <field name="known_addresses" string="Vínculos atuais por conversa"/>
+                    <field name="create_date"/>
+                    <field name="reviewed_at"/>
+                    <field name="reviewer_id"/>
+                </group>
+                <div class="alert alert-info" role="alert">
+                    Confira os dois endereços por outra fonte. Em dúvida, mantenha o bloqueio.
+                    A confirmação rejeita o par proposto e preserva os vínculos anteriores.
+                    Não une históricos nem reenvia mensagens.
+                </div>
+                <button name="action_keep_separate" type="object" class="btn-primary"
+                    attrs="{'invisible':[('reviewed_at','!=',False)]}"
+                    string="Confirmar destinos separados"
+                    confirm="Confirmou que os destinos atuais são válidos e devem permanecer separados?"/>
+            </sheet></form>
+        </field>
+    </record>
+    <record id="reviews" model="ir.actions.act_window">
+        <field name="name">Conflitos de endereço</field>
+        <field name="res_model">cc.address.review</field>
+        <field name="view_mode">tree,form</field>
+    </record>
+    <menuitem id="menu_reviews" action="reviews" parent="admin_root"/>
 </odoo>

@@ -1,11 +1,14 @@
 # License AGPL-3.0-or-later
 """Apply signed GOWS updates in the webhook transaction, not in a second inbox."""
 
+import logging
+
 from markupsafe import escape
 from odoo import _, fields, models
-from odoo.exceptions import ValidationError
 
 from .gows import peer_prefix
+
+_logger = logging.getLogger(__name__)
 
 PROGRESS = ("unknown", "accepted", "sent", "delivered", "read", "played")
 
@@ -30,8 +33,8 @@ class EarlyUpdate(models.Model):
     _rec_name = "ref"
 
     connection_id = fields.Many2one("cc.waha.connection", required=True, ondelete="cascade")
-    peer = fields.Char(required=True)
-    alternate = fields.Char()
+    peer = fields.Char(required=True, index=True)
+    alternate = fields.Char(index="btree_not_null")
     direction = fields.Char(required=True)
     ref = fields.Char(required=True)
     state = fields.Char()
@@ -50,58 +53,67 @@ class Event(models.Model):
         prefix = peer_prefix(self.owner)
         return [
             a.key
-            for a in self.env["cc.alias"].search([("channel_id", "=", ch.id)])
+            for a in self.env["cc.alias"].search([("channel_id", "=", ch.id)], order="id")
             if a.key.startswith(prefix)
         ]
+
+    def _disputed(self, addresses):
+        held = self.env["cc.address.review"]._blocked_keys(self.box_id)
+        return any((self.box_id.id, key) in held for key in addresses)
+
+    def _updates(self, keys, ref=None, direction=None, paired=False):
+        domain = [
+            ("connection_id", "=", self.id),
+            "|",
+            ("peer", "in", sorted(keys)),
+            ("alternate", "in", sorted(keys)),
+        ]
+        if ref:
+            domain += [("ref", "=", ref), ("direction", "=", direction)]
+        if paired:
+            domain.append(("alternate", "!=", False))
+        return self.env["cc.waha.delta"].search(domain, order="id")
+
+    def _unbound(self, keys):
+        # No channel to lock yet. An earlier technical event may already
+        # prove a pair without ever having created a guest or a channel.
+        self.env.cr.execute("UPDATE cc_waha_connection SET enabled=enabled WHERE id=%s", [self.id])
+        paired = self._updates(keys, paired=True)
+        return set(paired.mapped("peer")) | set(paired.mapped("alternate"))
+
+    def _possible_echo(self, ref, keys):
+        # Neither the native ID alone nor the text proves the recipient.
+        # Hold only a receipt when an address from a different namespace
+        # could belong to an intent. An unrelated PN is a different fact.
+        candidates = self.env["mail.message"].search(
+            [
+                ("cc_waha_id", "=", self.id),
+                ("cc_direction", "=", "out"),
+                ("cc_external_id", "=", ref),
+                ("cc_sender_id", "!=", False),
+            ]
+        )
+        for candidate in candidates:
+            known = self._addresses(candidate.cc_channel_id)
+            if not {k.rpartition(":")[0] for k in known}.intersection(
+                k.rpartition(":")[0] for k in keys
+            ):
+                return True
+        return False
 
     def _apply_event(self, values):
         action = values.pop("action")
         state = values.pop("state", False)
         quote = values.pop("quote", False)
-        ref = values["native_id"]
-        direction = values["direction"]
-        keys = {values["remote"], *values.get("aliases", [])}
-        ch = (
-            self.env["cc.alias"]
-            .search([("box_id", "=", self.box_id.id), ("key", "in", list(keys))])
-            .channel_id
+        ref, direction = values["native_id"], values["direction"]
+        ch, keys, learned = self.box_id._resolve(
+            {values["remote"], *values.get("aliases", [])}, self._unbound
         )
-        if len(ch) > 1:
-            raise ValidationError(_("Conflicting peers."))
-        if ch:
-            ch._cc_lock(change=action != "message.any")
-            existing = self._addresses(ch)
-            if any(
-                k not in existing
-                and k.rpartition(":")[0] in {x.rpartition(":")[0] for x in existing}
-                for k in keys
-            ):
-                raise ValidationError(_("Conflicting peer addresses."))
-            keys.update(existing)
+        if learned:
+            updates = self._updates(keys)
+            pending = updates.filtered(lambda d: d.ref == ref and d.direction == direction)
         else:
-            # No channel to lock on first sighting. Serialize only new peers
-            # against early updates, not every message of this connection.
-            self.env.cr.execute(
-                "UPDATE cc_waha_connection SET enabled=enabled WHERE id=%s", [self.id]
-            )
-        Msg = self.env["mail.message"]
-        Delta = self.env["cc.waha.delta"]
-        pending = Delta.search(
-            [
-                ("connection_id", "=", self.id),
-                ("ref", "=", ref),
-                ("direction", "=", direction),
-                "|",
-                ("peer", "in", list(keys)),
-                ("alternate", "in", list(keys)),
-            ]
-        )
-        if pending:
-            keys.update(pending.mapped("peer"))
-            keys.update(a for a in pending.mapped("alternate") if a)
-            if len({key.rpartition(":")[0] for key in keys}) != len(keys):
-                raise ValidationError(_("Conflicting update addresses."))
-            values["aliases"] = sorted(keys - {values["remote"]})
+            pending = self._updates(keys, ref, direction)
         revoked = action == "message.revoked" or any(pending.mapped("revoked"))
         edited = values["occurred_at"] if action == "message.edited" else False
         replacement = values.get("text") if edited else False
@@ -109,12 +121,17 @@ class Event(models.Model):
             state = advance(d.state, state)
             if d.edited_at and (not edited or d.edited_at >= edited):
                 edited, replacement = d.edited_at, d.replacement
-        if action == "message.any" and not revoked:
+        is_text = action == "message.any" and not revoked
+        msg = False
+        if is_text and not (
+            direction == "out" and len(keys) == 1 and self._possible_echo(ref, keys)
+        ):
             if edited:
                 values["text"] = replacement
-            msg = self.box_id._receive(**values)
-        else:
-            msg = ch and Msg.search(
+            msg = self.box_id._receive(**values, resolved=(ch, keys, learned))
+            ch = msg.cc_channel_id
+        elif ch:
+            msg = self.env["mail.message"].search(
                 [
                     ("cc_channel_id", "=", ch.id),
                     ("cc_direction", "=", direction),
@@ -122,8 +139,11 @@ class Event(models.Model):
                 ],
                 limit=1,
             )
-        if not msg:
-            # A tombstone before the original must not create a guest or reopen a channel.
+        if msg:
+            self._update_message(msg, revoked, edited, replacement, state)
+            pending.unlink()
+        else:
+            # A tombstone before its original must not open a conversation.
             delta = dict(
                 state=state,
                 revoked=revoked,
@@ -134,7 +154,7 @@ class Event(models.Model):
                 for row in pending:
                     row.write(dict(delta, alternate=next(iter(keys - {row.peer}), False)))
             else:
-                Delta.create(
+                self.env["cc.waha.delta"].create(
                     dict(
                         delta,
                         connection_id=self.id,
@@ -144,40 +164,102 @@ class Event(models.Model):
                         ref=ref,
                     )
                 )
-            return False
-        if pending:
-            pending.unlink()
+        if ch and learned:
+            self._reconcile(ch, updates - pending)
+        if ch and (learned or (msg and action in ("message.any", "message.revoked"))):
+            self._quotes(ch, msg, quote, keys, learned)
+        return msg
+
+    def _quotes(self, ch, msg, quote, keys, learned):
+        # Indexed lookup by target ID. Only new proof can resolve a previously
+        # unknown author for a different ID. Never use the quoted body.
+        Msg = self.env["mail.message"]
+        scope = [("cc_channel_id", "=", ch.id)]
+        domain = [("cc_quote_ref", "=", msg.cc_external_id if msg else "!")]
+        if learned:
+            domain = [
+                "|",
+                "&",
+                ("cc_quote_id", "=", False),
+                ("cc_quote_author", "in", list(keys)),
+            ] + domain
+        refs = Msg.search(scope + domain)
+        if msg and quote and not msg.cc_revoked and not msg.cc_sender_id:
+            ref, author = quote
+            if not msg.cc_quote_ref or (
+                msg.cc_quote_ref == ref and author and not msg.cc_quote_author
+            ):
+                msg.write({"cc_quote_ref": ref, "cc_quote_author": author})
+                refs |= msg
+        if not refs:
+            return
+        targets = Msg.search(scope + [("cc_external_id", "in", refs.mapped("cc_quote_ref"))])
+        by_id = {}
+        for target in targets:
+            by_id.setdefault(target.cc_external_id, []).append(target)
+        changed = False
+        for row in refs:
+            author = row.cc_quote_author
+            direction = "in" if author in keys else author
+            matches = [
+                t
+                for t in by_id.get(row.cc_quote_ref, ())
+                if t != row and (not direction or t.cc_direction == direction)
+            ]
+            # Count revoked candidates too: never substitute the opposite author.
+            target = matches[0].id if len(matches) == 1 and not matches[0].cc_revoked else False
+            if target != row.cc_quote_id.id:
+                row.cc_quote_id = target
+                changed = True
+        if changed:
+            self.box_id._notify_agents()
+
+    def _reconcile(self, ch, updates):
+        if not updates:
+            return
+        targets = self.env["mail.message"].search(
+            [("cc_channel_id", "=", ch.id), ("cc_external_id", "in", updates.mapped("ref"))]
+        )
+        lookup = {(m.cc_external_id, m.cc_direction): m for m in targets}
+        applied = self.env["cc.waha.delta"]
+        for row in updates:
+            target = lookup.get((row.ref, row.direction))
+            if target:
+                self._update_message(target, row.revoked, row.edited_at, row.replacement, row.state)
+                applied |= row
+        applied.unlink()
+
+    def _update_message(self, msg, revoked, edited, replacement, state):
         if msg.cc_revoked:
-            return msg
+            return
         change = {}
         if revoked:
             change.update(
-                cc_revoked=True, body=_("Mensagem apagada"), cc_quote_id=False, cc_edited_at=False
+                cc_revoked=True,
+                body=_("Mensagem apagada"),
+                cc_quote_id=False,
+                cc_quote_ref=False,
+                cc_quote_author=False,
+                cc_edited_at=False,
             )
         elif edited and (not msg.cc_edited_at or edited > msg.cc_edited_at):
             change.update(cc_edited_at=edited, body=escape(replacement))
-        if quote and not revoked and not msg.cc_quote_id:
-            matches = Msg.search(
-                [
-                    ("cc_channel_id", "=", msg.cc_channel_id.id),
-                    ("cc_external_id", "=", quote),
-                    ("id", "!=", msg.id),
-                    ("cc_revoked", "=", False),
-                ],
-                limit=2,
-            )
-            if len(matches) == 1:
-                change["cc_quote_id"] = matches.id
+        elif edited and edited == msg.cc_edited_at and replacement != msg._plain():
+            # An action ID identifies an edit, not an ordering within the second.
+            _logger.info("Ambiguous edit order; retained local message %s", msg.id)
         if change:
             msg.write(change)
+            if revoked:
+                msg._cc_reassess()
             self.box_id._notify_agents()
         if state and not revoked:
             msg._cc_progress(state)
-        return msg
 
 
 class Receipt(models.Model):
     _inherit = "mail.message"
+
+    cc_quote_author = fields.Char(copy=False, groups="base.group_system")
 
     def _cc_progress(self, state):
         self.ensure_one()
@@ -186,32 +268,28 @@ class Receipt(models.Model):
         new = advance(self.cc_state, state)
         if new == self.cc_state:
             return
+        changed = (self.cc_state in PROGRESS[1:]) != (new in PROGRESS[1:])
         self.cc_state = new
+        if changed:
+            self._cc_reassess()
+        self.cc_channel_id.cc_box_id._notify_agents()
+
+    def _cc_reassess(self):
         ch = self.cc_channel_id
-        if (
-            self.cc_sender_id
-            and new in ("accepted", "sent", "delivered", "read", "played")
-            and self.cc_episode_id
-            and ch.cc_episode_id == self.cc_episode_id
-        ):
-            later = self.search(
+        if not self.cc_episode_id:
+            return
+        if self.cc_episode_id == ch.cc_episode_id:
+            ch._cc_refresh_due()
+        if self.cc_sender_id:
+            last = self.search(
                 [
                     ("cc_channel_id", "=", ch.id),
-                    ("id", ">", self.id),
-                    ("cc_direction", "!=", "note"),
+                    ("cc_episode_id", "=", self.cc_episode_id.id),
+                    ("cc_sender_id", "!=", False),
+                    ("cc_revoked", "=", False),
+                    ("cc_state", "in", PROGRESS[1:]),
                 ],
+                order="date desc,id desc",
                 limit=1,
             )
-            if not later:
-                ch.cc_due = False
-            if not self.search(
-                [
-                    ("cc_episode_id", "=", self.cc_episode_id.id),
-                    ("id", ">", self.id),
-                    ("cc_sender_id", "!=", False),
-                    ("cc_state", "in", list(PROGRESS[1:])),
-                ],
-                limit=1,
-            ):
-                ch.cc_episode_id.last_agent_id = self.cc_sender_id
-        ch.cc_box_id._notify_agents()
+            self.cc_episode_id.last_agent_id = last.cc_sender_id

@@ -3,7 +3,7 @@ from markupsafe import escape
 from odoo import _, api, fields, models, release
 from odoo.exceptions import AccessError
 
-from .inbox import CHANNEL, MEMBER
+from .inbox import ANSWERS, CHANNEL, MEMBER
 
 
 class Episode(models.Model):
@@ -69,6 +69,11 @@ class Channel(models.Model):
     cc_due = fields.Boolean(copy=False)
     cc_tag_ids = fields.Many2many("cc.label", copy=False)
 
+    def _cc_bind(self, keys):
+        self.env["cc.alias"].create(
+            [{"channel_id": self.id, "key": k} for k in sorted(keys, reverse=True)]
+        )
+
     def _cc_lock(self, change=False):
         self.ensure_one()
         # Serialize changes and let Odoo retry a competing write in a fresh transaction.
@@ -82,6 +87,25 @@ class Channel(models.Model):
             self.env.cr.execute(
                 "SELECT id FROM " + self._table + " WHERE id=%s FOR UPDATE", [self.id]
             )
+
+    def _cc_refresh_due(self):
+        if not self.cc_episode_id:
+            return
+        last = self.env["mail.message"].search(
+            [
+                ("cc_channel_id", "=", self.id),
+                ("cc_episode_id", "=", self.cc_episode_id.id),
+                ("cc_revoked", "=", False),
+                "|",
+                ("cc_direction", "=", "in"),
+                "&",
+                ("cc_direction", "=", "out"),
+                ("cc_state", "in", ANSWERS),
+            ],
+            order="date desc,id desc",
+            limit=1,
+        )
+        self.cc_due = last.cc_direction == "in"
 
     def _cc_active(self, users):
         if not self.cc_episode_id:
@@ -215,6 +239,7 @@ class Message(models.Model):
     cc_direction = fields.Selection(
         [("in", "Incoming"), ("out", "Outgoing"), ("note", "Note")], copy=False
     )
+    cc_quote_ref = fields.Char(copy=False, index="btree_not_null", groups="base.group_system")
     cc_quote_id = fields.Many2one("mail.message", copy=False, ondelete="set null")
     cc_revoked = fields.Boolean(copy=False)
     cc_edited_at = fields.Datetime(copy=False)
@@ -309,3 +334,74 @@ class Attachment(models.Model):
             "cc_box_id"
         ):
             raise AccessError(_("Public links are not available for inbox attachments."))
+
+
+class AddressReview(models.Model):
+    """A disputed pair, not a copy of the rejected event or its message."""
+
+    _name = "cc.address.review"
+    _description = "Conflicting addresses"
+    _rec_name = "box_id"
+    _order = "id desc"
+
+    box_id = fields.Many2one("cc.inbox", required=True, ondelete="restrict")
+    first_key = fields.Char(required=True)
+    second_key = fields.Char(required=True)
+    known_addresses = fields.Text(compute="_known_addresses")
+    reviewer_id = fields.Many2one("res.users")
+    reviewed_at = fields.Datetime()
+
+    def init(self):
+        self.env.cr.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS cc_review_pending "
+            "ON cc_address_review(box_id,first_key,second_key) WHERE reviewed_at IS NULL"
+        )
+
+    @api.model
+    def _block(self, box, keys):
+        # Normally one PN and one LID. If orphaned updates conflict too,
+        # hold every affected address, not just the previously known one.
+        first, *others = sorted(keys)
+        for other in others:
+            if not self.search_count(
+                [
+                    ("box_id", "=", box.id),
+                    ("first_key", "=", first),
+                    ("second_key", "=", other),
+                    ("reviewed_at", "=", False),
+                ]
+            ):
+                self.create({"box_id": box.id, "first_key": first, "second_key": other})
+        box._notify_agents()
+
+    @api.model
+    def _blocked_keys(self, boxes):
+        reviews = self.sudo().search([("box_id", "in", boxes.ids), ("reviewed_at", "=", False)])
+        return {(r.box_id.id, key) for r in reviews for key in (r.first_key, r.second_key)}
+
+    def _known_addresses(self):
+        for review in self:
+            aliases = self.env["cc.alias"].sudo()
+            channels = aliases.search(
+                [
+                    ("box_id", "=", review.box_id.id),
+                    ("key", "in", [review.first_key, review.second_key]),
+                ]
+            ).channel_id
+            review.known_addresses = "\n".join(
+                ", ".join(aliases.search([("channel_id", "=", ch.id)]).mapped("key"))
+                for ch in channels
+            )
+
+    def action_keep_separate(self):
+        """Reviewer confirms existing destinations. Never merge or dispatch."""
+        self.ensure_one()
+        if (
+            not self.env.user.has_group("contact_center.group_manager")
+            or self.box_id not in self.env["cc.inbox"]._authorized()
+        ):
+            raise AccessError(_("Only an authorized inbox manager may confirm destinations."))
+        if not self.reviewed_at:
+            self.sudo().write({"reviewer_id": self.env.uid, "reviewed_at": fields.Datetime.now()})
+            self.box_id._notify_agents()
+        return True

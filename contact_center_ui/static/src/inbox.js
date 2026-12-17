@@ -253,7 +253,7 @@ class Inbox extends Component {
             s.screen = "chat";
             if (row.member && !row.resolved && !s.drafts[id]) {
                 const mode = row.box.mode;
-                s.drafts[id] = { body: "", mode, note: mode === "observe", replyTo: false };
+                s.drafts[id] = { body: "", mode, note: mode === "observe" || !!row.blocked, replyTo: false };
             }
         } catch (error) {
             // On a transport interruption keep the operation key in memory. A draft
@@ -310,10 +310,10 @@ class Inbox extends Component {
         if (draft.mode === "simulation") {
             return this.perform("send", text);
         }
-        if (draft.mode === "live") {
+        if (draft.mode === "live" && !current.blocked && current.destination) {
             const attempt = draft.attempt;
             if (!attempt || attempt.text !== text || attempt.reply_to !== draft.replyTo) {
-                draft.attempt = { text, key: operationKey(), reply_to: draft.replyTo };
+                draft.attempt = { text, key: operationKey(), reply_to: draft.replyTo, destination: current.destination };
             }
             return this.perform("send", draft.attempt);
         }

@@ -133,7 +133,20 @@ def decode(raw, headers, key, session, owner):
     )
     if out:
         values["state"] = ack_state(data.get("ack")) if data.get("ack") is not None else "accepted"
-    reply = (data.get("replyTo") or {}).get("id")
-    if isinstance(reply, str) and len(reply) <= 200:
-        values["quote"] = reply
+    reply = data.get("replyTo")
+    if isinstance(reply, dict) and reply.get("id"):
+        # Never learn a new peer from a quoted participant or a forwarded status.
+        try:
+            target_id = native(reply["id"])
+            who = jid(reply["participant"]) if reply.get("participant") else False
+            author = "out" if who in own else prefix + who if who else False
+            content = data["_data"].get("Message") or {}
+            for item in content.values():
+                ctx = item.get("contextInfo") if isinstance(item, dict) else None
+                remote_jid = ctx and ctx.get("remoteJID")
+                if remote_jid and jid(remote_jid) not in keys:
+                    author = "invalid"
+            values["quote"] = (target_id, author)
+        except (ValueError, AttributeError):
+            values["quote"] = ("?", "invalid")
     return values

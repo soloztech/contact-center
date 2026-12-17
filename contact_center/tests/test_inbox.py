@@ -269,3 +269,84 @@ class TestInbox(TransactionCase):
         self.assertEqual(
             [m["id"] for m in inbox.get_messages(self.ch.id, last[0]["id"])], [self.first.id]
         )
+
+    def test_late_question_independent_of_preview(self):
+        from datetime import timedelta
+
+        from odoo import fields
+
+        now = fields.Datetime.now()
+        a, b = self.box.with_user(self.a), self.box.with_user(self.b)
+        for peer, note in [("test:pn:100", False), ("test:pn:200", True)]:
+            first = self.box._receive(
+                peer, "Other", "Start", "first", occurred_at=now - timedelta(seconds=120)
+            )
+            ch = first.cc_channel_id
+            self.box._receive(
+                peer,
+                "",
+                "Answer",
+                "second",
+                direction="out",
+                occurred_at=now - timedelta(seconds=60),
+            )
+            a.perform(ch.id, "join")
+            if note:
+                a.perform(ch.id, "note", "Internal")
+            preview = ch.cc_latest_id
+            for actor in (a, b):
+                actor.perform(ch.id, "read")
+                actor.perform(ch.id, "archive")
+            gap = self.box._receive(
+                peer,
+                "",
+                "Earlier",
+                "gap",
+                occurred_at=now - timedelta(seconds=90),
+                origin="recovery",
+            )
+            self.assertFalse(ch.cc_due)
+            self.assertEqual(gap.cc_episode_id, first.cc_episode_id)
+            question = self.box._receive(
+                peer, "", "Next", "late", occurred_at=now - timedelta(seconds=15)
+            )
+            self.assertEqual(question.cc_episode_id, first.cc_episode_id)
+            self.assertEqual(ch.cc_latest_id, preview if note else question)
+
+            def row(actor, channel=ch):
+                return next(r for r in actor.get_panel()["conversations"] if r["id"] == channel.id)
+
+            for actor in (a, b):
+                status = row(actor)
+                self.assertTrue(status["unread"] and status["due"] and not status["archived"])
+            a.perform(ch.id, "read")
+            self.assertFalse(row(a)["unread"])
+            self.assertTrue(row(b)["unread"])
+
+    def test_history_origin_and_close_boundary(self):
+        from datetime import timedelta
+
+        old = self.first.date - timedelta(days=7)
+        loaded = self.box._receive(
+            "old-peer", "Archive", "Old", "import", occurred_at=old, origin="import"
+        )
+        self.assertFalse(
+            loaded.cc_episode_id or loaded.cc_channel_id.cc_latest_id or loaded.cc_channel_id.cc_due
+        )
+        self.assertTrue(
+            self.box._receive("live-peer", "Live", "Old", "live", occurred_at=old).cc_episode_id
+        )
+        self.act(self.a, "join")
+        self.act(self.a, "resolve")
+        end = self.episode.closed_at
+        self.box._receive(
+            "visitor",
+            "",
+            "Earlier",
+            "before",
+            occurred_at=end - timedelta(seconds=1),
+            origin="recovery",
+        )
+        self.assertFalse(self.ch.cc_episode_id)
+        self.box._receive("visitor", "", "Tie", "at", occurred_at=end)
+        self.assertTrue(self.ch.cc_episode_id and self.ch.cc_due)

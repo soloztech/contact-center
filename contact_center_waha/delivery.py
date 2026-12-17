@@ -22,14 +22,45 @@ class Inbox(models.Model):
     def _delivery_modes(self):
         modes = super()._delivery_modes()
         for conn in self._connections():
-            modes[conn.box_id.id] = "live" if conn.enabled and conn.allow_send else "observe"
+            modes[conn.box_id.id] = (
+                "live" if conn.enabled and conn.allow_send and conn._selected() else "observe"
+            )
         return modes
+
+    @api.model
+    def get_panel(self):
+        data = super().get_panel()
+        rows = {r["id"]: r for r in data["conversations"]}
+        live = self.browse([b["id"] for b in data["boxes"] if b["mode"] == "live"])
+        if not rows or not live:
+            return data
+        prefixes = {c.box_id.id: peer_prefix(c.owner) for c in live._connections()}
+        blocked = self.env["cc.address.review"]._blocked_keys(live)
+        aliases = (
+            self.env["cc.alias"]
+            .sudo()
+            .search([("channel_id", "in", list(rows)), ("box_id", "in", live.ids)], order="id")
+        )
+        for alias in aliases:
+            bid = alias.box_id.id
+            prefix = prefixes[bid]
+            if alias.key.startswith(prefix):
+                row = rows[alias.channel_id.id]
+                row.setdefault("destination", alias.key[len(prefix) :])
+                if (bid, alias.key) in blocked:
+                    row["blocked"] = True
+        return data
 
     def _send_text(self, ch, value):
         conn = self._connections()
         if not conn:
             return super()._send_text(ch, value)
-        if not conn.enabled or not conn.allow_send or not isinstance(value, dict):
+        if (
+            not conn.enabled
+            or not conn.allow_send
+            or not conn._selected()
+            or not isinstance(value, dict)
+        ):
             raise UserError(_("Delivery mode changed or disabled. Refresh the inbox."))
         text, key = value.get("text"), value.get("key")
         self._validate_text(text)
@@ -62,14 +93,20 @@ class Inbox(models.Model):
             if not parent or parent.cc_state in ("pending", "uncertain", "failed"):
                 raise AccessError(_("This message cannot be quoted."))
             reply = parent.id
-        if not conn._addresses(ch):
-            raise UserError(_("No confirmed address for this account."))
+        addresses = conn._addresses(ch)
+        if not addresses or conn._disputed(addresses):
+            raise UserError(_("Destination missing or under review. Only notes are available."))
+        prefix = peer_prefix(conn.owner)
+        destination = addresses[0]
+        if value.get("destination", destination[len(prefix) :]) != destination[len(prefix) :]:
+            raise UserError(_("Destination changed. Refresh the inbox."))
         msg = ch.sudo()._cc_add(text, "out", self.env.user.partner_id.id)
         msg.write(
             {
                 "cc_sender_id": self.env.uid,
                 "cc_state": "pending",
                 "cc_waha_id": conn.id,
+                "cc_destination": destination,
                 "cc_send_key": key,
                 "cc_generation": conn.generation,
                 "cc_quote_id": reply or False,
@@ -137,6 +174,7 @@ class Message(models.Model):
     cc_waha_id = fields.Many2one(
         "cc.waha.connection", copy=False, groups="base.group_system", ondelete="restrict"
     )
+    cc_destination = fields.Char(copy=False, groups="base.group_system")
     cc_generation = fields.Char(copy=False, groups="base.group_system")
 
     def init(self):
@@ -144,6 +182,11 @@ class Message(models.Model):
         self.env.cr.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS cc_send_once "
             "ON mail_message(cc_sender_id,cc_send_key) WHERE cc_send_key IS NOT NULL"
+        )
+
+        self.env.cr.execute(
+            "CREATE INDEX IF NOT EXISTS cc_reserved_echo "
+            "ON mail_message(cc_waha_id,cc_external_id) WHERE cc_sender_id IS NOT NULL"
         )
 
     def _plain(self):
@@ -155,7 +198,6 @@ class Message(models.Model):
         msg = self.sudo()
         mine = (
             msg.cc_sender_id.id == self.env.uid
-            and msg.cc_channel_id.cc_episode_id
             and not msg.cc_revoked
             and msg.cc_generation == msg.cc_waha_id.generation
         )
@@ -168,6 +210,7 @@ class Message(models.Model):
             can_check=bool(mine and msg.cc_state in ("accepted", "uncertain", "unknown", "sent")),
             can_resume=bool(
                 mine
+                and msg.cc_channel_id.cc_episode_id == msg.cc_episode_id
                 and msg.cc_state == "pending"
                 and not msg.cc_external_id
                 and not msg.cc_quote_id.cc_revoked
@@ -186,15 +229,22 @@ class Message(models.Model):
             conn
             and conn.enabled
             and conn.allow_send
+            and conn._selected()
             and conn.generation == self.cc_generation
             and box
             and box.active
             and conn.box_id == box
             and author
             and author.partner_id == self.author_id
-            and author in ch._cc_active(box._eligible())
-            and ch.cc_episode_id
-            and (check or ch.cc_episode_id == self.cc_episode_id)
+            and author in box._eligible()
+            and (
+                check
+                or (
+                    ch.cc_episode_id
+                    and ch.cc_episode_id == self.cc_episode_id
+                    and author in ch._cc_active(author)
+                )
+            )
         ):
             return False
         if check:
@@ -204,6 +254,8 @@ class Message(models.Model):
             )
         return (
             self.cc_state == "pending"
+            and self.cc_destination
+            and not conn._disputed(conn._addresses(ch))
             and not self.cc_external_id
             and not self.cc_quote_id.cc_revoked
         )
@@ -221,9 +273,11 @@ class Message(models.Model):
         conn = self.cc_waha_id
         prefix = peer_prefix(conn.owner)
         peers = [a[len(prefix) :] for a in conn._addresses(self.cc_channel_id)]
-        if not peers:
+        if not self.cc_destination or not self.cc_destination.startswith(prefix):
             return
-        address = next((k for k in peers if k.startswith("pn:")), peers[0])
+        address = self.cc_destination[len(prefix) :]
+        if address not in peers:
+            return
         kind, number = address.split(":")
         chat = number + ("@c.us" if kind == "pn" else "@lid")
         payload = {"session": conn.session, "chatId": chat, "id": ref}
@@ -238,6 +292,7 @@ class Message(models.Model):
             payload.update(text=self._plain(), linkPreview=False)
             # From this point recovery can only query, never automatically resend.
             self.write({"cc_external_id": ref, "cc_state": "uncertain"})
+            conn._quotes(self.cc_channel_id, self, False, {prefix + p for p in peers}, False)
             self.cc_channel_id.cc_box_id._notify_agents()
         return payload, peers
 

@@ -1,5 +1,6 @@
 # License AGPL-3.0-or-later
 from odoo import http
+from odoo.addons.contact_center.inbox import AddressConflict
 from odoo.exceptions import ValidationError
 from odoo.http import request
 from psycopg2.errors import UniqueViolation
@@ -30,7 +31,11 @@ class Webhook(http.Controller):
             return Response(status=403)
         try:
             with request.env.cr.savepoint():
-                conn.with_context({})._ingest(req.get_data(), req.headers)
+                try:
+                    conn.with_context({})._ingest(req.get_data(), req.headers)
+                except AddressConflict:
+                    # The rejected association was never written. Keep the safety hold.
+                    return Response(status=409)
         except PermissionError:
             return Response(status=403)
         except (

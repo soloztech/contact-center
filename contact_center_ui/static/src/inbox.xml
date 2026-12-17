@@ -150,6 +150,8 @@
                                 <span t-attf-class="cc_avatar cc_avatar_{{c.id % 4}}" t-esc="c.initials"/>
                                 <div class="cc_grow">
                                     <h2 t-esc="c.name"/>
+                                    <strong t-if="c.blocked" role="alert">Destino em revisão · envio bloqueado</strong>
+                                    <small t-elif="live and c.destination">Destino: <t t-esc="c.destination"/> · </small>
                                     <small>
                                         <t t-esc="c.box.name"/> ·
                                         <t t-if="c.kind === 'group'">Grupo</t><t t-else="">Individual</t>
@@ -227,7 +229,7 @@
                                     <button t-if="msg.can_check" t-att-disabled="state.busy" t-on-click="() => this.perform('check', msg.id)">Verificar envio</button>
                                     <button t-if="msg.can_resume and msg.state === 'pending'" t-att-disabled="state.busy"
                                             t-on-click="() => this.perform('resume', msg.id)">Retomar envio</button>
-                                    <button t-if="canPost and draft and !draft.note and msg.quotable" t-att-disabled="state.busy"
+                                    <button t-if="canPost and draft and !draft.note and !c.blocked and msg.quotable" t-att-disabled="state.busy"
                                             t-on-click="() => draft.replyTo = msg.id"><i class="fa fa-reply" aria-hidden="true"/> Citar</button>
                                 </t>
                             </div>
@@ -236,7 +238,7 @@
                             <div class="cc_line cc_spaced">
                                 <small t-if="c.box.mode === 'observe'">Somente notas internas</small>
                                 <div t-elif="canPost and draft" class="cc_segment">
-                                    <button t-att-aria-pressed="!draft.note ? 'true' : 'false'" t-att-disabled="state.busy || !!draft.body"
+                                    <button t-att-aria-pressed="!draft.note ? 'true' : 'false'" t-att-disabled="state.busy || !!draft.body || c.blocked"
                                             t-on-click="() => draft.note = false">Resposta</button>
                                     <button t-att-aria-pressed="draft.note ? 'true' : 'false'" t-att-disabled="state.busy || !!draft.body || !!draft.replyTo"
                                             t-on-click="() => draft.note = true">Nota interna</button>
@@ -257,7 +259,7 @@
                             <div t-if="canPost and draft" class="cc_line">
                                 <textarea class="cc_grow" rows="2" t-model="draft.body" aria-label="Rascunho" t-att-disabled="state.busy"
                                           t-att-placeholder="draft.note ? 'Somente para a equipe' : live ? 'Mensagem para o cliente' : 'Simulação sem envio real'"/>
-                                <button class="cc_primary" t-att-disabled="state.busy || !draft.body.trim() || !!(quoted and (quoted.revoked || !quoted.quotable))" t-on-click="submit">
+                                <button class="cc_primary" t-att-disabled="state.busy || !draft.body.trim() || (c.blocked and !draft.note) || !!(quoted and (quoted.revoked || !quoted.quotable))" t-on-click="submit">
                                     <t t-if="draft.note">Anotar</t><t t-elif="live">Enviar pelo WhatsApp</t><t t-else="">Simular envio</t>
                                 </button>
                             </div>
