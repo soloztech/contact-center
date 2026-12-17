@@ -136,6 +136,15 @@ def _normalize(event, owner):
         name[:120] if isinstance(name, str) and name.strip() else "WhatsApp " + remote[-4:]
     )
     if out:
+        # GOWS compares devices, not people. "app" can also be another bridge.
+        source = data.get("source")
+        values["external_source"] = "external_api" if source == "api" else "unknown"
+        if source == "app":
+            try:
+                if jid(info.get("Sender")) in own:
+                    values["external_source"] = "external_device"
+            except ValueError:
+                pass  # Keep the message without inferring its operator.
         values["state"] = ack_state(data.get("ack")) if data.get("ack") is not None else "accepted"
     reply = data.get("replyTo")
     if isinstance(reply, dict) and reply.get("id"):

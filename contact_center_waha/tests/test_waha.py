@@ -2,10 +2,14 @@
 import hmac
 import json
 import os
+from datetime import timedelta, timezone
 from unittest.mock import patch
 
+from odoo import fields
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tests.common import TransactionCase, new_test_user
+
+from ..gows import history_text
 
 
 class TestWaha(TransactionCase):
@@ -847,3 +851,120 @@ class TestWaha(TransactionCase):
         rows = self.box.with_user(self.agent).get_panel()["conversations"]
         self.assertEqual(len(rows), 1)
         self.assertTrue(rows[0]["blocked"])
+
+    def _device_event(self, ref, source="app", stamp=None):
+        event = self.event(ref, out=True)
+        dt = stamp or fields.Datetime.now()
+        seconds = int(dt.replace(tzinfo=timezone.utc).timestamp())
+        event["timestamp"] = seconds * 1000
+        payload = event["payload"]
+        payload.update(timestamp=seconds, source=source, ack=2)
+        payload["_data"]["Info"].update(Sender="99999:7@lid", SenderAlt="")
+        return event
+
+    def _row(self, msg):
+        data = self.box.with_user(self.agent).get_messages(msg.cc_channel_id.id)
+        return next(row for row in data if row["id"] == msg.id)
+
+    def test_external_device_without_operator_is_not_dropped(self):
+        incoming = self.process(self.event("question"))
+        msg = self.process(self._device_event("unassigned"))
+        self.assertFalse(msg.author_id or msg.author_guest_id or msg.cc_sender_id)
+        self.assertEqual(self._row(msg)["author"], "")
+        self.assertEqual(self._row(msg)["external_source"], "external_device")
+        self.assertEqual(msg.cc_channel_id, incoming.cc_channel_id)
+        self.assertFalse(msg.cc_channel_id.cc_due)
+        self.assertTrue(msg.cc_channel_id.cc_episode_id)
+        self.route.technical_author_id = self.agent
+        self.assertEqual(self.process(self._device_event("unassigned")), msg)
+        self.assertFalse(msg.author_id)
+
+    def test_device_author_is_not_a_panel_send(self):
+        self.route.with_user(self.tech).technical_author_id = self.agent
+        incoming = self.process(self.event("question"))
+        with (
+            patch("requests.request", side_effect=AssertionError("no network")),
+            patch.object(type(incoming), "_after_commit") as dispatch,
+        ):
+            msg = self.process(self._device_event("assigned"))
+            dispatch.assert_not_called()
+        self.assertEqual(msg.author_id, self.agent.partner_id)
+        self.assertEqual(self._row(msg)["author"], self.agent.name)
+        self.assertFalse(msg.cc_sender_id or msg.cc_send_key or msg.cc_waha_id)
+        self.assertFalse(self._row(msg)["can_check"] or self._row(msg)["can_resume"])
+        self.assertFalse(msg.cc_channel_id.channel_member_ids)
+        self.assertFalse(msg.cc_channel_id.cc_due)
+        self.assertEqual(msg.cc_episode_id, incoming.cc_episode_id)
+        self.assertFalse(msg.cc_episode_id.last_agent_id)
+        self.assertEqual(incoming.author_guest_id, msg.cc_channel_id.cc_guest_id)
+        self.assertFalse(incoming.author_id)
+        self.route.technical_author_id = False
+        self.assertEqual(self.process(self._device_event("assigned")), msg)
+        self.assertEqual(msg.author_id, self.agent.partner_id)
+        self.assertFalse(self.process(self._device_event("next")).author_id)
+
+    def test_device_author_must_be_eligible(self):
+        outside = new_test_user(self.env, login="cc_unrelated", groups="contact_center.group_agent")
+        self.assertEqual(self.route.eligible_author_ids, self.agent)
+        for user in (outside, self.tech):
+            with self.assertRaises(ValidationError):
+                self.route.with_user(self.tech).technical_author_id = user
+        with self.assertRaises(AccessError):
+            self.route.with_user(self.agent).write({"technical_author_id": self.agent.id})
+        self.route.technical_author_id = self.agent
+        original = self.process(self._device_event("before"))
+        self.box.write({"user_ids": [(3, self.agent.id), (4, outside.id)]})
+        self.assertFalse(self.process(self._device_event("removed")).author_id)
+        with self.assertRaises(AccessError):
+            original.with_user(self.agent).read(["body"])
+        self.assertEqual(original.author_id, self.agent.partner_id)
+        self.route.technical_author_id = outside
+        outside.sudo().active = False
+        self.assertFalse(self.process(self._device_event("inactive")).author_id)
+
+    def test_technical_author_never_overrides_sender_or_metrics(self):
+        other = new_test_user(
+            self.env, login="cc_other_writer", groups="contact_center.group_agent"
+        )
+        self.box.write({"user_ids": [(4, other.id)]})
+        self.route.technical_author_id = other
+        self.route.allow_send = True
+        ch = self.process(self.event()).cc_channel_id
+        msg = self._intent(ch)
+        self._reserve(msg, "echo")
+        self.assertEqual(self.process(self._device_event("echo")), msg)
+        self.assertEqual(msg.author_id, self.agent.partner_id)
+        self.assertEqual(msg.cc_sender_id, self.agent)
+        self.assertFalse(msg.cc_external_source)
+        self.assertEqual(ch.cc_episode_id.last_agent_id, self.agent)
+        device = self.process(self._device_event("another"))
+        self.assertEqual(device.author_id, other.partner_id)
+        self.assertEqual(ch.cc_episode_id.last_agent_id, self.agent)
+        self.assertNotIn(other.partner_id, ch.channel_member_ids.partner_id)
+
+    def test_no_technical_author_without_device_evidence(self):
+        self.route.technical_author_id = self.agent
+        for ref, source in [("api", "api"), ("unknown", None), ("wrong", "app")]:
+            event = self._device_event(ref, source)
+            if ref == "wrong":
+                event["payload"]["_data"]["Info"]["Sender"] = "990000000003@c.us"
+            msg = self.process(event)
+            self.assertFalse(msg.author_id)
+            self.assertEqual(
+                msg.cc_external_source, "external_api" if source == "api" else "unknown"
+            )
+        self.assertFalse(self.process(self.event("in")).author_id)
+
+    def test_technical_author_cutoff_and_recovery(self):
+        self.route.technical_author_id = self.agent
+        since = self.route.technical_author_since
+        for ref, stamp in [("past", since - timedelta(days=2)), ("current", since)]:
+            event = self._device_event(ref, stamp=stamp)
+            event["payload"]["_data"].update(IsReal=True, Message={"conversation": "Hello"})
+            event["payload"]["id"] = "true_990000000002@c.us_" + ref
+            values = history_text(event["payload"], event["me"], self.route.owner)
+            msg = self.route._apply_event(values, origin="recovery")
+            self.assertEqual(
+                msg.author_id.id, self.agent.partner_id.id if ref == "current" else False
+            )
+            self.assertEqual(msg.cc_external_source, "external_device")

@@ -139,7 +139,14 @@ class Channel(models.Model):
         )
 
     def _cc_add(
-        self, text, direction, partner=False, native_id=False, occurred_at=False, history=False
+        self,
+        text,
+        direction,
+        partner=False,
+        native_id=False,
+        occurred_at=False,
+        history=False,
+        external_source=False,
     ):
         self.ensure_one()
         if not self.env.su:
@@ -161,6 +168,7 @@ class Channel(models.Model):
                 "author_guest_id": self.cc_guest_id.id if direction == "in" else False,
                 "cc_direction": direction,
                 "cc_external_id": native_id,
+                "cc_external_source": external_source,
                 "cc_state": False
                 if internal
                 else "received"
@@ -248,6 +256,14 @@ class Message(models.Model):
     cc_quote_id = fields.Many2one("mail.message", copy=False, ondelete="set null")
     cc_revoked = fields.Boolean(copy=False)
     cc_edited_at = fields.Datetime(copy=False)
+    cc_external_source = fields.Selection(
+        [
+            ("external_device", "Outro dispositivo"),
+            ("external_api", "API externa"),
+            ("unknown", "Origem não identificada"),
+        ],
+        copy=False,
+    )
     cc_external_id = fields.Char(copy=False, groups="base.group_system")
     cc_state = fields.Selection(
         [
