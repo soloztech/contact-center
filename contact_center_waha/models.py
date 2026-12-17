@@ -142,6 +142,9 @@ class Connection(models.Model):
             except ValueError:
                 raise ValidationError(_("Invalid WhatsApp account.")) from None
 
+    def _can_send(self):
+        return self.enabled and self.allow_send and self._selected()
+
     def _selected(self):
         """Multi-ERP deployments share a routing map, never their credentials."""
         self.ensure_one()

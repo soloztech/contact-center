@@ -363,3 +363,9 @@ class TestInbox(TransactionCase):
         self.assertTrue(self.box.with_user(self.b).get_messages(self.ch.id))
         self.act(self.a, "send", "Still works")
         self.assertEqual(self.ch.cc_latest_id.author_id, self.a.partner_id)
+
+    def test_box_notice_simulation_and_archive(self):
+        box = self.box.with_user(self.config)
+        self.assertIn("Simulação", box.delivery_notice)
+        self.box.active = False
+        self.assertIn("Caixa arquivada", box.delivery_notice)

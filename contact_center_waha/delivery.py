@@ -16,15 +16,41 @@ _logger = logging.getLogger(__name__)
 class Inbox(models.Model):
     _inherit = "cc.inbox"
 
+    waha_connection_ids = fields.One2many(
+        "cc.waha.connection", "box_id", groups="contact_center_waha.group_waha"
+    )
+
+    @api.depends(
+        "active",
+        "waha_connection_ids.session",
+        "waha_connection_ids.enabled",
+        "waha_connection_ids.allow_send",
+    )
+    @api.depends_context("uid", "lang")
+    def _compute_delivery_notice(self):
+        super()._compute_delivery_notice()
+        show_session = self.env.user.has_group("contact_center_waha.group_waha")
+        for box in self:
+            conn = box.sudo().waha_connection_ids
+            if not conn or not box.active:
+                continue
+            # Show the configured mode, not an unverified online status.
+            label = "WAHA · %s" % conn.session if show_session else "WAHA"
+            if not conn.enabled:
+                mode = _("Conexão desativada. Recepção e envio bloqueados.")
+            elif conn._can_send():
+                mode = _("Recepção e envio real habilitados. As respostas vão para o WhatsApp.")
+            else:
+                mode = _("Recepção habilitada. Envio bloqueado. Apenas notas internas.")
+            box.delivery_notice = f"{label} — {mode}"
+
     def _connections(self):
         return self.env["cc.waha.connection"].sudo().search([("box_id", "in", self.ids)])
 
     def _delivery_modes(self):
         modes = super()._delivery_modes()
         for conn in self._connections():
-            modes[conn.box_id.id] = (
-                "live" if conn.enabled and conn.allow_send and conn._selected() else "observe"
-            )
+            modes[conn.box_id.id] = "live" if conn._can_send() else "observe"
         return modes
 
     @api.model
@@ -55,12 +81,7 @@ class Inbox(models.Model):
         conn = self._connections()
         if not conn:
             return super()._send_text(ch, value)
-        if (
-            not conn.enabled
-            or not conn.allow_send
-            or not conn._selected()
-            or not isinstance(value, dict)
-        ):
+        if not conn._can_send() or not isinstance(value, dict):
             raise UserError(_("Delivery mode changed or disabled. Refresh the inbox."))
         text, key = value.get("text"), value.get("key")
         self._validate_text(text)
@@ -227,9 +248,7 @@ class Message(models.Model):
         author = self.cc_sender_id
         if not (
             conn
-            and conn.enabled
-            and conn.allow_send
-            and conn._selected()
+            and conn._can_send()
             and conn.generation == self.cc_generation
             and box
             and box.active
