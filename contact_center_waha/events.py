@@ -128,6 +128,13 @@ class Event(models.Model):
         ):
             if edited:
                 values["text"] = replacement
+            if (
+                values.get("external_source") == "external_device"
+                and self.technical_author_id
+                and self.technical_author_since
+                and values["occurred_at"] >= self.technical_author_since
+            ):
+                values["technical_author"] = self.technical_author_id
             msg = self.box_id._receive(**values, resolved=(ch, keys, learned), origin=origin)
             ch = msg.cc_channel_id
         elif ch:

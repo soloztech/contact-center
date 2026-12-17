@@ -173,6 +173,30 @@ entre servidores: a operação deve manter a configuração coerente, desativar 
 rota antiga, conferir as pendências, atualizar os processos e só então habilitar
 a nova. Mudanças não disparam reenvio.
 
+### Autor técnico de outro dispositivo
+
+Na ficha da conexão WAHA, **Autor técnico** é opcional. Para um número
+individual, selecione um atendente ativo da caixa. Se a linha for compartilhada
+e não houver um nome apropriado, deixe em branco. Isso não distribui
+conversas nem concede acesso à caixa.
+
+Para uma saída nova marcada pelo GOWS como `app`, com o remetente compatível
+com a conta conectada, o painel mostra **Outro dispositivo** e o nome configurado
+na data da mensagem. O nome é uma atribuição técnica, não identificação do ser
+humano: inclusive outra integração vinculada ao mesmo número pode produzir esse
+sinal. Sem vínculo válido, a mensagem permanece no histórico sem nome. Uma saída
+da API sem intenção local ou de origem desconhecida não recebe esse atendente.
+
+O autor fica gravado no campo nativo da mensagem como o parceiro do usuário.
+Não é criada uma pessoa técnica. A indicação não altera o remetente de um
+envio do painel, não inclui participantes e não define o último atendente
+para retorno. Mudar o campo não renomeia mensagens anteriores; mensagens
+recuperadas anteriores ao vínculo atual não são atribuídas retroativamente.
+
+Ao atualizar a partir da revisão anterior desta reescrita, atualize
+`contact_center`, `contact_center_waha` e `contact_center_ui` juntos,
+em especial para criar os novos campos em Mail e na conexão.
+
 ### Iniciar conversa pelo painel
 
 **Nova conversa** aparece para atendentes com acesso a uma caixa que permite

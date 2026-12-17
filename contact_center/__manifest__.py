@@ -1,6 +1,6 @@
 {
     "name": "Contact Center",
-    "version": "16.0.1.0.1",
+    "version": "16.0.1.1.0",
     "category": "Productivity/Discuss",
     "license": "AGPL-3",
     "author": "Contact Center Contributors",

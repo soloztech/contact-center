@@ -236,7 +236,7 @@
                             <button t-if="state.hasOlder" t-on-click="loadOlder" t-att-disabled="state.busy">Mensagens anteriores</button>
                             <small t-if="!state.messages.length">Sem mensagens.</small>
                             <div t-foreach="state.messages" t-as="msg" t-key="msg.id" t-attf-class="cc_bubble cc_{{msg.direction}}">
-                                <strong>
+                                <strong t-if="msg.author">
                                     <t t-esc="msg.author"/>
                                     <t t-if="msg.direction === 'note'"> · Nota interna</t>
                                 </strong>
@@ -246,6 +246,12 @@
                                     <div t-esc="msg.body"/>
                                 </t>
                                 <small>
+                                    <span t-if="msg.external_source === 'external_device'"
+                                          title="O nome, quando presente, é atribuído pela configuração da conexão.">
+                                        <i class="fa fa-mobile" aria-hidden="true"/> Outro dispositivo ·
+                                    </span>
+                                    <t t-elif="msg.external_source === 'external_api'">API externa · </t>
+                                    <t t-elif="msg.external_source === 'unknown'">Saída externa · </t>
                                     <t t-if="msg.edited and !msg.revoked">Editada · </t>
                                     <t t-esc="msg.stamp"/>
                                     <t t-if="msg.direction === 'out' and !msg.revoked"> · <t t-esc="status[msg.state] || status.unknown"/></t>

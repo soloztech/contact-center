@@ -69,6 +69,20 @@ class Connection(models.Model):
         ondelete="restrict",
         default=_default_server,
     )
+    technical_author_id = fields.Many2one(
+        "res.users",
+        string="Autor técnico",
+        check_company=True,
+        copy=False,
+        help="Atendente atribuído a novas saídas de outro dispositivo. Deixe vazio em números compartilhados sem autor definido.",
+    )
+    technical_author_since = fields.Datetime(
+        compute="_compute_technical_author_since",
+        store=True,
+        copy=False,
+    )
+    eligible_author_ids = fields.Many2many("res.users", compute="_compute_eligible_authors")
+
     session = fields.Char(required=True, copy=False)
     owner = fields.Char(required=True, copy=False, help="Expected WhatsApp account JID (phone).")
     enabled = fields.Boolean(default=False, copy=False)
@@ -96,6 +110,32 @@ class Connection(models.Model):
         ("unique_route", "unique(route_id)", "Duplicate webhook route."),
         ("unique_box", "unique(box_id)", "Only one WAHA connection per inbox in this version."),
     ]
+
+    @api.depends(
+        "box_id.user_ids",
+        "box_id.user_ids.active",
+        "box_id.user_ids.groups_id",
+        "box_id.user_ids.company_ids",
+    )
+    def _compute_eligible_authors(self):
+        for conn in self:
+            conn.eligible_author_ids = conn.box_id._eligible() if conn.box_id else False
+
+    @api.constrains("technical_author_id", "box_id")
+    def _check_technical_author(self):
+        for conn in self:
+            if conn.technical_author_id and conn.technical_author_id not in conn.box_id._eligible():
+                raise ValidationError(
+                    _("O autor técnico deve ser um atendente ativo e autorizado nesta caixa.")
+                )
+
+    @api.depends("technical_author_id")
+    def _compute_technical_author_since(self):
+        # A later assignment must not claim messages from an earlier shift.
+        for conn in self:
+            conn.technical_author_since = (
+                fields.Datetime.now() if conn.technical_author_id else False
+            )
 
     @api.depends("route_id")
     def _paths(self):

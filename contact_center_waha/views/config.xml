@@ -18,6 +18,10 @@
                     <field name="id" invisible="1"/>
                     <field name="company_id" attrs="{'readonly':[('id','!=',False)]}"/>
                     <field name="box_id" attrs="{'readonly':[('id','!=',False)]}"/>
+                    <field name="eligible_author_ids" invisible="1"/>
+                    <field name="technical_author_id" placeholder="Sem atribuição"
+                           domain="[('id','in',eligible_author_ids)]"
+                           options="{'no_create': True, 'no_open': True}"/>
                     <field name="server_id"/>
                     <field name="session"/>
                     <field name="owner" attrs="{'readonly':[('id','!=',False)]}"/>

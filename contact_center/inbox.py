@@ -158,6 +158,8 @@ class Inbox(models.Model):
         occurred_at=False,
         resolved=None,
         origin="live",
+        external_source=False,
+        technical_author=False,
     ):
         """Trusted adapter only: remote and native_id are scoped, normalized keys."""
         self.ensure_one()
@@ -185,11 +187,23 @@ class Inbox(models.Model):
         )
         if found:
             return found
-        if origin == "import":
-            return ch._cc_add(
-                text, direction, native_id=native_id, occurred_at=occurred_at, history=True
-            )
+        # Deduplication comes first: a device echo must not replace a panel
+        # author, nor may a later configuration rewrite an earlier message.
         inbound = direction == "in"
+        assigned = (
+            not inbound
+            and external_source == "external_device"
+            and technical_author
+            and technical_author in self._eligible()
+        )
+        metadata = dict(
+            native_id=native_id,
+            occurred_at=occurred_at,
+            external_source=external_source if not inbound else False,
+            partner=technical_author.partner_id.id if assigned else False,
+        )
+        if origin == "import":
+            return ch._cc_add(text, direction, history=True, **metadata)
         ep = ch.cc_episode_id
         late = bool(occurred_at and ch.cc_latest_id and occurred_at < ch.cc_latest_id.date)
         # The webhook timestamp may predate local reception. Only a known
@@ -199,9 +213,7 @@ class Inbox(models.Model):
                 [("channel_id", "=", ch.id), ("closed_at", "!=", False)], order="id desc", limit=1
             )
             if occurred_at and prev.closed_at and occurred_at < prev.closed_at:
-                return ch._cc_add(
-                    text, direction, native_id=native_id, occurred_at=occurred_at, history=True
-                )
+                return ch._cc_add(text, direction, history=True, **metadata)
         answered = False
         if late and inbound:
             answered = bool(
@@ -226,7 +238,7 @@ class Inbox(models.Model):
                     else False,
                 }
             )
-        msg = ch._cc_add(text, direction, native_id=native_id, occurred_at=occurred_at)
+        msg = ch._cc_add(text, direction, **metadata)
         if not late:
             ch.write({"cc_due": inbound, "cc_latest_id": msg.id})
         elif inbound and not answered:
@@ -345,7 +357,8 @@ class Inbox(models.Model):
         return [
             dict(
                 id=m.id,
-                author=m.author_id.name or m.author_guest_id.name or _("External device"),
+                author=m.author_id.name or m.author_guest_id.name or "",
+                external_source=m.cc_external_source,
                 date=fields.Datetime.to_string(m.date),
                 body=html2plaintext(m.body or ""),
                 direction=m.cc_direction,
