@@ -23,6 +23,16 @@
         }
         &:disabled { opacity: .55; }
     }
+    .cc_target {
+        justify-content: flex-start;
+        cursor: pointer;
+        font-weight: normal;
+        &:has(input:checked) {
+            background: #e7f6f2;
+            border-color: #00685b;
+        }
+        input { accent-color: #00685b; }
+    }
     .form-control { min-width: 0; }
     form .btn { flex-shrink: 0; white-space: nowrap; }
 }

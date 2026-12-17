@@ -52,6 +52,27 @@ automaticamente. O operador ainda pode continuar atendendo sem cadastro.
   abre o formulário do Odoo. Salvar o cadastro e confirmar o vínculo são decisões
   separadas. Desfazer um vínculo não remove o cadastro.
 
+### Pessoa e empresa no mesmo assistente
+
+Ao escolher ou cadastrar uma pessoa sem empresa, pesquise a empresa dela
+ou use **Criar empresa**. Ao começar pela empresa, selecione uma pessoa
+já vinculada, procure uma pessoa sem empresa ou use **Criar pessoa**.
+O segundo cadastro é opcional. Para completar o vínculo depois, abra
+**Gerenciar contato** na mesma conversa e escolha **Vincular empresa** ou
+**Vincular pessoa**. Não é necessário cadastrar novamente.
+
+Com os dois selecionados, confirme de quem é o número: **da pessoa** ou
+**geral da empresa**. A confirmação de uma nova relação grava a empresa
+no cadastro da pessoa (`parent_id`) e o titular escolhido na conversa, na mesma
+transação. Isso requer escrita em Contatos. O Odoo pode sincronizar endereço e
+dados comerciais. Voltar antes de confirmar não cria a relação proposta, mas
+não desfaz alterações já salvas no formulário nativo.
+
+O atalho não transfere pessoas entre empresas. Para evitar alterações contábeis
+retroativas, um novo vínculo de empresa para uma pessoa com lançamentos
+exige revisão no cadastro. Ainda é possível vincular apenas a conversa.
+Uma relação que já existe não exige alterar o cadastro.
+
 Cada conversa tem no máximo um vínculo comercial, independente do autor, do
 endereço de transporte, da equipe e de outras caixas. O contato não se torna
 membro do canal; as mensagens anteriores preservam a autoria original. Grupos
@@ -153,6 +174,10 @@ Para atualizar a partir da versão anterior desta reescrita, atualize juntos
 `contact_center,contact_center_ui,contact_center_waha` com `-u`, quando instalados.
 A migração troca a chave de deduplicação sem reclassificar o histórico. A versão 1.3.0
 adiciona o vínculo opcional de contato; não preenche conversas anteriores.
+
+Para a versão 1.4.0, atualize o núcleo e a interface juntos. A operação anterior
+de vincular apenas a conversa continua válida; nenhum cadastro é alterado
+durante a atualização.
 
 ### Conferir intervalo e recuperar textos
 
