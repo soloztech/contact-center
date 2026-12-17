@@ -28,7 +28,35 @@
                     <field name="enabled" string="Receber eventos"/>
                     <field name="allow_send" string="Permitir envio real"/>
                 </group>
+                <button name="action_recovery" type="object" string="Conferir intervalo"
+                    groups="contact_center.group_agent" class="btn-secondary"/>
             </sheet></form>
+        </field>
+    </record>
+    <record id="recovery_form" model="ir.ui.view">
+        <field name="name">cc.waha.recovery.form</field>
+        <field name="model">cc.waha.recovery</field>
+        <field name="arch" type="xml">
+            <form string="Conferir intervalo">
+                <div role="alert" class="alert alert-info">
+                    Até uma hora de histórico da conta. Somente textos diretos disponíveis.
+                    Não recupera grupos, mídia ou a sequência de exclusões. Sem envio ao cliente.
+                </div>
+                <group>
+                    <field name="connection_id" string="Conexão" force_save="1" options="{'no_open': True}"/>
+                    <field name="start" string="De"/>
+                    <field name="stop" string="Até"/>
+                    <field name="fingerprint" invisible="1"/>
+                </group>
+                <field name="summary" nolabel="1"/>
+                <footer>
+                    <button name="action_preview" type="object" string="Conferir" class="btn-primary"/>
+                    <button name="action_apply" type="object" string="Recuperar textos"
+                        attrs="{'invisible':[('fingerprint','=',False)]}"
+                        confirm="Aplicar os textos e confirmações disponíveis? Perguntas sem resposta podem voltar à fila."/>
+                    <button string="Fechar" class="btn-secondary" special="cancel"/>
+                </footer>
+            </form>
         </field>
     </record>
     <record id="servers" model="ir.actions.act_window">

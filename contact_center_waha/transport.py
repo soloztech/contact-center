@@ -2,7 +2,7 @@
 """One attempt per reserved native ID. The transport never retries a POST."""
 
 from dataclasses import dataclass, field
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import requests
 
@@ -24,7 +24,7 @@ class Client:
     owner: str
     api_key: str = field(repr=False)
 
-    def request(self, path, body=None):
+    def request(self, path, body=None, *, expected=dict):
         # No redirect (credentials must never leave the configured origin).
         try:
             response = requests.request(
@@ -43,7 +43,7 @@ class Client:
                 raise Missing()
             if 200 <= response.status_code < 300:
                 data = response.json()
-                if isinstance(data, dict):
+                if isinstance(data, expected):
                     return data
         except (requests.RequestException, ValueError):
             pass
@@ -59,6 +59,23 @@ class Client:
             or jid(me.get("id")) != jid(self.owner)
         ):
             raise Unconfirmed()
+
+        return me
+
+    def history(self, start, end, limit):
+        params = urlencode(
+            {
+                "filter.timestamp.gte": start,
+                "filter.timestamp.lte": end,
+                "sortOrder": "asc",
+                "limit": limit,
+                "downloadMedia": "false",
+                "merge": "true",
+            }
+        )
+        return self.request(
+            "/api/" + quote(self.session, safe="") + "/chats/all/messages?" + params, expected=list
+        )
 
     def new_id(self):
         data = self.request("/api/" + quote(self.session, safe="") + "/new-message-id")
