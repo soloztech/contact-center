@@ -64,7 +64,12 @@ class Inbox(models.Model):
     def _checked(self, channel_id):
         boxes = self._authorized()
         ch = self.env[CHANNEL].search(
-            [("id", "=", int(channel_id)), ("cc_box_id", "in", boxes.ids)], limit=1
+            [
+                ("id", "=", int(channel_id)),
+                ("cc_box_id", "in", boxes.ids),
+                ("active", "in", [True, False]),
+            ],
+            limit=1,
         )
         if not ch:
             raise AccessError(_("Conversation not available."))
@@ -252,7 +257,9 @@ class Inbox(models.Model):
         )
         labels = self.env["cc.label"].search([("company_id", "=", self.env.company.id)])
         channels = self.env[CHANNEL].search(
-            [("cc_box_id", "in", boxes.ids)], order="cc_latest_at desc,id desc", limit=500
+            [("cc_box_id", "in", boxes.ids), ("active", "in", [True, False])],
+            order="cc_latest_at desc,id desc",
+            limit=500,
         )
         prefs = {
             p.channel_id.id: p

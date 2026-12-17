@@ -26,6 +26,12 @@ box._receive("demo:visitor:1", "Visitante", "Olá!", "fixture-1")
 env.cr.commit()
 ```
 
+As conversas de atendimento usam os canais nativos com visibilidade desativada
+no Discuss. Abra **Contact Center** para atendê-las. O campo nativo `active`
+controla a listagem padrão, não as permissões, a resolução ou o arquivo pessoal.
+Ao atualizar uma instalação desta reescrita, atualize também `contact_center`
+com `-u` para ocultar os canais já existentes sem apagar as mensagens.
+
 A caixa dá leitura e cada operador pode entrar. Convidar mantém os participantes,
 transferir substitui apenas quem transfere. Sair não revoga a leitura; remover da
 caixa, sim. Resolver encerra o atendimento para todos. Outra demanda no mesmo canal

@@ -185,6 +185,11 @@ class Channel(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
+        # Native channel visibility only. The inbox manages participation,
+        # resolution and personal archives independently of Discuss.
+        vals_list = [
+            dict(vals, active=False) if vals.get("cc_box_id") else vals for vals in vals_list
+        ]
         result = super().create(vals_list)
         result._cc_reject()
         return result
