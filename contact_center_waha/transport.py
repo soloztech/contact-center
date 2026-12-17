@@ -6,7 +6,7 @@ from urllib.parse import quote, urlencode
 
 import requests
 
-from .gows import ack_state, jid, native, sent_id
+from .gows import ack_state, group_key, jid, native, sent_id
 
 
 class Unconfirmed(Exception):
@@ -122,6 +122,9 @@ class Client:
         peer, returned = sent_id(reply.get("id", ""))
         if peer not in peers or returned != ref:
             raise Unconfirmed()
-        if check and (reply.get("fromMe") is not True or jid(reply.get("from")) not in peers):
+        group = peer.startswith("group:")
+        address = group_key if group else jid
+        if check and (reply.get("fromMe") is not True or address(reply.get("from")) not in peers):
             raise Unconfirmed()
-        return ack_state(reply["ack"]) if type(reply.get("ack")) is int else "accepted"
+        state = ack_state(reply["ack"]) if type(reply.get("ack")) is int else "accepted"
+        return "sent" if group and state in ("delivered", "read", "played") else state

@@ -62,6 +62,7 @@ class Channel(models.Model):
     _inherit = CHANNEL
 
     cc_box_id = fields.Many2one("cc.inbox", ondelete="restrict", index=True, copy=False)
+    cc_is_group = fields.Boolean(copy=False)
     cc_guest_id = fields.Many2one("mail.guest", copy=False, ondelete="restrict")
     cc_episode_id = fields.Many2one("cc.episode", copy=False, ondelete="set null")
     cc_latest_id = fields.Many2one("mail.message", copy=False, index=True, ondelete="set null")
@@ -147,6 +148,7 @@ class Channel(models.Model):
         occurred_at=False,
         history=False,
         external_source=False,
+        participant=False,
     ):
         self.ensure_one()
         if not self.env.su:
@@ -165,7 +167,9 @@ class Channel(models.Model):
                 "body": escape(str(text)),
                 "email_from": False,
                 "author_id": partner,
-                "author_guest_id": self.cc_guest_id.id if direction == "in" else False,
+                "author_guest_id": (participant or self.cc_guest_id).id
+                if direction == "in"
+                else False,
                 "cc_direction": direction,
                 "cc_external_id": native_id,
                 "cc_external_source": external_source,
@@ -292,8 +296,8 @@ class Message(models.Model):
         super().init()
         # Ordinary Odoo chatter must not inflate our deduplication index.
         self.env.cr.execute(
-            "CREATE UNIQUE INDEX IF NOT EXISTS cc_transport_message "
-            "ON mail_message(cc_channel_id,cc_direction,cc_external_id) "
+            "CREATE UNIQUE INDEX IF NOT EXISTS cc_transport_by_sender "
+            "ON mail_message(cc_channel_id,cc_direction,cc_external_id,COALESCE(author_guest_id,0)) "
             "WHERE cc_external_id IS NOT NULL"
         )
 

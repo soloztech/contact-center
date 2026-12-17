@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<templates xml:space="preserve">
+    <t t-name="contact_center_waha.Groups" owl="1">
+        <section class="o_action o_cc_groups" t-att-aria-busy="s.busy ? 'true' : 'false'">
+            <div class="cc_wrap">
+                <h2>Grupos do WhatsApp</h2>
+                <p t-if="s.box">Caixa: <strong t-esc="s.box"/> · Sessão: <strong t-esc="s.session"/></p>
+                <p>Novos grupos ficam desativados. Buscar não importa mensagens nem participantes.</p>
+                <div class="cc_tools mb-3">
+                    <button class="btn btn-outline-secondary" t-att-disabled="s.busy" t-on-click="() => this.load(-1)">Configurados</button>
+                    <button class="btn btn-primary" t-att-disabled="s.busy" t-on-click="() => this.load(0)"><i class="fa fa-search"/> Buscar na WAHA</button>
+                    <input class="form-control" type="search" t-model="s.q" placeholder="Filtrar nesta página" aria-label="Filtrar nesta página"/>
+                </div>
+                <p t-if="s.error" class="alert alert-warning" role="alert">Não foi possível confirmar os dados. Confira seu acesso e atualize a lista antes de repetir.</p>
+                <p t-elif="s.busy" role="status">Aguarde…</p>
+                <p t-elif="!visible.length" role="status">Nenhum grupo nesta seleção.</p>
+                <div t-foreach="visible" t-as="row" t-key="row.jid" class="cc_group">
+                    <div class="cc_name"><strong t-esc="row.name"/><small class="d-block text-muted" t-esc="row.jid"/></div>
+                    <div class="cc_tools" role="group" t-att-aria-label="row.name || row.jid">
+                        <button t-foreach="modes" t-as="m" t-key="m.id" t-attf-class="btn {{m.id === row.mode ? 'btn-primary' : 'btn-outline-secondary'}}"
+                                t-att-aria-pressed="m.id === row.mode ? 'true' : 'false'" t-att-disabled="s.busy || m.id === row.mode || (s.offset === -1 and row.mode === 'off')"
+                                t-on-click="() => s.pending = { jid: row.jid, mode: m.id, label: m.label }" t-esc="m.label"/>
+                    </div>
+                    <div t-if="s.pending and s.pending.jid === row.jid" class="cc_tools cc_confirm" role="alert">
+                        <span><strong t-esc="s.pending.label"/> · <t t-if="s.pending.mode === 'off'">A entrada e o envio serão interrompidos. O histórico será preservado.</t>
+                            <t t-elif="s.pending.mode === 'reply'">Respostas reais poderão chegar a todos do grupo.</t>
+                            <t t-else="">A equipe desta caixa poderá ler as novas mensagens.</t></span>
+                        <button class="btn btn-secondary" t-att-disabled="s.busy" t-on-click="() => s.pending = null">Cancelar</button>
+                        <button class="btn btn-primary" t-att-disabled="s.busy" t-on-click="() => this.apply(row)">Confirmar</button>
+                    </div>
+                </div>
+                <p t-if="s.offset === -1 and s.rows.some(r => r.mode === 'off')">Para reativar um grupo desativado, use “Buscar na WAHA” e confirme na lista atual.</p>
+                <div t-if="s.offset >= 0 and !s.error" class="cc_tools mt-3">
+                    <button class="btn btn-secondary" t-att-disabled="s.busy || !s.offset" t-on-click="() => this.load(s.offset - 100)">Anterior</button>
+                    <span>Página <t t-esc="s.offset / 100 + 1"/></span>
+                    <button class="btn btn-secondary" t-att-disabled="s.busy || !s.more" t-on-click="() => this.load(s.offset + 100)">Próxima</button>
+                </div>
+            </div>
+        </section>
+    </t>
+</templates>

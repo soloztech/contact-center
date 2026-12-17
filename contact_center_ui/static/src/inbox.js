@@ -227,6 +227,7 @@ class Inbox extends Component {
             }
             return {
                 ...row, ...dateParts(row.date), member,
+                mode: row.read_only ? "observe" : boxes.find(box => box.id === row.box_id).mode,
                 views: row.archived ? ["archived"] : views,
                 box: boxes.find(box => box.id === row.box_id),
                 labels: labels.filter(label => row.tag_ids.includes(label.id)),
@@ -242,7 +243,7 @@ class Inbox extends Component {
         s.filter.tags = s.filter.tags.filter(id => labels.some(label => label.id === id));
         for (const id of Object.keys(s.drafts)) {
             if (!rows.some(row => row.id === Number(id) && row.member && !row.resolved
-                && row.box.mode === s.drafts[id].mode)) {
+                && row.mode === s.drafts[id].mode)) {
                 delete s.drafts[id];
             }
         }
@@ -299,7 +300,7 @@ class Inbox extends Component {
             s.current = row;
             s.screen = "chat";
             if (row.member && !row.resolved && !s.drafts[id]) {
-                const mode = row.box.mode;
+                const mode = row.mode;
                 s.drafts[id] = { body: "", mode, note: mode === "observe" || !!row.blocked, replyTo: false };
             }
         } catch (error) {
@@ -347,7 +348,7 @@ class Inbox extends Component {
     submit() {
         const { current, drafts, busy } = this.state;
         const draft = current && drafts[current.id];
-        if (busy || !draft || !draft.body.trim() || current.box.mode !== draft.mode) {
+        if (busy || !draft || !draft.body.trim() || current.mode !== draft.mode) {
             return;
         }
         const text = draft.body.trim();

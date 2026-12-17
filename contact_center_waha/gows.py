@@ -1,5 +1,5 @@
 # License AGPL-3.0-or-later
-"""Direct text only. No address is inferred from a name, and no HTTP calls are made."""
+"""Direct and group text. No address is inferred from a name, and no HTTP calls are made."""
 
 import hmac
 import json
@@ -30,10 +30,21 @@ def native(value):
     return value
 
 
+def group_key(raw):
+    if not isinstance(raw, str) or not re.fullmatch(r"[0-9]{1,32}(?:-[0-9]{1,20})?@g\.us", raw):
+        raise ValueError("Invalid group address")
+    return "group:" + raw.split("@")[0]
+
+
 def sent_id(value):
     direction, address, ref = value.split("_", 2)
     if direction != "true":
         raise ValueError("Not an outgoing message")
+    if address.endswith("@g.us"):
+        # Serialized group IDs include the sender after the native ID.
+        ref, sender = ref.rsplit("_", 1)
+        jid(sender)
+        return group_key(address), native(ref)
     return jid(address), native(ref)
 
 
@@ -72,13 +83,25 @@ def _normalize(event, owner):
     if receipt and data.get("fromMe") is False:
         return None
     info = data["_data"] if receipt else data["_data"]["Info"]
-    if info["IsGroup"] is not False or info["Chat"].endswith(
-        ("@g.us", "@broadcast", "@newsletter")
+    group = info["Chat"].endswith("@g.us")
+    if (
+        info["IsGroup"] is not group
+        or data.get("isGroupStatus")
+        or info["Chat"].endswith(("@broadcast", "@newsletter"))
     ):
         return None
-    remote = jid(info["Chat"])
+    if group and (
+        receipt
+        or any(
+            data["_data"].get(k)
+            for k in ("IsEphemeral", "IsViewOnce", "IsViewOnceV2", "IsViewOnceV2Extension")
+        )
+    ):
+        return None
+    address = group_key if group else jid
+    remote = address(info["Chat"])
     out = data["fromMe"]
-    if not isinstance(out, bool) or jid(data["from"]) != remote or remote in own:
+    if not isinstance(out, bool) or address(data["from"]) != remote or remote in own:
         raise ValueError("Inconsistent peer")
     if receipt:
         peer, ref = sent_id(data["id"])
@@ -99,9 +122,9 @@ def _normalize(event, owner):
         )
     if out is not info["IsFromMe"]:
         raise ValueError("Inconsistent direction")
-    alt = info.get("RecipientAlt" if out else "SenderAlt")
+    alt = None if group else info.get("RecipientAlt" if out else "SenderAlt")
     keys = {remote, jid(alt)} if alt else {remote}
-    if not out and jid(info["Sender"]) not in keys:
+    if not group and not out and jid(info["Sender"]) not in keys:
         raise ValueError("Unrelated sender")
     if own & keys or len({k.split(":")[0] for k in keys}) != len(keys):
         raise ValueError("Unconfirmed addresses")
@@ -121,6 +144,52 @@ def _normalize(event, owner):
         direction="out" if out else "in",
         occurred_at=date,
     )
+    if group:
+        # Never treat the group as its speaker. A moderator may remove
+        # another person's message; only the protocol key identifies the target.
+        sender = jid(info["Sender"])
+        if sender.endswith(":0") or (sender in own) != out:
+            return None
+        if data.get("participant") and jid(data["participant"]) != sender:
+            return None
+        actors = {sender}
+        alt = info.get("SenderAlt")
+        if alt and not out and not alt.startswith("0@"):
+            actors.add(jid(alt))
+        if len({k.split(":")[0] for k in actors}) != len(actors) or (not out and own & actors):
+            return None
+        message = data["_data"].get("Message") or {}
+        if ((message.get("extendedTextMessage") or {}).get("contextInfo") or {}).get("expiration"):
+            return None
+        if not target and data.get("id"):
+            # The native ID can itself contain underscores.
+            serialized = str(out).lower() + "_" + info["Chat"] + "_" + ref + "_"
+            if not data["id"].startswith(serialized) or jid(data["id"][len(serialized) :]) not in (
+                own if out else actors
+            ):
+                return None
+        if target:
+            key = (message.get("protocolMessage") or {}).get("key") or {}
+            if (
+                key.get("ID") != ref
+                or key.get("remoteJID") != info["Chat"]
+                or type(key.get("fromMe")) is not bool
+            ):
+                return None
+            target_out = key["fromMe"]
+            who = jid(key["participant"]) if key.get("participant") else None
+            if (not target_out and (not who or who in own)) or (
+                target_out and who and who not in own
+            ):
+                return None
+            if action == "message.edited" and (
+                target_out != out or (not out and who not in actors)
+            ):
+                return None
+            actors = actors if who in actors else {who}
+            values["direction"] = "out" if target_out else "in"
+        values["group_jid"] = info["Chat"]
+        values["speakers"] = sorted(actors) if values["direction"] == "in" else []
     if action == "message.revoked":
         return values
     body = data.get("body")
@@ -132,9 +201,8 @@ def _normalize(event, owner):
     if action == "message.edited":
         return values
     name = info.get("PushName") if not out else None
-    values["name"] = (
-        name[:120] if isinstance(name, str) and name.strip() else "WhatsApp " + remote[-4:]
-    )
+    fallback = "Participante " + sender.split(":")[-1][-4:] if group else "WhatsApp " + remote[-4:]
+    values["name"] = name.strip()[:120] if isinstance(name, str) and name.strip() else fallback
     if out:
         # GOWS compares devices, not people. "app" can also be another bridge.
         source = data.get("source")
@@ -146,6 +214,8 @@ def _normalize(event, owner):
             except ValueError:
                 pass  # Keep the message without inferring its operator.
         values["state"] = ack_state(data.get("ack")) if data.get("ack") is not None else "accepted"
+        if group and values["state"] in ("read", "delivered", "played"):
+            values["state"] = "sent"
     reply = data.get("replyTo")
     if isinstance(reply, dict) and reply.get("id"):
         # Never learn a new peer from a quoted participant or a forwarded status.
@@ -153,11 +223,13 @@ def _normalize(event, owner):
             target_id = native(reply["id"])
             who = jid(reply["participant"]) if reply.get("participant") else False
             author = "out" if who in own else prefix + who if who else False
+            if group and author != "out":
+                author = prefix + remote + "/" + who if who else "invalid"
             content = data["_data"].get("Message") or {}
             for item in content.values():
                 ctx = item.get("contextInfo") if isinstance(item, dict) else None
                 remote_jid = ctx and ctx.get("remoteJID")
-                if remote_jid and jid(remote_jid) not in keys:
+                if remote_jid and address(remote_jid) not in keys:
                     author = "invalid"
             values["quote"] = (target_id, author)
         except (ValueError, AttributeError):

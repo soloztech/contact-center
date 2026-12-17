@@ -8,8 +8,11 @@
             <header>
                 <strong><i class="fa fa-comments" aria-hidden="true"/> Atendimento</strong>
                 <span t-if="c" class="cc_notice">
-                    <t t-if="c.box.mode === 'live'">WhatsApp · envio ativo</t>
-                    <t t-elif="c.box.mode === 'simulation'">Simulação · sem envio externo</t>
+                    <t t-if="c.kind === 'group' and c.mode === 'live'">Grupo · envio para todos</t>
+                    <t t-elif="c.group_mode === 'off'">Grupo desativado · histórico</t>
+                    <t t-elif="c.kind === 'group'">Grupo · somente leitura</t>
+                    <t t-elif="c.mode === 'live'">WhatsApp · envio ativo</t>
+                    <t t-elif="c.mode === 'simulation'">Simulação · sem envio externo</t>
                     <t t-else="">Observação · sem envio externo</t>
                 </span>
                 <button class="cc_primary cc_start" t-if="availableBoxes.length" t-on-click="newConversation" t-att-disabled="state.busy">
@@ -168,7 +171,7 @@
                         <t t-set="row" t-value="c"/>
                         <t t-set="canPost" t-value="c.member and !c.resolved"/>
                         <t t-set="draft" t-value="state.drafts[c.id]"/>
-                        <t t-set="live" t-value="c.box.mode === 'live'"/>
+                        <t t-set="live" t-value="c.mode === 'live'"/>
                         <div class="cc_panel">
                             <div class="cc_line">
                                 <button class="cc_mobile cc_outline" t-on-click="() => state.screen = 'list'">Voltar</button>
@@ -267,7 +270,7 @@
                         </div>
                         <div class="cc_panel cc_composer">
                             <div class="cc_line cc_spaced">
-                                <small t-if="c.box.mode === 'observe'">Somente notas internas</small>
+                                <small t-if="c.mode === 'observe'">Somente notas internas</small>
                                 <div t-elif="canPost and draft" class="cc_segment">
                                     <button t-att-aria-pressed="!draft.note ? 'true' : 'false'" t-att-disabled="state.busy || !!draft.body || c.blocked"
                                             t-on-click="() => draft.note = false">Resposta</button>
@@ -291,7 +294,7 @@
                                 <textarea class="cc_grow" rows="2" t-model="draft.body" aria-label="Rascunho" t-att-disabled="state.busy"
                                           t-att-placeholder="draft.note ? 'Somente para a equipe' : live ? 'Mensagem para o cliente' : 'Simulação sem envio real'"/>
                                 <button class="cc_primary" t-att-disabled="state.busy || !draft.body.trim() || (c.blocked and !draft.note) || !!(quoted and (quoted.revoked || !quoted.quotable))" t-on-click="submit">
-                                    <t t-if="draft.note">Anotar</t><t t-elif="live">Enviar pelo WhatsApp</t><t t-else="">Simular envio</t>
+                                    <t t-if="draft.note">Anotar</t><t t-elif="live and c.kind === 'group'">Enviar ao grupo</t><t t-elif="live">Enviar pelo WhatsApp</t><t t-else="">Simular envio</t>
                                 </button>
                             </div>
                             <small t-elif="c.resolved">Uma nova mensagem do cliente reabre o atendimento.</small>
