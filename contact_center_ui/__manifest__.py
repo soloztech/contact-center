@@ -1,7 +1,7 @@
 {
     "name": "Contact Center - Inbox",
     "summary": "Caixas de atendimento, participantes e histórico de conversas",
-    "version": "16.0.1.6.0",
+    "version": "16.0.1.7.0",
     "category": "Productivity/Discuss",
     "license": "AGPL-3",
     "depends": ["contact_center", "rating"],
@@ -11,6 +11,8 @@
             "contact_center_ui/static/src/contact.js",
             "contact_center_ui/static/src/contact.xml",
             "contact_center_ui/static/src/contact.scss",
+            "contact_center_ui/static/src/media.js",
+            "contact_center_ui/static/src/media.xml",
             "contact_center_ui/static/src/inbox.js",
             "contact_center_ui/static/src/inbox.xml",
             "contact_center_ui/static/src/inbox.scss",

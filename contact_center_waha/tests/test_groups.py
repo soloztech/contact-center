@@ -151,6 +151,25 @@ class TestGroups(TransactionCase):
         self.admin.set_group_mode(GROUP, mode, 0)
         self.calls.clear()
 
+    def test_capture_rechecks_group_authorization(self):
+        def voice(ref):
+            event = self.event(ref)
+            payload = event["payload"]
+            payload.update(hasMedia=True, body="", media={"url": f"/api/files/test/{ref}.oga"})
+            payload["_data"]["Message"] = {
+                "audioMessage": {"mimetype": "audio/ogg", "PTT": True, "fileSHA256": "A" * 43 + "="}
+            }
+            return event
+
+        self.assertFalse(self.process(voice("before")))
+        self.permit()
+        msg = self.process(voice("after"))
+        self.assertTrue(msg)
+        generation = self.conn.generation
+        self.assertTrue(self.conn._can_capture(msg, generation))
+        self.admin.set_group_mode(GROUP, "off")
+        self.assertFalse(self.conn._can_capture(msg, generation))
+
     def test_technical_lists_require_admin_and_membership(self):
         self.permit()
         self.process(self.event())

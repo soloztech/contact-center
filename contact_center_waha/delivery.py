@@ -1,10 +1,13 @@
 # License AGPL-3.0-or-later
+import base64
+import hashlib
 import logging
 import re
 from html import unescape
 
 from odoo import SUPERUSER_ID, _, api, fields, models
 from odoo.addons.contact_center.inbox import CHANNEL, AddressConflict
+from odoo.addons.contact_center.media import prepare_file
 from odoo.exceptions import AccessError, UserError, ValidationError
 
 from .gows import group_key, peer_prefix
@@ -178,7 +181,21 @@ class Inbox(models.Model):
         if ch.cc_is_group and conn._group_for_channel(ch).mode != "reply":
             raise AccessError(_("Este grupo não está autorizado para respostas."))
         text, key = value.get("text"), value.get("key")
-        self._validate_text(text)
+        upload = value.get("upload")
+        content = None
+        if upload is not None:
+            if (
+                not isinstance(upload, dict)
+                or not isinstance(upload.get("raw"), bytes)
+                or not isinstance(upload.get("name"), str)
+                or not isinstance(text, str)
+            ):
+                raise ValidationError(_("Arquivo inválido."))
+            content = prepare_file(upload["raw"], upload["name"], voice=upload.get("voice") is True)
+            if len(text) > 1024 or "\x00" in text or (text and content["kind"] == "voice"):
+                raise ValidationError(_("Legenda de até 1.024 caracteres. Voz não admite legenda."))
+        else:
+            self._validate_text(text)
         if not isinstance(key, str) or not re.fullmatch("[0-9a-f]{32}", key):
             raise ValidationError(_("Invalid request identifier."))
         Msg = self.env["mail.message"].sudo()
@@ -191,6 +208,14 @@ class Inbox(models.Model):
                 previous.cc_channel_id.id != ch.id
                 or previous.cc_quote_id.id != reply
                 or previous._plain() != text
+                or previous.cc_media_kind != (content["kind"] if content else False)
+                or (
+                    content
+                    and (
+                        previous._cc_file().name != content["name"]
+                        or previous._cc_file().checksum != hashlib.sha1(content["raw"]).hexdigest()
+                    )
+                )
             ):
                 raise ValidationError(_("Request identifier already used."))
             return
@@ -231,6 +256,8 @@ class Inbox(models.Model):
         )
         if msg._plain() != text:
             raise ValidationError(_("Cannot send modified text. Check the message formatting."))
+        if content:
+            msg._cc_attach(content)
         ch.sudo().cc_latest_id = msg
         msg._after_commit()
 
@@ -415,7 +442,7 @@ class Message(models.Model):
         self.env.cr.postcommit.add(lambda: _dispatch(registry, mid, check))
 
     def _reserve(self, client, ref, check):
-        """This transaction ends before calling sendText."""
+        """This transaction ends before the provider POST."""
         self.cc_channel_id._cc_lock(change=True)
         if not self._allowed(check) or self.cc_waha_id._client() != client:
             return
@@ -447,7 +474,26 @@ class Message(models.Model):
                         self.cc_channel_id.cc_box_id._notify_agents()
                         return
                     payload["reply_to"] += "_" + participant
-            payload.update(text=self._plain(), linkPreview=False)
+            if self.cc_media_kind:
+                file = self._cc_file()
+                raw = file.raw if file else None
+                if not raw or hashlib.sha1(raw).hexdigest() != file.checksum:
+                    self.write({"cc_state": "failed"})
+                    self.cc_channel_id.cc_box_id._notify_agents()
+                    return
+                payload["file"] = {
+                    "mimetype": file.mimetype,
+                    "filename": file.name,
+                    "data": base64.b64encode(raw).decode("ascii"),
+                }
+                if self.cc_media_kind == "voice":
+                    payload["convert"] = file.mimetype != "audio/ogg"
+                    if not payload["convert"]:
+                        payload["file"]["mimetype"] = "audio/ogg; codecs=opus"
+                else:
+                    payload["caption"] = self._plain()
+            else:
+                payload.update(text=self._plain(), linkPreview=False)
             # From this point recovery can only query, never automatically resend.
             self.write({"cc_external_id": ref, "cc_state": "uncertain"})
             conn._quotes(self.cc_channel_id, self, False, {prefix + p for p in peers}, False)

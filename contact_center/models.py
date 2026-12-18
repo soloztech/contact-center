@@ -161,6 +161,7 @@ class Channel(models.Model):
         history=False,
         external_source=False,
         participant=False,
+        media_kind=False,
     ):
         self.ensure_one()
         if not self.env.su:
@@ -183,6 +184,7 @@ class Channel(models.Model):
                 if direction == "in"
                 else False,
                 "cc_direction": direction,
+                "cc_media_kind": media_kind,
                 "cc_external_id": native_id,
                 "cc_external_source": external_source,
                 "cc_state": False
@@ -369,12 +371,33 @@ class Attachment(models.Model):
     def _cc_private_media(self):
         # A native bearer URL outlives team membership. Keep these files authenticated.
         shared = self.sudo().filtered(
-            lambda a: a.res_model == CHANNEL and a.res_id and (a.public or a.access_token)
+            lambda a: (
+                a.res_model == CHANNEL
+                and a.res_id
+                and (not self.env.su or a.public or a.access_token)
+            )
         )
         if shared and self.env[CHANNEL].sudo().browse(shared.mapped("res_id")).exists().mapped(
             "cc_box_id"
         ):
-            raise AccessError(_("Public links are not available for inbox attachments."))
+            raise AccessError(_("Channel files can only be managed by the inbox."))
+
+    def _cc_check_file_owner(self):
+        if self.env.su:
+            return
+        files = self.sudo().filtered(lambda a: a.res_model == CHANNEL and a.res_id)
+        if files and self.env[CHANNEL].sudo().browse(files.mapped("res_id")).exists().mapped(
+            "cc_box_id"
+        ):
+            raise AccessError(_("Channel files can only be managed by the inbox."))
+
+    def write(self, vals):
+        self._cc_check_file_owner()
+        return super().write(vals)
+
+    def unlink(self):
+        self._cc_check_file_owner()
+        return super().unlink()
 
 
 class AddressReview(models.Model):

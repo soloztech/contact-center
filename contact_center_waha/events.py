@@ -110,6 +110,7 @@ class Event(models.Model):
         ref, direction = values["native_id"], values["direction"]
         group_jid = values.pop("group_jid", None)
         speakers = values.pop("speakers", [])
+        media = values.pop("media", None)
         group = self._group(group_jid) if group_jid else None
         if group_jid:
             if not group or group.mode == "off" or values["occurred_at"] < group.since:
@@ -139,9 +140,9 @@ class Event(models.Model):
             state = advance(d.state, state)
             if d.edited_at and (not edited or d.edited_at >= edited):
                 edited, replacement = d.edited_at, d.replacement
-        is_text = action == "message.any" and not revoked
+        is_message = action == "message.any" and not revoked
         if group:
-            if speakers and is_text:
+            if speakers and is_message:
                 for delta in pending:
                     keys.add(delta.peer)
                     if delta.alternate:
@@ -155,7 +156,7 @@ class Event(models.Model):
                 values["participant"] = guest
             values["name"] = group.name
         msg = False
-        if is_text and not (
+        if is_message and not (
             not group and direction == "out" and len(keys) == 1 and self._possible_echo(ref, keys)
         ):
             if edited:
@@ -169,7 +170,10 @@ class Event(models.Model):
                 values["technical_author"] = self.technical_author_id
             previous = ch.cc_latest_id if ch else False
             msg = self.box_id._receive(
-                **values, resolved=(ch, channel_keys, learned), origin=origin
+                **values,
+                resolved=(ch, channel_keys, learned),
+                origin=origin,
+                media_kind=media["kind"] if media else False,
             )
             if (
                 ch
@@ -193,6 +197,8 @@ class Event(models.Model):
             )
         if msg:
             self._update_message(msg, revoked, edited, replacement, state)
+            if media and msg.cc_media_kind and not msg.cc_media_state and not msg.cc_revoked:
+                self._schedule_media(msg, media)
             pending.unlink()
         else:
             # A tombstone before its original must not open a conversation.
@@ -324,6 +330,8 @@ class Event(models.Model):
             return
         change = {}
         if revoked:
+            if msg.cc_media_kind:
+                msg._cc_revoke_file()
             change.update(
                 cc_revoked=True,
                 body=_("Mensagem apagada"),

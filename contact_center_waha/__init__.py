@@ -1,1 +1,1 @@
-from . import models, events, delivery, controllers, recovery, groups
+from . import models, events, delivery, controllers, recovery, groups, media

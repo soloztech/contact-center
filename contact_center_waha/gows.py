@@ -1,10 +1,14 @@
 # License AGPL-3.0-or-later
 """Direct and group text. No address is inferred from a name, and no HTTP calls are made."""
 
+import base64
 import hmac
 import json
 import re
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
+
+from odoo.addons.contact_center.media import MAX_RECEIVE, TYPES
 
 
 def jid(raw):
@@ -68,6 +72,57 @@ def decode(raw, headers, key, session, owner):
     return _normalize(event, owner)
 
 
+def _media(data, session, ref):
+    """Use the native envelope, never media inside a quote. Do not retain the URL."""
+    message = data["_data"].get("Message") or {}
+    types = {
+        "imageMessage": "image",
+        "audioMessage": "audio",
+        "documentMessage": "file",
+        "videoMessage": "video",
+    }
+    matches = [(kind, message[k]) for k, kind in types.items() if isinstance(message.get(k), dict)]
+    if len(matches) != 1:
+        return None
+    kind, node = matches[0]
+    media = data.get("media") if isinstance(data.get("media"), dict) else {}
+    mime = str(node.get("mimetype") or media.get("mimetype") or "").split(";")[0].strip().lower()
+    if kind == "audio" and (node.get("PTT") is True or node.get("ptt") is True):
+        kind = "voice"
+    if kind == "file" and mime == "application/pdf":
+        kind = "pdf"
+    result = dict(kind=kind, mime=mime)
+    if mime not in TYPES or TYPES[mime][0] != ("audio" if kind == "voice" else kind):
+        return dict(result, error="unsupported")
+    try:
+        size = int(node.get("fileLength") or 0)
+        if size > MAX_RECEIVE:
+            return dict(result, error="too_large")
+        path = urlsplit(media.get("url") or "").path
+        stem, _, ext = path.rpartition(".")
+        if (
+            not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", ref)
+            or stem != "/api/files/" + session + "/" + ref
+            or not re.fullmatch(r"[a-zA-Z0-9]{1,8}", ext)
+        ):
+            return dict(result, error="unavailable")
+        digest = base64.b64decode(
+            node.get("fileSHA256") or node.get("fileSha256") or "", validate=True
+        )
+        if len(digest) != 32:
+            return dict(result, error="unavailable")
+        filename = node.get("fileName") or media.get("filename") or ""
+        return dict(
+            result,
+            ext=ext,
+            size=size,
+            digest=digest.hex(),
+            name=filename[:180] if isinstance(filename, str) else "",
+        )
+    except (ValueError, TypeError, AttributeError, OverflowError):
+        return dict(result, error="unavailable")
+
+
 def _normalize(event, owner):
     action = event["event"]
     if action not in EVENTS:
@@ -94,10 +149,26 @@ def _normalize(event, owner):
         return None
     if action in ("message.any", "message.edited"):
         raw = data["_data"]
-        extended = (raw.get("Message") or {}).get("extendedTextMessage") or {}
-        if (extended.get("contextInfo") or {}).get("expiration") or any(
-            raw.get(k)
-            for k in ("IsEphemeral", "IsViewOnce", "IsViewOnceV2", "IsViewOnceV2Extension")
+        message = raw.get("Message") or {}
+        if (
+            any(
+                part.get("viewOnce") or (part.get("contextInfo") or {}).get("expiration")
+                for part in message.values()
+                if isinstance(part, dict)
+            )
+            or any(
+                message.get(k)
+                for k in (
+                    "viewOnceMessage",
+                    "viewOnceMessageV2",
+                    "viewOnceMessageV2Extension",
+                    "ephemeralMessage",
+                )
+            )
+            or any(
+                raw.get(k)
+                for k in ("IsEphemeral", "IsViewOnce", "IsViewOnceV2", "IsViewOnceV2Extension")
+            )
         ):
             return None
     address = group_key if group else jid
@@ -193,7 +264,15 @@ def _normalize(event, owner):
     if action == "message.revoked":
         return values
     body = data.get("body")
-    if data.get("hasMedia") or not isinstance(body, str) or not body.strip():
+    if data.get("hasMedia"):
+        if action != "message.any":
+            return None
+        media = _media(data, event["session"], ref)
+        if not media:
+            return None
+        values["media"] = media
+        body = body if isinstance(body, str) else ""
+    elif not isinstance(body, str) or not body.strip():
         return None
     if len(body) > 65536 or "\x00" in body:
         raise ValueError("Invalid body")

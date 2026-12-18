@@ -261,7 +261,32 @@
         &.cc_note { background: #fff0ca; align-self: center; }
         &.cc_note strong { color: #845306; }
     }
+    .cc_bubble {
+        flex: 0 0 auto;
+        .cc_media {
+            box-sizing: border-box;
+            width: 300px;
+            max-width: 100%;
+            margin: 5px 0;
+            padding: 10px;
+            border: 1px solid rgba(19,46,59,.12);
+            background: rgba(246,249,250,.7);
+            border-radius: 10px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            font-size: 13px;
+            &, div { white-space: normal; }
+            .cc_meta { font-size: 12px; color: $sub; }
+            a { color: $green; text-decoration: underline; }
+            audio, video, img { display: block; width: 100%; min-width: 0; }
+            audio { height: 44px; }
+            img, video { height: 180px; object-fit: contain; border-radius: 7px; background: #e8eeee; }
+        }
+    }
+    .cc_upload audio { height: 40px; max-width: 100%; }
     .cc_composer {
+        overflow-y: auto;
         border-top: 1px solid $line;
         border-bottom: 0;
         max-height: 38%;
