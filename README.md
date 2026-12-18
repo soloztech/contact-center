@@ -396,6 +396,25 @@ autorizado. O painel volta a consultar o Odoo quando recupera foco ou conexão e
 faz uma conferência local pontual após envio ainda não confirmado. Não há
 consulta periódica à WAHA. Atualize juntos a interface e o conector para 1.4.1.
 
+### Atualização de integridade
+
+Atualize o núcleo, a interface e os conectores instalados juntos. O núcleo
+1.6.0 vincula os visitantes da Central à caixa, inclusive em bases anteriores.
+O conector WAHA 1.6.1 faz o mesmo com autores de grupos. Teste em cópia antes
+de atualizar bases com muitos registros. Visitantes externos à Central continuam
+sujeitos às regras nativas do Mail.
+
+- Em eventos de texto da WAHA, conteúdo identificado como temporário ou de
+  visualização única não entra no histórico. Uma resposta ainda não reservada
+  que perdeu a citação falha sem POST. Uma tentativa incerta não é reenviada.
+- A consulta de grupos e a verificação de telefone revalidam a participação da
+  caixa após a consulta externa. No gestor, a configuração da sessão deve
+  indicar assinatura HMAC. A presença da configuração não comprova o segredo;
+  a assinatura continua sendo verificada em cada webhook.
+- Uma nova mensagem invalida a confirmação de resolução anterior. Rascunhos
+  não são descartados por um erro de validação recuperável. Uma perda de
+  acesso continua invalidando o painel e os dados em memória.
+
 ## Testes
 
 Em base descartável, com agendamentos e comunicações externas isolados:
@@ -414,8 +433,10 @@ simuladas; não exigem uma conta WhatsApp.
 `account` habilita o teste de separação de faturas, não é uma dependência de
 operação. [Testes do núcleo](contact_center/tests/test_inbox.py) e
 [exemplos sintéticos WAHA](contact_center_waha/tests/test_waha.py).
-O painel filtra as 500 conversas mais recentes e pagina o histórico em blocos
-de 50. Não há migração do legado, envio de mídia, retenção automática do histórico, recibos
+O painel filtra uma janela de até 500 conversas. Conversas sem prévia não
+deslocam as com atividade. Os filtros ainda são locais a essa janela.
+O histórico abre em blocos de 50. A atualização em segundo plano revalida
+também o histórico aberto, sem pular para o fim durante a leitura. Não há migração do legado, envio de mídia, retenção automática do histórico, recibos
 individuais em grupos ou integração comercial nesta versão. A validação com serviço simulado
 não substitui homologação do motor, da conta e dos addons do ERP de destino.
 

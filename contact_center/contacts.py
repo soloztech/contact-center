@@ -178,7 +178,13 @@ class Inbox(models.Model):
 
     @api.model
     def set_contact(
-        self, channel_id, expected_id, partner_id, person_id=False, company_partner_id=False
+        self,
+        channel_id,
+        expected_id,
+        partner_id,
+        person_id=False,
+        company_partner_id=False,
+        expected_parent_id=None,
     ):
         """Compare with the previous selection; do not overwrite a teammate's decision."""
         self = self.with_context({}, allowed_company_ids=[self.env.company.id])
@@ -206,6 +212,12 @@ class Inbox(models.Model):
         partners = {p.id: p for p in self._contacts([("id", "in", list(check))])}
         if partners.keys() != check:
             raise AccessError(_("Contact unavailable."))
+        if (
+            partner_id
+            and expected_parent_id is not None
+            and partners[partner_id].parent_id.id != expected_parent_id
+        ):
+            raise UserError(_("A empresa do contato mudou. Revise o vínculo antes de confirmar."))
         if pairing:
             self._link_person_company(partners[person_id], partners[company_partner_id])
         if partner_id != expected_id:

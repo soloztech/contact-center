@@ -37,6 +37,11 @@
         <field name="model_id" ref="mail.model_mail_channel"/>
         <field name="domain_force">['|',('cc_box_id','=',False),'&amp;','&amp;',('cc_box_id.company_id','in',company_ids),('cc_box_id.active','=',True),('cc_box_id.user_ids','in',[user.id])] if user.has_group('contact_center.group_agent') else [('cc_box_id','=',False)]</field>
     </record>
+    <record id="rule_guest" model="ir.rule">
+        <field name="name">Contact Center | visitor</field>
+        <field name="model_id" ref="mail.model_mail_guest"/>
+        <field name="domain_force">['|',('cc_box_id','=',False),'&amp;','&amp;',('cc_box_id.company_id','in',company_ids),('cc_box_id.active','=',True),('cc_box_id.user_ids','in',[user.id])] if user.has_group('contact_center.group_agent') else [('cc_box_id','=',False)]</field>
+    </record>
     <record id="rule_member" model="ir.rule">
         <field name="name">Contact Center | member</field>
         <field name="model_id" ref="mail.model_mail_channel_member"/>

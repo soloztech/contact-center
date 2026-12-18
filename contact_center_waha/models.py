@@ -6,7 +6,7 @@ import uuid
 from urllib.parse import urlsplit
 
 from odoo import _, api, fields, models
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
 
 from .gows import decode, jid
 from .transport import Client, Unconfirmed
@@ -215,6 +215,25 @@ class Connection(models.Model):
                 raise ValidationError(
                     _("This installation is not the selected sender for this account.")
                 )
+
+    def _check_lookup_access(self):
+        """After HTTP, invalidate a stale snapshot if the route or membership changed."""
+        self.ensure_one()
+        # Odoo's REPEATABLE READ cannot see a concurrent removal with a second
+        # search. Lock only after the GET; a conflict retries the normal ACL check.
+        self.env.cr.execute(
+            """
+            SELECT c.id FROM cc_waha_connection c
+            JOIN cc_inbox b ON b.id=c.box_id
+            JOIN cc_inbox_res_users_rel team ON team.cc_inbox_id=b.id
+            JOIN res_users u ON u.id=team.res_users_id
+            WHERE c.id=%s AND u.id=%s AND u.active AND b.active AND c.enabled
+            FOR UPDATE OF c FOR SHARE OF b,team,u
+        """,
+            [self.id, self.env.uid],
+        )
+        if not self.env.cr.fetchone():
+            raise AccessError(_("Caixa não autorizada."))
 
     def _client(self):
         self.ensure_one()

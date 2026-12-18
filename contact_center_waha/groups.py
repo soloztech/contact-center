@@ -46,7 +46,9 @@ class Group(models.Model):
                 learned = True
             keys.update(k for k in (person.pn, person.lid) if k)
         elif name:
-            guest = self.env["mail.guest"].create({"name": name})
+            guest = self.env["mail.guest"].create(
+                {"name": name, "cc_box_id": self.connection_id.box_id.id}
+            )
             person = Member.create(dict(fields_by_key, group_id=self.id, guest_id=guest.id))
             learned = True
         return person, learned
@@ -121,6 +123,7 @@ class Connection(models.Model):
                 + str(offset),
                 expected=list,
             )
+            self._check_lookup_access()
             if len(rows) > 100:
                 raise Unconfirmed()
             page = {}

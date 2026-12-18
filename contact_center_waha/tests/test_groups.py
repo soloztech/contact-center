@@ -6,6 +6,7 @@ import time
 from unittest.mock import patch
 
 from odoo.exceptions import AccessError, UserError, ValidationError
+from odoo.tests import tagged
 from odoo.tests.common import TransactionCase, new_test_user
 
 from ..transport import Client, Unconfirmed
@@ -15,6 +16,7 @@ PERSON = "990000000002@c.us"
 ALT = "000123@lid"
 
 
+@tagged("post_install", "-at_install")
 class TestGroups(TransactionCase):
     @classmethod
     def setUpClass(cls):
@@ -323,6 +325,23 @@ class TestGroups(TransactionCase):
         self.assertEqual(msg.cc_state, "failed")
         self.admin.set_group_mode(GROUP, "reply")
         self.assertFalse(msg._allowed(False))
+
+    def test_same_id_reserved_in_group_does_not_hide_direct(self):
+        self.permit("reply")
+        original = self.process(self.event())
+        ch = original.cc_channel_id
+        self.panel.perform(ch.id, "join")
+        self.panel.perform(ch.id, "send", {"key": "c" * 32, "text": "Group"})
+        ch.cc_latest_id._reserve(self.conn._client(), "shared_ref", False)
+        event = self.event("shared_ref", out=True)
+        p = event["payload"]
+        p.update({"from": PERSON, "id": "true_" + PERSON + "_shared_ref"})
+        p["_data"]["Info"].update(IsGroup=False, Chat=PERSON)
+        direct = self.process(event)
+        self.assertTrue(direct)
+        self.assertNotEqual(direct.cc_channel_id, ch)
+        self.assertFalse(direct.cc_channel_id.cc_is_group)
+        self.assertEqual(original.author_guest_id.cc_box_id, self.box)
 
     def test_outbound_quote_echo_and_no_aggregate_receipt(self):
         self.permit("reply")

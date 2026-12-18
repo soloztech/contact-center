@@ -212,17 +212,25 @@ class Connection(models.Model):
         groups="contact_center_debug.group_debug",
     )
 
-    @api.constrains("debug_level")
     def _check_debug(self):
-        if (
-            not self.env.su
-            and any(c.debug_level != "off" for c in self.sudo())
-            and (
-                not self.env.user.has_group("base.group_system")
-                or any(c.box_id not in self.env["cc.inbox"]._authorized() for c in self)
-            )
+        if not self.env.su and (
+            not self.env.user.has_group("base.group_system")
+            or self.mapped("box_id") - self.env["cc.inbox"]._authorized()
         ):
             raise AccessError(_("Administração e acesso à caixa são necessários."))
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        records = super().create(vals_list)
+        enabled = records.sudo().filtered(lambda c: c.debug_level != "off")
+        if enabled:
+            enabled.with_env(self.env)._check_debug()
+        return records
+
+    def write(self, vals):
+        if "debug_level" in vals:
+            self._check_debug()
+        return super().write(vals)
 
     def _ingest(self, raw, headers):
         trace = _TRACE.get()

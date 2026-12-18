@@ -1,8 +1,10 @@
 # License AGPL-3.0-or-later
 from odoo.exceptions import AccessError, UserError, ValidationError
+from odoo.tests import tagged
 from odoo.tests.common import TransactionCase, new_test_user
 
 
+@tagged("post_install", "-at_install")
 class TestContacts(TransactionCase):
     @classmethod
     def setUpClass(cls):
@@ -95,6 +97,13 @@ class TestContacts(TransactionCase):
         self.box.write({"user_ids": [(3, self.peer.id)]})
         with self.assertRaises(AccessError):
             other._commercial_context(cid)
+
+    def test_company_changed_before_confirmation(self):
+        old = self.person.parent_id.id
+        self.person.parent_id = False
+        with self.assertRaises(UserError):
+            self.panel.set_contact(self.ch.id, False, self.person.id, expected_parent_id=old)
+        self.assertFalse(self.ch.cc_partner_id)
 
     def test_invalid_targets(self):
         p = self.env["res.partner"].sudo()

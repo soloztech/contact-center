@@ -299,7 +299,7 @@
                                 <button t-att-disabled="state.busy" t-on-click="() => draft.replyTo = false">Remover citação</button>
                             </div>
                             <div t-if="canPost and draft" class="cc_line">
-                                <textarea class="cc_grow" rows="2" t-model="draft.body" aria-label="Rascunho" t-att-disabled="state.busy"
+                                <textarea class="cc_grow" rows="2" t-model="draft.body" aria-label="Rascunho" maxlength="8000" t-att-disabled="state.busy"
                                           t-att-placeholder="draft.note ? 'Somente para a equipe' : live ? 'Mensagem para o cliente' : 'Simulação sem envio real'"/>
                                 <button class="cc_primary" t-att-disabled="state.busy || !draft.body.trim() || (c.blocked and !draft.note) || !!(quoted and (quoted.revoked || !quoted.quotable))" t-on-click="submit">
                                     <t t-if="draft.note">Anotar</t><t t-elif="live and c.kind === 'group'">Enviar ao grupo</t><t t-elif="live">Enviar pelo WhatsApp</t><t t-else="">Simular envio</t>

@@ -111,6 +111,8 @@ class Manager(models.Model):
             or len(hooks) != 1
             or not isinstance(hooks[0], dict)
             or hooks[0].get("url") != self._webhook_url()
+            or not isinstance(hooks[0].get("hmac"), dict)
+            or not hooks[0]["hmac"].get("key")
             or not isinstance(hooks[0].get("events"), list)
             or not all(isinstance(e, str) for e in hooks[0]["events"])
             or set(hooks[0]["events"]) != set(EVENTS)
