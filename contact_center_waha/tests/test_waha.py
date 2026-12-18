@@ -1101,3 +1101,23 @@ class TestWaha(WahaCase):
                 msg.author_id.id, self.agent.partner_id.id if ref == "current" else False
             )
             self.assertEqual(msg.cc_external_source, "external_device")
+
+    def test_retention_unmatched_edits_are_separate_and_technical_only(self):
+        self.process(self.update("absent", "Never show this body"))
+        self.assertFalse(self.box.with_user(self.agent)._retention_exceptions())
+        self.agent.sudo().write(
+            {
+                "groups_id": [
+                    (4, self.env.ref(group).id)
+                    for group in (
+                        "base.group_system",
+                        "contact_center.group_manager",
+                        "contact_center_waha.group_waha",
+                    )
+                ]
+            }
+        )
+        notes = self.box.with_user(self.agent)._retention_exceptions()
+        self.assertEqual(len(notes), 1)
+        self.assertIn("1", notes[0])
+        self.assertNotIn("Never show", notes[0])

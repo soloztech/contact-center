@@ -1,1 +1,1 @@
-from . import test_inbox, test_contacts
+from . import test_inbox, test_contacts, test_retention
