@@ -50,17 +50,17 @@
                     <button class="cc_mobile cc_primary" t-on-click="() => state.screen = 'list'">Ver lista</button>
                     <h3>Visão</h3>
                     <button t-foreach="views" t-as="view" t-key="view.id" class="cc_nav"
-                            t-att-aria-pressed="f.view === view.id ? 'true' : 'false'" t-on-click="() => f.view = view.id">
+                            t-att-aria-pressed="f.view === view.id ? 'true' : 'false'" t-on-click="() => this.filterBy({ view: view.id })">
                         <i t-attf-class="fa fa-fw fa-{{view.icon}}" aria-hidden="true"/>
                         <t t-esc="view.name"/><em t-esc="r.views[view.id] || 0"/>
                     </button>
                     <h3>Caixas autorizadas</h3>
-                    <button class="cc_nav" t-att-aria-pressed="!f.box ? 'true' : 'false'" t-on-click="() => f.box = 0">
+                    <button class="cc_nav" t-att-aria-pressed="!f.box ? 'true' : 'false'" t-on-click="() => this.filterBy({ box: 0 })">
                         <i class="fa fa-fw fa-envelope-o" aria-hidden="true"/>
                         Todas as caixas <em t-esc="r.counts[0] || 0"/>
                     </button>
                     <button t-foreach="state.boxes" t-as="box" t-key="box.id" class="cc_nav"
-                            t-att-aria-pressed="f.box === box.id ? 'true' : 'false'" t-on-click="() => f.box = box.id">
+                            t-att-aria-pressed="f.box === box.id ? 'true' : 'false'" t-on-click="() => this.filterBy({ box: box.id })">
                         <i class="fa fa-circle cc_green" aria-hidden="true"/>
                         <t t-esc="box.name"/><em t-esc="r.counts[box.id] || 0"/>
                     </button>
@@ -86,10 +86,11 @@
                             </div>
                         </div>
                         <div class="cc_line">
-                            <input type="search" t-model="f.query" aria-label="Buscar nome ou última mensagem"
+                            <input type="search" maxlength="128" t-att-value="f.query"
+                                   t-on-input="ev => this.filterBy({ query: ev.target.value })" aria-label="Buscar nome ou última mensagem"
                                    placeholder="Buscar nome ou última mensagem"/>
                         </div>
-                        <div class="cc_line">
+                        <div class="cc_line" t-on-change="() => this.filterBy({})">
                             <select aria-label="Tipo de conversa" class="cc_grow" t-model="f.kind">
                                 <option value="">Individuais e grupos</option>
                                 <option value="direct">Individuais</option>
@@ -97,8 +98,8 @@
                             </select>
                             <button t-on-click="clearFilters">Limpar</button>
                         </div>
-                        <div class="cc_line cc_spaced">
-                            <label><input type="checkbox" t-model="f.unread"/> Não lidas</label>
+                        <div class="cc_line cc_spaced" t-on-change="() => this.filterBy({})">
+                            <label><input type="checkbox" t-model="f.unread"/> Não lidas (<t t-esc="r.unread"/>)</label>
                             <label><input type="checkbox" t-model="f.due"/> Sem resposta</label>
                             <details>
                                 <summary>Data</summary>
@@ -118,10 +119,10 @@
                             </t>
                             <span t-if="f.start || f.end">Período filtrado</span>
                         </small>
-                        <small t-if="state.limited">Filtros e contagens sobre as <t t-esc="state.rows.length"/> conversas mais recentes.</small>
                     </div>
                     <div class="cc_rows">
-                        <div t-if="!r.total" class="cc_empty">
+                        <div t-if="state.searching" class="cc_empty" role="status">Buscando conversas…</div>
+                        <div t-elif="!r.total" class="cc_empty">
                             <i class="fa fa-envelope-o" aria-hidden="true"/>
                             <strong t-if="state.error">Atualize para recarregar.</strong>
                             <strong t-elif="!state.boxes.length">Nenhuma caixa disponível</strong>
@@ -132,7 +133,7 @@
                         </div>
                         <t t-foreach="r.groups" t-as="group" t-key="group.id">
                             <div t-if="state.grouped" class="cc_group">
-                                <t t-esc="group.name"/> · <t t-esc="group.items.length"/>
+                                <t t-esc="group.name"/> · <t t-esc="group.items.length"/> de <t t-esc="r.counts[group.id]"/>
                             </div>
                             <button t-foreach="group.items" t-as="row" t-key="row.id" class="cc_card"
                                     t-att-aria-current="c and row.id === c.id ? 'true' : 'false'"
@@ -160,6 +161,8 @@
                             </button>
                         </t>
                     </div>
+                    <Pager t-if="r.total > r.limit" offset="r.offset" limit="r.limit" total="r.total"
+                           isEditable="false" withAccessKey="false" onUpdate.bind="changePage"/>
                 </section>
                 <section class="cc_chat">
                     <div t-if="!c" class="cc_empty">
@@ -183,6 +186,9 @@
                                         <t t-elif="c.contact.parent" t-esc="c.contact.parent"/>
                                         <t t-else="">Pessoa</t>
                                         <t t-if="c.name !== c.contact.name"> · No canal: <t t-esc="c.name"/></t>
+                                    </small>
+                                    <small t-if="!state.searching and !r.rows.some(item => item.id === c.id)" class="d-block">
+                                        Fora da lista exibida
                                     </small>
                                     <strong t-if="c.blocked" role="alert">Destino em revisão · envio bloqueado</strong>
                                     <small t-elif="live and c.destination">Destino: <t t-esc="c.destination"/> · </small>

@@ -1,6 +1,6 @@
 {
     "name": "Contact Center - WAHA",
-    "version": "16.0.0.7.0",
+    "version": "16.0.0.8.0",
     "development_status": "Alpha",
     "category": "Productivity/Discuss",
     "license": "AGPL-3",

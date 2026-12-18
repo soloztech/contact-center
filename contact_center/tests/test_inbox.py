@@ -286,6 +286,171 @@ class TestInbox(TransactionCase):
         self.assertEqual(self.ch.cc_episode_id, self.episode)
         self.assertTrue(panel.get_panel()["conversations"][0]["unread"])
 
+    def test_panel_filter_before_page_and_keep_focus_separate(self):
+        panel = self.box.with_user(self.a)
+        old = self.box._new_channel("Agência", {"demo:old"})
+        self.env[CHANNEL].sudo().create(
+            [{"name": "Empty %s" % i, "cc_box_id": self.box.id} for i in range(49)]
+        )
+        first = panel.get_panel(old.id, filters={})
+        ids = [r["id"] for r in first["conversations"]]
+        self.assertEqual((first["total"], first["unread"], len(ids)), (51, 1, 50))
+        self.assertEqual(ids[0], self.ch.id)
+        self.assertNotIn(old.id, ids)
+        self.assertEqual(first["focus"]["id"], old.id)
+        last = panel.get_panel(filters={}, offset=100)
+        self.assertEqual(last["offset"], 50)
+        self.assertEqual([r["id"] for r in last["conversations"]], [old.id])
+        found = panel.get_panel(filters={"query": "AGENcia"})
+        self.assertEqual([r["id"] for r in found["conversations"]], [old.id])
+
+    def test_panel_personal_unread_and_notes(self):
+        a, b = self.box.with_user(self.a), self.box.with_user(self.b)
+        self.act(self.a, "read")
+        self.assertEqual(a.get_panel(filters={})["unread"], 0)
+        self.assertEqual(b.get_panel(filters={})["unread"], 1)
+        self.act(self.b, "join")
+        self.act(self.b, "note", "Atenção: 50%")
+        data = a.get_panel(filters={"query": "atencao", "due": True, "unread": True})
+        self.assertEqual((data["total"], data["unread"]), (1, 1))
+        self.assertTrue(data["conversations"][0]["unread"])
+        self.assertFalse(a.get_panel(filters={"query": "Help"})["total"])
+        self.act(self.a, "archive")
+        self.assertEqual(a.get_panel(filters={})["total"], 0)
+        self.assertEqual(a.get_panel(filters={"view": "archived"})["unread"], 1)
+        self.assertEqual(b.get_panel(filters={"view": "mine"})["total"], 1)
+        self.assertTrue(a.get_panel()["conversations"][0]["archived"])
+        self.box._receive("visitor", "Visitor", "Again", "id2")
+        self.assertEqual(a.get_panel(filters={"unread": True})["total"], 1)
+
+    def test_panel_facets_and_alternative_labels(self):
+        panel = self.box.with_user(self.a)
+        red, blue = self.env["cc.label"].sudo().create([{"name": "Red"}, {"name": "Blue"}])
+        self.act(self.a, "join")
+        for tag in (red, blue):
+            self.act(self.a, "tag", tag.id)
+        next_ch = self.box._receive("next", "Next", "Hello", "id2").cc_channel_id
+        panel.perform(next_ch.id, "tag", blue.id)
+        other = self.box.copy({"name": "Second", "user_ids": [(6, 0, self.a.ids)]})
+        third = other._receive("third", "Third", "Hello", "id3").cc_channel_id
+        panel.perform(third.id, "tag", red.id)
+        filters = {"box": self.box.id, "tags": red.ids}
+        data = panel.get_panel(filters=filters)
+        self.assertEqual((data["total"], data["views"]["mine"]), (1, 1))
+        self.assertEqual((data["counts"][0], data["counts"][other.id]), (2, 1))
+        self.assertEqual((data["tags"][red.id], data["tags"][blue.id]), (1, 2))
+        filters["tags"] = [red.id, blue.id]
+        data = panel.get_panel(filters=filters)
+        self.assertEqual((data["total"], data["views"]["queue"]), (2, 1))
+        self.box._new_channel("Group", {"demo:group"}, group=True)
+        data = panel.get_panel(filters={"kind": "group", "view": "resolved"})
+        self.assertEqual((data["total"], data["unread"]), (1, 0))
+
+    def test_panel_search_only_visible_contacts_and_literal_text(self):
+        panel = self.box.with_user(self.a)
+        self.act(self.a, "join")
+        partners = self.env["res.partner"].sudo()
+        co = partners.create({"name": "Estúdio", "is_company": True})
+        person = partners.create({"name": "Lúcia", "parent_id": co.id})
+        panel.set_contact(self.ch.id, False, person.id)
+        for query in ("lucia", "ESTUDIO", "elp"):
+            self.assertEqual(panel.get_panel(filters={"query": query})["total"], 1)
+        for query in ("H_lp", "%", "id1"):
+            self.assertEqual(panel.get_panel(filters={"query": query})["total"], 0)
+        self.env["ir.rule"].sudo().create(
+            {
+                "name": "Hidden parent",
+                "model_id": self.env.ref("base.model_res_partner").id,
+                "domain_force": str([("id", "!=", co.id)]),
+            }
+        )
+        for query in ("lucia", "estudio"):
+            self.assertFalse(panel.get_panel(filters={"query": query})["total"])
+
+    def test_panel_focus_draft_and_totals_recheck_access(self):
+        panel = self.box.with_user(self.a)
+        self.act(self.a, "join")
+        ids = self.ch.ids
+        self.assertEqual(panel.get_panel(filters={}, draft_ids=ids)["draft_ids"], ids)
+        self.act(self.a, "leave")
+        self.assertFalse(panel.get_panel(filters={}, draft_ids=ids)["draft_ids"])
+        foreign = self.env["res.company"].sudo().create({"name": "Other company"})
+        self.a.sudo().write({"company_ids": [(4, foreign.id)]})
+        other = panel.with_context(allowed_company_ids=[foreign.id, self.box.company_id.id])
+        for actor in (other, self.box.with_user(self.outside)):
+            data = actor.get_panel(filters={"box": self.box.id, "query": "Visitor"}, draft_ids=ids)
+            self.assertEqual((data["total"], data["unread"]), (0, 0))
+            self.assertNotIn(self.box.id, data["counts"])
+            self.assertFalse(data["draft_ids"])
+            with self.assertRaises(AccessError):
+                actor.get_panel(self.ch.id, filters={})
+
+    def test_panel_dates_in_agent_timezone(self):
+        from datetime import datetime
+
+        panel = self.box.with_user(self.a).with_context(tz="America/Sao_Paulo")
+        for hour in (2, 3):
+            self.box._receive(
+                "peer:%s" % hour,
+                "Boundary",
+                "Date",
+                "event",
+                occurred_at=datetime(2025, 6, 2, hour),
+            )
+        data = panel.get_panel(
+            filters={"query": "Boundary", "start": "2025-06-01", "end": "2025-06-01"}
+        )
+        self.assertEqual(data["total"], 1)
+        self.assertEqual(data["conversations"][0]["date"], "2025-06-02 02:00:00")
+
+    def test_panel_search_matches_only_displayed_preview(self):
+        panel = self.box.with_user(self.a)
+        self.box._receive("visitor", "", "Café & chá <5 " + "x" * 130 + "hidden", "new")
+        for query, count in (("cafe & cha <5", 1), ("hidden", 0), ("&amp;", 0)):
+            self.assertEqual(panel.get_panel(filters={"query": query})["total"], count)
+        self.first.sudo().write({"cc_media_kind": "voice", "body": False})
+        self.ch.sudo().cc_latest_id = self.first
+        self.assertEqual(panel.get_panel(filters={"query": "mensagem de voz"})["total"], 1)
+
+    def test_panel_counts_only_eligible_members_of_current_episode(self):
+        panel = self.box.with_user(self.a)
+        self.act(self.b, "join")
+        self.assertEqual(panel.get_panel(filters={"view": "queue"})["total"], 0)
+        self.b.sudo().active = False
+        data = panel.get_panel(filters={"view": "queue"})
+        self.assertEqual(data["total"], 1)
+        self.assertFalse(data["conversations"][0]["member_ids"])
+        self.act(self.a, "join")
+        self.act(self.a, "resolve")
+        self.box._receive("visitor", "", "Back", "new")
+        data = panel.get_panel(filters={"view": "queue"}, draft_ids=self.ch.ids)
+        self.assertEqual(data["total"], 1)
+        self.assertFalse(data["draft_ids"])
+
+    def test_panel_personal_changes_refresh_only_the_agent(self):
+        from unittest.mock import patch
+
+        with patch.object(type(self.env["bus.bus"]), "_sendone") as notify:
+            for action in ("read", "unread", "archive", "unarchive"):
+                self.act(self.a, action)
+                notify.assert_called_once_with(self.a.partner_id, "cc.refresh", {})
+                notify.reset_mock()
+
+    def test_panel_invalid_filters(self):
+        panel = self.box.with_user(self.a)
+        for filters in (
+            {"view": "invalid"},
+            {"tags": "1"},
+            {"query": []},
+            {"start": "2026-02-30"},
+            {"unread": "false"},
+        ):
+            with self.subTest(filters=filters), self.assertRaises(ValidationError):
+                panel.get_panel(filters=filters)
+        for offset in (True, -1):
+            with self.assertRaises(ValidationError):
+                panel.get_panel(filters={}, offset=offset)
+
     def test_history_pagination(self):
         for i in range(50):
             self.box._receive("visitor", "", "Next", "page-%s" % i)

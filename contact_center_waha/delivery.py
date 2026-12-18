@@ -71,9 +71,11 @@ class Inbox(models.Model):
         return modes
 
     @api.model
-    def get_panel(self, focus_id=False):
-        data = super().get_panel(focus_id)
+    def get_panel(self, focus_id=False, filters=None, offset=0, draft_ids=None):
+        data = super().get_panel(focus_id, filters, offset, draft_ids)
         rows = {r["id"]: r for r in data["conversations"]}
+        if data["focus"]:
+            rows[data["focus"]["id"]] = data["focus"]
         live = self.browse([b["id"] for b in data["boxes"] if b["mode"] == "live"])
         prefixes = {c.box_id.id: peer_prefix(c.owner) for c in live._connections()}
         for box in data["boxes"]:

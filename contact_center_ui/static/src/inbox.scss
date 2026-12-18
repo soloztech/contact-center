@@ -163,6 +163,16 @@
         button[aria-pressed="true"] { background: white; box-shadow: 0 1px 3px rgba(25,49,59,.1); opacity: 1; }
     }
     .cc_rows { overflow: auto; flex: 1; }
+    .cc_list .o_pager {
+        height: auto !important; // The 18.0 pager ships with h-100.
+        flex: none;
+        justify-content: space-between;
+        padding: 6px 15px;
+        border-top: 1px solid $line;
+        color: $sub;
+        font-size: 13px;
+        button { font-family: FontAwesome; color: $ink; background: #edf2f4; }
+    }
     .cc_group { background: #f3f6f7; color: $sub; padding: 8px 15px; font-size: 12px; font-weight: 650; }
     .cc_avatar {
         display: grid;

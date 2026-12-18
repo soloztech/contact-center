@@ -1,4 +1,4 @@
-# Contact Center para Odoo · 0.7.0 Alpha
+# Contact Center para Odoo · 0.8.0 Alpha
 
 Projeto iniciado em 27/10/2026. Reescrita gradual e independente do legado.
 Use a branch da sua série, `16.0` ou `18.0`. **Em homologação. Não instale
@@ -6,7 +6,7 @@ por cima de uma base com os módulos antigos de mesmo nome.**
 O projeto não depende do repositório anterior em tempo de execução.
 
 **Alpha:** contrato e recursos em desenvolvimento. O prefixo do manifesto identifica o
-Odoo: `16.0.0.7.0` ou `18.0.0.7.0` para o mesmo produto `0.7.0`. A indicação de
+Odoo: `16.0.0.8.0` ou `18.0.0.8.0` para o mesmo produto `0.8.0`. A indicação de
 maturidade não desativa os envios de uma caixa real.
 
 ### Transição da numeração anterior
@@ -102,6 +102,29 @@ transferir substitui apenas quem transfere. Sair não revoga a leitura; remover 
 caixa, sim. Resolver encerra o atendimento para todos. Outra demanda no mesmo canal
 prefere o último operador elegível sem reservar a conversa. Arquivar e marcar como
 lida não alteram o WhatsApp. Links públicos em anexos da conversa são bloqueados.
+
+## Buscar e organizar o atendimento
+
+Aplique filtros em todas as conversas autorizadas da empresa atual. O painel
+mostra 50 por página, por último movimento e ID, com as conversas vazias no
+fim. **Por caixa** agrupa os resultados da mesma página. A paginação não
+congela uma cópia: novas mensagens podem mudar a posição das conversas.
+
+- A busca ignora maiúsculas e acentos. Procura no nome da conversa, no
+  contato e empresa que você pode ver e na prévia da última mensagem (até
+  130 caracteres), não no histórico inteiro. Não há consulta ao provedor.
+- **Todas** exclui suas arquivadas. **Minhas** exige participação ativa.
+  **Na fila** mostra abertas sem participante elegível. **Resolvidas** não
+  têm atendimento aberto. **Arquivadas** é uma escolha pessoal.
+- **Não lidas** conta conversas para você, não mensagens. **Sem resposta**
+  indica uma pendência da equipe. Uma nota pode ficar não lida sem responder
+  ao cliente. A leitura aqui não envia recibo pelo WhatsApp.
+- Cada contador aplica os outros filtros antes da paginação. Basta um dos
+  marcadores escolhidos. As datas incluem os dias de início e fim no fuso do
+  operador. Uma conversa aberta pode permanecer fora da página sem alterar
+  as contagens. O acesso e a participação voltam a ser verificados.
+- Ao atualizar, recarregue o navegador. Chamadas antigas sem filtros mantêm a
+  janela de até 500 itens; a interface nova envia filtros mesmo quando vazios.
 
 ## Gerenciar contato
 
@@ -497,8 +520,6 @@ simuladas; não exigem uma conta WhatsApp.
 `account` habilita o teste de separação de faturas, não é uma dependência de
 operação. [Testes do núcleo](contact_center/tests/test_inbox.py) e
 [exemplos sintéticos WAHA](contact_center_waha/tests/test_waha.py).
-O painel filtra uma janela de até 500 conversas. Conversas sem prévia não
-deslocam as com atividade. Os filtros ainda são locais a essa janela.
 O histórico abre em blocos de 50. A atualização em segundo plano revalida
 também o histórico aberto, sem pular para o fim durante a leitura. Não há migração do legado, retenção automática do histórico, recibos
 individuais em grupos ou integração comercial nesta versão. A validação com serviço simulado

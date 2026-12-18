@@ -3,6 +3,7 @@
 import { Component, onWillStart, onWillDestroy, useEffect, useRef, useState } from "@odoo/owl";
 import { deserializeDateTime } from "@web/core/l10n/dates";
 import { _t } from "@web/core/l10n/translation";
+import { Pager } from "@web/core/pager/pager";
 import { registry } from "@web/core/registry";
 import { useService } from "@web/core/utils/hooks";
 import { ContactButton } from "./contact";
@@ -15,8 +16,8 @@ function filters() {
     };
 }
 
-function normalized(text) {
-    return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+function emptyPage(offset = 0) {
+    return { rows: [], offset, views: {}, counts: {}, tags: {}, total: 0, unread: 0, limit: 0 };
 }
 
 function dateParts(date) {
@@ -50,7 +51,7 @@ class Inbox extends Component {
             failed: _t("Falhou"), uncertain: _t("Envio incerto"), played: _t("Reproduzida"),
         };
         this.state = useState({
-            boxes: [], agents: [], labels: [], rows: [], limited: false,
+            boxes: [], agents: [], labels: [], page: emptyPage(), searching: false,
             filter: filters(), grouped: false, screen: "list",
             current: null, messages: [], picker: "", busy: false,
             drafts: {}, error: false, start: { box: "", phone: "", error: "" },
@@ -70,7 +71,7 @@ class Inbox extends Component {
         // The bus carries a refresh hint only. The ORM rechecks access on every reload.
         const bus = useService("bus_service");
         let timer;
-        const update = () => {
+        const schedule = (delay) => {
             if (timer) return;
             timer = setTimeout(() => {
                 timer = null;
@@ -83,7 +84,16 @@ class Inbox extends Component {
                     this.background = this.refresh(undefined, "", false, true)
                         .finally(() => { this.background = null; });
                 }
-            }, 450);
+            }, delay);
+        };
+        const update = () => schedule(450);
+        // A search also consumes any pending bus hint. Keep a single read in flight.
+        this.requestPage = (offset, delay) => {
+            this.state.page = emptyPage(offset);
+            this.state.searching = true;
+            clearTimeout(timer);
+            timer = null;
+            schedule(delay);
         };
         const onMessage = ({ detail }) => {
             if (detail.some(item => item.type === "cc.refresh")) {
@@ -117,13 +127,23 @@ class Inbox extends Component {
         onWillStart(() => this.refresh());
     }
 
+    filterBy(changes) {
+        Object.assign(this.state.filter, changes);
+        this.requestPage(0, "query" in changes ? 250 : 0);
+    }
+
     clearFilters() {
         this.state.filter = filters();
+        this.requestPage(0, 0);
     }
 
     toggleTag(id) {
-        const f = this.state.filter;
-        f.tags = f.tags.includes(id) ? f.tags.filter(tag => tag !== id) : [...f.tags, id];
+        const { tags } = this.state.filter;
+        this.filterBy({ tags: tags.includes(id) ? tags.filter(tag => tag !== id) : [...tags, id] });
+    }
+
+    changePage({ offset }) {
+        this.requestPage(offset, 0);
     }
 
     openPicker(name) {
@@ -136,52 +156,12 @@ class Inbox extends Component {
             && (picker === "transfer" || !current.member_ids.includes(agent.id)));
     }
 
-    // Count each facet with the others applied. Multiple labels are alternatives.
     get results() {
-        const { rows, boxes, filter: f, grouped } = this.state;
-        const query = normalized(f.query.trim());
-        const views = {};
-        const counts = {};
-        const tags = {};
-        const visible = [];
-        for (const row of rows) {
-            if ((f.kind && row.kind !== f.kind) || (f.unread && !row.unread)
-                || (f.due && !row.due) || (f.start && row.day < f.start)
-                || (f.end && (!row.day || row.day > f.end))
-                || (query && !row.search.includes(query))) {
-                continue;
-            }
-            const inBox = !f.box || f.box === row.box_id;
-            const labeled = !f.tags.length || f.tags.some(id => row.tag_ids.includes(id));
-            if (inBox && labeled) {
-                for (const view of row.views) {
-                    views[view] = (views[view] || 0) + 1;
-                }
-            }
-            if (!row.views.includes(f.view)) {
-                continue;
-            }
-            if (inBox) {
-                for (const id of row.tag_ids) {
-                    tags[id] = (tags[id] || 0) + 1;
-                }
-            }
-            if (labeled) {
-                counts[0] = (counts[0] || 0) + 1;
-                counts[row.box_id] = (counts[row.box_id] || 0) + 1;
-                if (inBox) {
-                    visible.push(row);
-                }
-            }
-        }
+        const { page, boxes, grouped, filter, current } = this.state;
         const groups = grouped ? boxes.map(box => ({
-            id: box.id, name: box.name, items: visible.filter(row => row.box_id === box.id),
-        })).filter(group => group.items.length) : [{ id: 0, items: visible }];
-        return {
-            views, counts, tags, groups, total: visible.length,
-            current: this.state.current && visible.find(row => row.id === this.state.current.id),
-            title: this.views.find(view => view.id === f.view).name,
-        };
+            id: box.id, name: box.name, items: page.rows.filter(row => row.box_id === box.id),
+        })).filter(group => group.items.length) : [{ id: 0, items: page.rows }];
+        return { ...page, groups, current, title: this.views.find(view => view.id === filter.view).name };
     }
 
     get availableBoxes() {
@@ -216,8 +196,8 @@ class Inbox extends Component {
                 return;
             }
             id = result.id;
-            await this.loadPanel(id);
             this.startDialog.el.close();
+            s.page = emptyPage();
             s.filter = { ...filters(), box: Number(form.box) };
             s.current = null;
             s.messages = [];
@@ -231,10 +211,12 @@ class Inbox extends Component {
     }
 
     async loadPanel(focusId = false) {
-        const { me, boxes, agents, labels, conversations, limit } =
-            await this.orm.call("cc.inbox", "get_panel", focusId ? [focusId] : []);
         const s = this.state;
-        const rows = conversations.map(row => {
+        const page = s.page;
+        const draftIds = Object.keys(s.drafts).map(Number);
+        const { me, boxes, agents, labels, conversations, focus, draft_ids, ...facets } =
+            await this.orm.call("cc.inbox", "get_panel", [focusId || false, { ...s.filter }, page.offset, draftIds]);
+        const decorate = row => {
             const member = row.member_ids.includes(me);
             const views = ["all"];
             if (row.resolved) {
@@ -252,21 +234,33 @@ class Inbox extends Component {
                 labels: labels.filter(label => row.tag_ids.includes(label.id)),
                 initials: row.kind === "group" ? "#" :
                     (row.contact?.name || row.name).trim().split(/\s+/).slice(0, 2).map(word => word[0]).join("").toUpperCase(),
-                search: normalized([row.name, row.preview || "", row.contact?.name || "",
-                    row.contact?.parent || "", row.contact?.commercial || ""].join(" ")),
             };
-        });
-        Object.assign(s, { me, boxes, agents, labels, rows, limited: rows.length >= limit });
-        if (!boxes.some(box => box.id === s.filter.box)) {
-            s.filter.box = 0;
+        };
+        const rows = conversations.map(decorate);
+        const selected = focus ? decorate(focus) : rows.find(row => row.id === focusId);
+        Object.assign(s, { me, boxes, agents, labels });
+        // If the operator changed filters during the RPC, only the next read
+        // may populate the list. Still revalidate the open chat and its drafts.
+        if (s.page === page) {
+            const f = s.filter;
+            const box = boxes.some(b => b.id === f.box) ? f.box : 0;
+            const tags = f.tags.filter(id => labels.some(label => label.id === id));
+            if (box !== f.box || tags.length !== f.tags.length) {
+                this.filterBy({ box, tags });
+            } else {
+                s.page = { ...facets, rows };
+                s.searching = false;
+            }
         }
-        s.filter.tags = s.filter.tags.filter(id => labels.some(label => label.id === id));
-        for (const id of Object.keys(s.drafts)) {
-            if (!rows.some(row => row.id === Number(id) && row.member && !row.resolved
-                && row.mode === s.drafts[id].mode)) {
+        for (const id of draftIds) {
+            const draft = s.drafts[id];
+            const row = id === focusId ? selected : rows.find(item => item.id === id);
+            if (!draft_ids.includes(id) || (row && row.mode !== draft.mode)
+                || (id !== focusId && !draft.body && !draft.file && !draft.replyTo && !draft.attempt && !draft.recording)) {
                 delete s.drafts[id];
             }
         }
+        return selected;
     }
 
     async contactChanged(id) {
@@ -325,14 +319,12 @@ class Inbox extends Component {
                     }
                 }
             }
-            if (action || !id || (s.current && s.current.id === id)) {
-                await this.loadPanel(id);
-            }
-            const row = s.rows.find(item => item.id === id);
+            const fromList = !action && id && id !== s.current?.id && s.page.rows.find(item => item.id === id);
+            const row = fromList || await this.loadPanel(id);
             if (!row || (action && !row.views.includes(s.filter.view))) {
                 s.current = null;
                 s.messages = [];
-                s.screen = "list";
+                if (!passive || s.screen === "chat") s.screen = "list";
                 return;
             }
             const same = s.current?.id === id;
@@ -380,7 +372,7 @@ class Inbox extends Component {
             // Never leave cached conversation content on screen after an access failure.
             Object.assign(s, {
                 current: null, messages: [], screen: "list", error: true,
-                rows: [], boxes: [], agents: [], labels: [], limited: false,
+                page: emptyPage(), boxes: [], agents: [], labels: [], searching: false,
             });
             this.notification.add(_t("Não foi possível concluir. Atualize e confira o histórico antes de repetir."),
                 { type: "warning" });
@@ -441,6 +433,6 @@ class Inbox extends Component {
     }
 }
 
-Inbox.components = { ContactButton, MediaInput, MediaCard };
+Inbox.components = { ContactButton, MediaInput, MediaCard, Pager };
 Inbox.template = "contact_center_ui.Inbox";
 registry.category("actions").add("contact_center_ui.inbox", Inbox);
