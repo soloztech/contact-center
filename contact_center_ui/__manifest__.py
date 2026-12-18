@@ -1,10 +1,10 @@
 {
     "name": "Contact Center - Inbox",
     "summary": "Caixas de atendimento, participantes e histórico de conversas",
-    "version": "18.0.1.4.1",
+    "version": "18.0.1.5.0",
     "category": "Productivity/Discuss",
     "license": "AGPL-3",
-    "depends": ["contact_center"],
+    "depends": ["contact_center", "rating"],
     "data": ["views/menu.xml"],
     "assets": {
         "web.assets_backend": [

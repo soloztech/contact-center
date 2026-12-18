@@ -4,6 +4,34 @@
         <field name="name">Atendimento</field>
         <field name="tag">contact_center_ui.inbox</field>
     </record>
-    <menuitem id="menu_root" name="Contact Center" sequence="45"
+    <menuitem id="menu_root" name="Atendimento" sequence="10" parent="contact_center.menu_root"
               groups="contact_center.group_agent" action="action_inbox"/>
+    <menuitem id="menu_native" name="Mensagens do Odoo" parent="contact_center.menu_technical"
+              groups="base.group_system" sequence="40"/>
+    <menuitem id="menu_native_messages" name="Mensagens" action="mail.action_view_mail_message"
+              parent="menu_native" groups="base.group_system" sequence="10"/>
+    <menuitem id="menu_native_schedule" name="Mensagens programadas" action="mail.mail_message_schedule_action"
+              parent="menu_native" groups="base.group_system" sequence="20"/>
+    <menuitem id="menu_native_guests" name="Convidados" action="mail.mail_guest_action"
+              parent="menu_native" groups="base.group_system" sequence="30"/>
+    <menuitem id="menu_native_reactions" name="Reações às mensagens" action="mail.mail_message_reaction_action"
+              parent="menu_native" groups="base.group_system" sequence="40"/>
+    <menuitem id="menu_native_ratings" name="Avaliações" action="rating.rating_rating_action"
+              parent="menu_native" groups="base.group_system" sequence="50"/>
+    <menuitem id="menu_native_links" name="Pré-visualizações de links" action="mail.mail_link_preview_action"
+              parent="menu_native" groups="base.group_system" sequence="60"/>
+    <menuitem id="menu_native_notifications" name="Notificações" action="mail.mail_notification_action"
+              parent="menu_native" groups="base.group_system" sequence="70"/>
+    <menuitem id="menu_native_followers" name="Seguidores" action="mail.action_view_followers"
+              parent="menu_native" groups="base.group_system" sequence="80"/>
+    <menuitem id="menu_native_subtypes" name="Subtipos" action="mail.action_view_message_subtype"
+              parent="menu_native" groups="base.group_system" sequence="90"/>
+    <menuitem id="menu_native_tracking" name="Valores de rastreamento" action="mail.action_view_mail_tracking_value"
+              parent="menu_native" groups="base.group_system" sequence="100"/>
+    <menuitem id="menu_native_types" name="Tipos de atividades" action="mail.mail_activity_type_action"
+              parent="menu_native" groups="base.group_system" sequence="110"/>
+    <menuitem id="menu_native_activities" name="Atividades" action="mail.mail_activity_action"
+              parent="menu_native" groups="base.group_system" sequence="120"/>
+    <menuitem id="menu_native_quick_reply" name="Respostas rápidas nativas" action="mail.mail_canned_response_action"
+              parent="menu_native" groups="base.group_system" sequence="130"/>
 </odoo>

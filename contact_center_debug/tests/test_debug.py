@@ -95,6 +95,16 @@ class TestDebug(TransactionCase):
             },
         )
 
+    def test_debug_menus_remain_restricted(self):
+        root = self.env.ref("contact_center.menu_technical")
+        events = self.env.ref("contact_center_debug.menu_events")
+        self.assertEqual(events.parent_id, root)
+        for user, can_debug in ((self.admin, True), (self.plain, False), (self.agent, False)):
+            menu = self.env["ir.ui.menu"].with_user(user).load_menus(True)
+            self.assertEqual(events.id in menu.get(root.id, {}).get("children", []), can_debug)
+            if user == self.agent:
+                self.assertNotIn(root.id, menu)
+
     def test_debug_is_opt_in_and_scoped(self):
         self.assertEqual(self.route.debug_level, "off")
         self.route.with_user(self.admin).write({"debug_level": "full"})
