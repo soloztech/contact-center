@@ -600,6 +600,54 @@ class TestWaha(TransactionCase):
         self.assertFalse(ch.cc_due)
         self.assertEqual(ch.cc_episode_id.last_agent_id, self.agent)
 
+    def test_check_after_delivery_only_refreshes_the_panel(self):
+        self.route.allow_send = True
+        ch = self.process(self.event()).cc_channel_id
+        msg = self._intent(ch)
+        self._reserve(msg, "X_1")
+        panel = self.box.with_user(self.agent)
+        self.assertTrue(self._row(msg)["can_check"])
+        other = new_test_user(self.env, login="cc_stale_other", groups="contact_center.group_agent")
+        self.box.write({"user_ids": [(4, other.id)]})
+        for ack in (2, 3, 4):
+            self.process(self.ack(ack=ack))
+            self.assertFalse(self._row(msg)["can_check"])
+            self.assertFalse(msg._allowed(True))
+            with patch.object(type(msg), "_after_commit") as callback:
+                panel.perform(ch.id, "check", msg.id)
+                callback.assert_not_called()
+            with self.assertRaises(AccessError):
+                self.box.with_user(other).perform(ch.id, "check", msg.id)
+            with self.assertRaises(AccessError):
+                panel.perform(ch.id, "resume", msg.id)
+
+    def test_late_incoming_name_replaces_only_provisional_label(self):
+        sent = self.process(self.event("out", peer="000123@lid", alt=None, out=True))
+        ch = sent.cc_channel_id
+        self.assertEqual(ch.name, "WhatsApp 0123")
+        visitor = ch.cc_guest_id
+        event = self.event("response")
+        event["payload"]["_data"]["Info"]["PushName"] = "Customer"
+        with patch("requests.request", side_effect=AssertionError("unexpected HTTP")):
+            msg = self.process(event)
+            self.assertEqual(ch.name, "Customer")
+            self.assertEqual(msg.author_guest_id, visitor)
+            self.assertEqual(visitor.name, "Customer")
+            self.assertFalse(ch.cc_partner_id)
+            self.assertEqual(self.process(event), msg)
+            self.process(self.event("later"))
+            self.assertEqual(ch.name, "Customer")
+
+    def test_phone_label_not_replaced_by_another_fallback_or_outgoing_name(self):
+        ch = self.box._new_channel("+990000000002", {"whatsapp:pn:990000000001:pn:990000000002"})
+        incoming = self.event()
+        incoming["payload"]["_data"]["Info"]["PushName"] = ""
+        self.process(incoming)
+        self.process(self.event("echo", out=True))
+        self.assertEqual(ch.name, "+990000000002")
+        self.process(self.event("new"))
+        self.assertEqual(ch.name, "Name")
+
     def test_check_closed_no_resume(self):
         self.route.allow_send = True
         ch = self.process(self.event()).cc_channel_id

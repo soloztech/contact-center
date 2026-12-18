@@ -2,6 +2,7 @@
 """Apply signed GOWS updates in the webhook transaction, not in a second inbox."""
 
 import logging
+import re
 
 from markupsafe import escape
 from odoo import _, fields, models
@@ -165,9 +166,19 @@ class Event(models.Model):
                 and values["occurred_at"] >= self.technical_author_since
             ):
                 values["technical_author"] = self.technical_author_id
+            previous = ch.cc_latest_id if ch else False
             msg = self.box_id._receive(
                 **values, resolved=(ch, channel_keys, learned), origin=origin
             )
+            if (
+                ch
+                and not group
+                and origin == "live"
+                and direction == "in"
+                and msg != previous
+                and msg == ch.cc_latest_id
+            ):
+                self._learn_name(ch, values["name"])
             ch = msg.cc_channel_id
         elif ch and (not speakers or guest):
             msg = self.env["mail.message"].search(
@@ -209,6 +220,25 @@ class Event(models.Model):
         if ch and (learned or (msg and action in ("message.any", "message.revoked"))):
             self._quotes(ch, msg, quote, keys, learned)
         return msg
+
+    def _learn_name(self, ch, name):
+        # Only replace a generated label belonging to this channel. Never rename
+        # a partner, change the delivery address, or infer a commercial link.
+        if not name or re.fullmatch(r"WhatsApp [0-9]{4}", name):
+            return
+        if not re.fullmatch(r"WhatsApp [0-9]{4}|\+[1-9][0-9]{7,14}", ch.name or ""):
+            return
+        if not ch.cc_guest_id or ch.cc_guest_id.name != ch.name:
+            return
+        placeholders = set()
+        for key in self._addresses(ch):
+            kind, number = key.split(":")[-2:]
+            placeholders.add("WhatsApp " + number[-4:])
+            if kind == "pn":
+                placeholders.add("+" + number)
+        if ch.name in placeholders:
+            ch.name = name
+            ch.cc_guest_id.name = name
 
     def _quotes(self, ch, msg, quote, keys, learned):
         # Indexed lookup by target ID. Only new proof can resolve a previously

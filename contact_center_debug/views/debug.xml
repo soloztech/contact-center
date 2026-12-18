@@ -1,0 +1,134 @@
+<odoo>
+    <record id="connection_debug" model="ir.ui.view">
+        <field name="name">cc.waha.connection.debug</field>
+        <field name="model">cc.waha.connection</field>
+        <field name="inherit_id" ref="contact_center_waha.conn_form"/>
+        <field name="arch" type="xml">
+            <field name="allow_send" position="after">
+                <field name="debug_level" groups="contact_center_debug.group_debug"
+                    help="Somente desenvolvimento. Completo inclui texto e binários embutidos no JSON permitido. Expiração após 30 dias, com limpeza diária."/>
+            </field>
+        </field>
+    </record>
+
+    <record id="events_list" model="ir.ui.view">
+        <field name="name">cc.debug.event.list</field>
+        <field name="model">cc.debug.event</field>
+        <field name="arch" type="xml">
+            <tree create="0" edit="0" delete="0" decoration-danger="result in ('error','rollback')" decoration-muted="result == 'ignored'">
+                <field name="create_date" string="Recebido em"/>
+                <field name="box_id"/>
+                <field name="session"/>
+                <field name="event"/>
+                <field name="direction" optional="show"/>
+                <field name="result" widget="badge" decoration-success="result in ('created','matched')" decoration-info="result in ('duplicate','update')" decoration-danger="result in ('error','rollback')"/>
+                <field name="http_status"/>
+                <field name="elapsed_ms"/>
+                <field name="message_ref" optional="hide"/>
+                <field name="size" optional="hide"/>
+                <field name="media" optional="hide"/>
+                <field name="external_ref" optional="hide"/>
+                <field name="push_name" optional="hide"/>
+                <field name="reason" optional="hide"/>
+            </tree>
+        </field>
+    </record>
+    <record id="events_form" model="ir.ui.view">
+        <field name="name">cc.debug.event.form</field>
+        <field name="model">cc.debug.event</field>
+        <field name="arch" type="xml">
+            <form create="0" edit="0" delete="0" duplicate="0">
+                <sheet>
+                    <h2><field name="event"/></h2>
+                    <group>
+                        <group>
+                            <field name="create_date" string="Recebido em"/>
+                            <field name="provider"/>
+                            <field name="session"/>
+                            <field name="box_id" options="{'no_open': True}"/>
+                            <field name="elapsed_ms"/>
+                            <field name="size"/>
+                        </group>
+                        <group>
+                            <field name="result"/>
+                            <field name="http_status"/>
+                            <field name="state"/>
+                            <field name="reason"/>
+                            <field name="detail"/>
+                            <field name="media"/>
+                        </group>
+                    </group>
+                    <notebook>
+                        <page string="Identificação" name="ids">
+                            <group>
+                                <group>
+                                    <field name="direction"/>
+                                    <field name="push_name"/>
+                                    <field name="channel_name"/>
+                                    <field name="chat"/>
+                                    <field name="sender"/>
+                                    <field name="alternate"/>
+                                </group>
+                                <group>
+                                    <field name="event_ref"/>
+                                    <field name="external_ref"/>
+                                    <field name="channel_ref"/>
+                                    <field name="message_ref"/>
+                                </group>
+                            </group>
+                        </page>
+                        <page string="Normalização" name="normalized">
+                            <field name="normalized" nolabel="1" class="font-monospace"/>
+                        </page>
+                        <page string="Webhook" name="payload">
+                            <group>
+                                <field name="filename" invisible="1"/>
+                                <field name="archive" filename="filename" widget="binary"/>
+                            </group>
+                            <p class="text-muted">Prévia de até 32.000 caracteres. No modo completo, o arquivo contém o JSON higienizado e dados normalizados, inclusive binários recebidos no corpo. Não há download de arquivos da WAHA.</p>
+                            <field name="payload" nolabel="1" class="font-monospace"/>
+                        </page>
+                    </notebook>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="events_search" model="ir.ui.view">
+        <field name="name">cc.debug.event.search</field>
+        <field name="model">cc.debug.event</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="event"/>
+                <field name="session"/>
+                <field name="box_id"/>
+                <field name="event_ref"/>
+                <field name="external_ref"/>
+                <field name="chat"/>
+                <field name="sender"/>
+                <field name="alternate"/>
+                <field name="push_name"/>
+                <field name="channel_ref"/>
+                <field name="message_ref"/>
+                <filter name="errors" string="Erros" domain="[('result','in',('error','rollback'))]"/>
+                <filter name="ignored" string="Ignorados" domain="[('result','=','ignored')]"/>
+                <filter name="duplicates" string="Repetidos" domain="[('result','=','duplicate')]"/>
+                <separator/>
+                <filter name="media" string="Mídia" domain="[('media','=',True)]"/>
+                <filter name="date" string="Recebimento" date="create_date"/>
+                <group expand="0" string="Agrupar por">
+                    <filter name="box" string="Caixa" context="{'group_by':'box_id'}"/>
+                    <filter name="kind" string="Evento" context="{'group_by':'event'}"/>
+                    <filter name="outcome" string="Resultado" context="{'group_by':'result'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+    <record id="events" model="ir.actions.act_window">
+        <field name="name">Webhooks · Diagnóstico</field>
+        <field name="res_model">cc.debug.event</field>
+        <field name="view_mode">tree,form</field>
+        <field name="search_view_id" ref="events_search"/>
+        <field name="help" type="html"><p>Nenhum evento nesta seleção. Confira o acesso à caixa e o nível de diagnóstico em Conexões WAHA. Retenção: 30 dias.</p></field>
+    </record>
+    <menuitem id="menu_events" name="Webhooks · Diagnóstico" parent="contact_center.admin_root" action="events" groups="group_debug" sequence="95"/>
+</odoo>

@@ -66,8 +66,9 @@ class Inbox extends Component {
         const bus = useService("bus_service");
         let timer;
         const update = () => {
-            clearTimeout(timer);
+            if (timer) return;
             timer = setTimeout(() => {
+                timer = null;
                 if (this.state.busy || this.background) {
                     update();
                 } else {
@@ -88,8 +89,19 @@ class Inbox extends Component {
         } else {
             bus.addEventListener("notification", onMessage);
         }
+        // Recover missed notifications without polling Odoo or the provider.
+        this.refreshSoon = update;
+        const onVisible = () => {
+            if (!document.hidden) update();
+        };
+        bus.addEventListener("reconnect", update);
+        document.addEventListener("visibilitychange", onVisible);
+        window.addEventListener("focus", onVisible);
         onWillDestroy(() => {
             clearTimeout(timer);
+            bus.removeEventListener("reconnect", update);
+            document.removeEventListener("visibilitychange", onVisible);
+            window.removeEventListener("focus", onVisible);
             if (bus.unsubscribe) {
                 bus.unsubscribe("cc.refresh", update);
             } else {
@@ -306,7 +318,10 @@ class Inbox extends Component {
             s.messages = messages.map(msg => ({ ...msg, ...dateParts(msg.date) }));
             s.hasOlder = messages.length === 50;
             s.current = row;
-            s.screen = "chat";
+            if (!passive) s.screen = "chat";
+            if (action === "send" && row.mode === "live" && messages.at(-1)?.can_check) {
+                this.refreshSoon();
+            }
             if (row.member && !row.resolved && !s.drafts[id]) {
                 const mode = row.mode;
                 s.drafts[id] = { body: "", mode, note: mode === "observe" || !!row.blocked, replyTo: false };

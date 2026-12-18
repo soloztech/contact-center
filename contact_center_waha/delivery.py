@@ -241,9 +241,14 @@ class Inbox(models.Model):
             .sudo()
             .search([("cc_channel_id", "=", ch.id), ("id", "=", message_id)], limit=1)
         )
-        if not msg or msg.cc_sender_id.id != self.env.uid or not msg._allowed(action == "check"):
+        check = action == "check"
+        if not msg or msg.cc_sender_id.id != self.env.uid or not msg._allowed(check, refresh=True):
             raise AccessError(_("This operation is not available."))
-        msg._after_commit(check=action == "check")
+        # A receipt can reach the server between rendering the button and clicking it.
+        # Return to the normal local reload without scheduling a provider request.
+        if check and msg.cc_state in ("delivered", "read", "played"):
+            return
+        msg._after_commit(check=check)
 
     def write(self, vals):
         result = super().write(vals)
@@ -357,7 +362,7 @@ class Message(models.Model):
         kind, num = key.split(":")
         return num + ("@lid" if kind == "lid" else "@c.us")
 
-    def _allowed(self, check):
+    def _allowed(self, check, *, refresh=False):
         self.ensure_one()
         if not self.env.su or self.cc_revoked or self.cc_direction != "out":
             return False
@@ -392,7 +397,10 @@ class Message(models.Model):
         if check:
             return bool(
                 self.cc_external_id
-                and self.cc_state in ("accepted", "uncertain", "unknown", "sent")
+                and (
+                    self.cc_state in ("accepted", "uncertain", "unknown", "sent")
+                    or (refresh and self.cc_state in ("delivered", "read", "played"))
+                )
             )
         return (
             self.cc_state == "pending"
