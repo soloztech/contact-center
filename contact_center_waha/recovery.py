@@ -172,6 +172,7 @@ class Recovery(models.TransientModel):
                     ("cc_direction", "in", ["in", "out"]),
                     ("cc_external_id", "!=", False),
                     ("cc_revoked", "=", False),
+                    ("cc_media_kind", "=", False),  # This comparison covers text only.
                     ("date", ">=", self.start),
                     ("date", "<=", self.stop),
                     ("id", "not in", list(ids)),

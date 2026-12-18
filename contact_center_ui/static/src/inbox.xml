@@ -254,7 +254,8 @@
                                 <div t-if="msg.revoked"><em>Mensagem apagada</em></div>
                                 <t t-else="">
                                     <blockquote t-if="msg.quote" t-esc="msg.quote"/>
-                                    <div t-esc="msg.body"/>
+                                    <MediaCard t-if="msg.media" t-key="msg.id + ':' + msg.media.id" messageId="msg.id" media="msg.media"/>
+                                    <div t-if="msg.body" t-esc="msg.body"/>
                                 </t>
                                 <small>
                                     <span t-if="msg.external_source === 'external_device'"
@@ -282,7 +283,7 @@
                                 <div t-elif="canPost and draft" class="cc_segment">
                                     <button t-att-aria-pressed="!draft.note ? 'true' : 'false'" t-att-disabled="state.busy || !!draft.body || c.blocked"
                                             t-on-click="() => draft.note = false">Resposta</button>
-                                    <button t-att-aria-pressed="draft.note ? 'true' : 'false'" t-att-disabled="state.busy || !!draft.body || !!draft.replyTo"
+                                    <button t-att-aria-pressed="draft.note ? 'true' : 'false'" t-att-disabled="state.busy || !!draft.body || !!draft.replyTo || !!draft.file || !!draft.recording"
                                             t-on-click="() => draft.note = true">Nota interna</button>
                                 </div>
                                 <button t-att-disabled="state.busy" t-on-click="() => this.perform(c.unread ? 'read' : 'unread')">
@@ -292,16 +293,18 @@
                             <t t-set="quoted" t-value="draft and draft.replyTo and state.messages.find(m => m.id === draft.replyTo)"/>
                             <div t-if="live and canPost and draft and draft.replyTo" class="cc_line">
                                 <blockquote class="cc_grow cc_cut">
-                                    <t t-if="quoted and quoted.quotable and !quoted.revoked"><strong t-esc="quoted.author"/>: <t t-esc="quoted.body"/></t>
+                                    <t t-if="quoted and quoted.quotable and !quoted.revoked"><strong t-esc="quoted.author"/>: <t t-esc="quoteText(quoted)"/></t>
                                     <t t-elif="quoted">Mensagem indisponível. Remova a citação.</t>
                                     <t t-else="">Citando mensagem anterior</t>
                                 </blockquote>
                                 <button t-att-disabled="state.busy" t-on-click="() => draft.replyTo = false">Remover citação</button>
                             </div>
+                            <MediaInput t-if="canPost and draft and live and !draft.note and !c.blocked"
+                                t-key="c.id" draft="draft" busy="state.busy"/>
                             <div t-if="canPost and draft" class="cc_line">
-                                <textarea class="cc_grow" rows="2" t-model="draft.body" aria-label="Rascunho" maxlength="8000" t-att-disabled="state.busy"
-                                          t-att-placeholder="draft.note ? 'Somente para a equipe' : live ? 'Mensagem para o cliente' : 'Simulação sem envio real'"/>
-                                <button class="cc_primary" t-att-disabled="state.busy || !draft.body.trim() || (c.blocked and !draft.note) || !!(quoted and (quoted.revoked || !quoted.quotable))" t-on-click="submit">
+                                <textarea t-if="!draft.voice and !draft.recording" class="cc_grow" rows="2" t-model="draft.body" aria-label="Rascunho" t-att-maxlength="draft.file ? 1024 : 8000" t-att-disabled="state.busy"
+                                          t-att-placeholder="draft.file ? 'Legenda opcional' : draft.note ? 'Somente para a equipe' : live ? 'Mensagem para o cliente' : 'Simulação sem envio real'"/>
+                                <button class="cc_primary" t-att-disabled="state.busy || draft.recording || (!draft.body.trim() and !draft.file) || (c.blocked and !draft.note) || !!(quoted and (quoted.revoked || !quoted.quotable))" t-on-click="submit">
                                     <t t-if="draft.note">Anotar</t><t t-elif="live and c.kind === 'group'">Enviar ao grupo</t><t t-elif="live">Enviar pelo WhatsApp</t><t t-else="">Simular envio</t>
                                 </button>
                             </div>

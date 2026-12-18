@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<templates xml:space="preserve">
+    <t t-name="contact_center_ui.MediaCard" owl="1">
+        <t t-set="m" t-value="props.media"/>
+        <div class="cc_media">
+            <div class="cc_line"><strong class="cc_grow" t-esc="label"/><span t-if="m.size" class="cc_meta" t-esc="size"/></div>
+            <bdi t-if="m.name and m.kind === 'pdf'" dir="auto" class="cc_cut" t-att-title="m.name" t-esc="m.name"/>
+            <span t-if="!url" class="cc_meta" t-esc="status"/>
+            <t t-else="">
+                <span t-if="s.failed" role="status">Não foi possível exibir a mídia. Tente baixar o arquivo.</span>
+                <audio t-elif="m.kind === 'voice' or m.kind === 'audio'" controls="controls" preload="none"
+                       t-att-src="url" t-att-aria-label="label" t-on-error="() => s.failed = true"/>
+                <t t-elif="m.kind === 'image'">
+                    <button t-if="!s.preview" type="button" class="cc_outline" t-on-click="() => s.preview = true">
+                        <i class="fa fa-image" aria-hidden="true"/> Ver imagem
+                    </button>
+                    <a t-else="" t-att-href="url" target="_blank" rel="noopener noreferrer">
+                        <img t-att-src="url" t-att-alt="m.name || label" decoding="async" t-on-error="() => s.failed = true"/>
+                    </a>
+                </t>
+                <video t-elif="m.kind === 'video'" controls="controls" playsinline="playsinline" preload="none"
+                       t-att-src="url" t-on-error="() => s.failed = true"/>
+                <div class="cc_line">
+                    <a t-if="m.kind === 'pdf'" t-att-href="url" target="_blank" rel="noopener noreferrer">Abrir PDF</a>
+                    <a t-att-href="url + '?download=1'" download="" t-att-aria-label="'Baixar ' + label">
+                        <i class="fa fa-download" aria-hidden="true"/> Baixar
+                    </a>
+                </div>
+            </t>
+        </div>
+    </t>
+    <t t-name="contact_center_ui.MediaInput" owl="1">
+        <t t-set="d" t-value="props.draft"/>
+        <div class="cc_line cc_upload">
+            <t t-if="d.recording">
+                <span class="cc_grow"><i class="fa fa-circle text-danger"/> Gravando · até 2 min</span>
+                <button class="cc_outline" t-on-click="() => this.stop(false)">Parar</button>
+                <button t-on-click="() => this.stop(true)">Cancelar</button>
+            </t>
+            <t t-elif="d.file">
+                <audio t-if="d.voice" controls="controls" t-ref="preview" aria-label="Ouvir gravação"/>
+                <span t-else="" class="cc_cut cc_grow" t-esc="d.file.name"/>
+                <small t-esc="size"/>
+                <button class="cc_outline" t-on-click="remove" t-att-disabled="props.busy">Remover arquivo</button>
+            </t>
+            <t t-else="">
+                <input type="file" t-ref="picker" class="d-none" t-on-change="pick"
+                       accept="application/pdf,image/jpeg,image/png,audio/ogg,audio/mpeg,audio/mp4,.opus"/>
+                <button class="cc_outline" t-on-click="() => this.picker.el.click()" t-att-disabled="props.busy">
+                    <i class="fa fa-paperclip" aria-hidden="true"/> Anexar
+                </button>
+                <button t-if="mic" class="cc_outline" t-on-click="record" t-att-disabled="props.busy || !!d.body.trim()">
+                    <i class="fa fa-microphone" aria-hidden="true"/> Gravar voz
+                </button>
+                <small>PDF, foto ou áudio · até 5 MiB</small>
+            </t>
+        </div>
+    </t>
+</templates>

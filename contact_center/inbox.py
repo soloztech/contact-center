@@ -181,6 +181,7 @@ class Inbox(models.Model):
         technical_author=False,
         group=False,
         participant=False,
+        media_kind=False,
     ):
         """Trusted adapter only: remote and native_id are scoped, normalized keys."""
         self.ensure_one()
@@ -223,6 +224,7 @@ class Inbox(models.Model):
         metadata = dict(
             native_id=native_id,
             participant=participant,
+            media_kind=media_kind,
             occurred_at=occurred_at,
             external_source=external_source if not inbound else False,
             partner=technical_author.partner_id.id if assigned else False,
@@ -356,7 +358,7 @@ class Inbox(models.Model):
                     due=ch.cc_due,
                     unread=bool(latest and (not pref or pref.read_through < latest.id)),
                     latest_id=latest.id or 0,
-                    preview=html2plaintext(latest.body or "")[:130] if latest else "",
+                    preview=latest._cc_preview()[:130] if latest else "",
                     date=fields.Datetime.to_string(latest.date or ch.create_date),
                 )
             )
@@ -398,12 +400,13 @@ class Inbox(models.Model):
                 external_source=m.cc_external_source,
                 date=fields.Datetime.to_string(m.date),
                 body=html2plaintext(m.body or ""),
+                media=m._cc_media_info(),
                 direction=m.cc_direction,
                 state=m.cc_state,
                 revoked=m.cc_revoked,
                 edited=bool(m.cc_edited_at),
                 quote=(
-                    html2plaintext(m.cc_quote_id.body or "")[:150]
+                    m.cc_quote_id._cc_preview()[:150]
                     if m.cc_quote_id and not m.cc_quote_id.cc_revoked
                     else _("Referência indisponível")
                     if m.cc_quote_id or m.sudo().cc_quote_ref

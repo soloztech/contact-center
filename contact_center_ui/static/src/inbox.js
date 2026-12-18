@@ -6,6 +6,7 @@ import { _t } from "@web/core/l10n/translation";
 import { registry } from "@web/core/registry";
 import { useService } from "@web/core/utils/hooks";
 import { ContactButton } from "./contact";
+import { MediaCard, MediaInput, upload, mediaLabel } from "./media";
 
 function filters() {
     return {
@@ -311,7 +312,11 @@ class Inbox extends Component {
             if (action || s.current?.id !== id) s.picker = "";
             s.error = false;
             if (action) {
-                await this.orm.call("cc.inbox", "perform", [id, action, value]);
+                if (action === "send" && value?.file) {
+                    await upload(id, value);
+                } else {
+                    await this.orm.call("cc.inbox", "perform", [id, action, value]);
+                }
                 if (action === "note" || action === "send") {
                     delete s.drafts[id];
                     if (action === "note" || typeof value === "string") {
@@ -408,10 +413,14 @@ class Inbox extends Component {
         }
     }
 
+    quoteText(msg) {
+        return msg.body || (msg.media && mediaLabel(msg.media)) || "";
+    }
+
     submit() {
         const { current, drafts, busy } = this.state;
         const draft = current && drafts[current.id];
-        if (busy || !draft || !draft.body.trim() || current.mode !== draft.mode) {
+        if (busy || !draft || draft.recording || (!draft.body.trim() && !draft.file) || current.mode !== draft.mode) {
             return;
         }
         const text = draft.body.trim();
@@ -423,14 +432,15 @@ class Inbox extends Component {
         }
         if (draft.mode === "live" && !current.blocked && current.destination) {
             const attempt = draft.attempt;
-            if (!attempt || attempt.text !== text || attempt.reply_to !== draft.replyTo) {
+            if (!attempt || attempt.text !== text || attempt.reply_to !== draft.replyTo || attempt.file !== draft.file) {
                 draft.attempt = { text, key: operationKey(), reply_to: draft.replyTo, destination: current.destination };
+                if (draft.file) Object.assign(draft.attempt, { file: draft.file, voice: draft.voice });
             }
             return this.perform("send", draft.attempt);
         }
     }
 }
 
-Inbox.components = { ContactButton };
+Inbox.components = { ContactButton, MediaInput, MediaCard };
 Inbox.template = "contact_center_ui.Inbox";
 registry.category("actions").add("contact_center_ui.inbox", Inbox);

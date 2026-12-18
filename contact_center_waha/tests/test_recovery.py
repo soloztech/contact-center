@@ -233,6 +233,19 @@ class TestRecovery(TransactionCase):
         self.wiz.action_apply()
         self.assertEqual(self.ui.get_messages(ch["id"]), before)
 
+    def test_text_comparison_excludes_local_media(self):
+        self.rows = [self.row("A")]
+        self.wiz.action_preview()
+        self.wiz.action_apply()
+        (ch,) = self.ui.get_panel()["conversations"]
+        mid = self.ui.get_messages(ch["id"])[0]["id"]
+        self.env["mail.message"].sudo().browse(mid).write(
+            {"cc_media_kind": "image", "cc_media_state": "expired"}
+        )
+        self.rows = []
+        self.wiz.action_preview()
+        self.assertIn("Só no Odoo: 0", self.wiz.summary)
+
     def test_no_resurrection_or_new_episode(self):
         self.rows = [self.row("A")]
         self.wiz.action_preview()

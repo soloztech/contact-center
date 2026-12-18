@@ -9,7 +9,7 @@ O projeto não depende do repositório anterior em tempo de execução.
 |---|---|
 | `contact_center` | Caixas, participação em canais nativos, episódios, permissões, aliases e histórico em Mail. |
 | `contact_center_ui` | Painel OWL, filtros, convites, transferências, notas, marcadores e arquivo pessoal. |
-| `contact_center_waha` | Conector opcional de texto direto e em grupos autorizados GOWS: entrada, saída, citação, edição e revogação recebidas, recibos e conciliação por ID. |
+| `contact_center_waha` | Conector opcional de texto e mídia em conversas diretas e grupos autorizados GOWS: entrada, saída, citação, edição e revogação recebidas, recibos e conciliação por ID. |
 | `contact_center_waha_manager` | Extensão opcional: provisionamento de sessão, pareamento delegado e verificação do titular. |
 | `contact_center_debug` | Monitor opcional de webhooks para desenvolvimento. Requer o conector WAHA, não o gestor. Desativado por conexão inicialmente. |
 
@@ -172,7 +172,7 @@ fila. Somente atualizações sem mensagem usam um registro mínimo temporariamen
 uma revogação anterior ao original mantém a marca de exclusão. Não há prazo automático.
 Não ligar a uma conta operacional sem validar o tratamento de dados e retenção.
 
-- 204: aceito, repetição ou tipo fora do escopo (inclusive grupos não autorizados e mídia).
+- 204: aceito, repetição ou tipo fora do escopo (inclusive grupos não autorizados).
 - 403: rota, titular, sessão ou assinatura inválidos. 400, 413 e 415: dados inválidos.
 - 409: conflito de identidade; sem fusão automática. 503: colisão de inserção;
   a recuperação depende de nova entrega do provedor. Não há arquivo de contingência.
@@ -189,10 +189,10 @@ A busca não importa grupos, membros nem histórico.
 | Modo | Funcionamento |
 |---|---|
 | Desativado (padrão) | Ignora eventos novos, bloqueia respostas e mantém o histórico anterior. |
-| Só receber | Registra novos textos, inclusive saídas feitas por outro dispositivo. Permite notas internas, não respostas pelo painel. |
+| Só receber | Registra novas mensagens, inclusive saídas feitas por outro dispositivo. Permite notas internas, não respostas pelo painel. |
 | Receber e responder | Além de receber, permite respostas reais ao grupo se a conexão permitir envio e o operador participar do atendimento. |
 
-O primeiro texto aceito abre a conversa. Cada caixa tem seu próprio histórico.
+A primeira mensagem aceita abre a conversa. Cada caixa tem seu próprio histórico.
 Só quem escreve é identificado: telefone e LID comprovados no evento vinculam
 o participante a um convidado do grupo, não a um cliente ou membro do canal.
 A autoria distingue IDs repetidos no mesmo grupo. Uma citação ambígua não é enviada.
@@ -207,6 +207,35 @@ adiciona o vínculo opcional de contato; não preenche conversas anteriores.
 Para a versão 1.4.0, atualize o núcleo e a interface juntos. A operação anterior
 de vincular apenas a conversa continua válida; nenhum cadastro é alterado
 durante a atualização.
+
+### Mídia no painel
+
+- **Recepção:** foto JPEG/PNG, documento PDF, voz, áudio e vídeo MP4 de até
+  8 MiB. O evento assinado precisa identificar o arquivo da sessão e conter o
+  SHA-256 original. A legenda é opcional. Mídia temporária ou de visualização
+  única identificada não entra no histórico.
+- **Envio:** entre na conversa de uma conexão com envio habilitado, escolha
+  **Anexar** (JPEG, PNG, PDF, áudio OGG, MP3 ou M4A) ou **Gravar voz** (HTTPS,
+  navegador compatível e permissão de microfone). Um arquivo por mensagem,
+  até 5 MiB. Legenda opcional de até 1.024 caracteres, exceto em voz.
+  Pare e ouça a gravação antes de enviar; limite de 2 minutos. Não há envio de
+  vídeo, upload em nota interna ou envio real pelo simulador.
+- **Armazenamento:** anexo privado do canal, não do usuário ou da fatura.
+  A abertura revalida o acesso à caixa. A revogação remove o anexo da mensagem,
+  sem apagar originais comerciais. O filestore nativo pode compartilhar os
+  bytes idênticos na mesma base. Não há expurgo automático de conversas.
+- **Transporte GOWS:** habilite GET de `/api/files/<sessão>/<ID>.<ext>` e
+  POST de `/api/sendImage`, `/api/sendFile` e `/api/sendVoice` na origem
+  já autorizada. Nunca se usa o host da URL recebida. Configure o proxy para
+  multipart de 5 MiB mais cabeçalhos na entrada e JSON de até 7 MiB na saída.
+  O motor deve preservar o ID reservado e aceitar a conversão de voz quando
+  necessária. Confira esses pontos no motor de destino antes do uso real.
+- **Ciclo:** uma tentativa de captura após confirmar a mensagem, sem manter o
+  bloqueio da conversa durante o HTTP. Sem fila ou coleta periódica: o worker
+  ainda atende a requisição durante a captura. Em falha, o histórico indica a
+  indisponibilidade. Uma interrupção sem finalização aparece como expiração
+  na próxima leitura após três minutos. A conferência de textos não recupera
+  anexos, nem tenta baixar arquivos antigos.
 
 ### Conferir intervalo e recuperar textos
 
@@ -331,7 +360,7 @@ disparam envio. A tela diferencia simulação, observação e envio ativo.
    Rollback não dispara envio. Não se reutiliza a chave com outro conteúdo.
 2. Após o commit, confira sessão WORKING e titular, gere o ID nativo em
    `GET /api/{session}/new-message-id` e revalide participação, conta, episódio e
-   destino. A reserva fica confirmada antes de `POST /api/sendText`.
+   destino. A reserva fica confirmada antes do POST de texto ou mídia.
 3. **Pendente** ainda não fez POST e permite retomada validada pelo autor.
    **Envio incerto** já reservou ID: não repetir; **Verificar envio** consulta
    somente o ID e exige correspondência de conversa e direção. Ausência no
@@ -436,7 +465,7 @@ operação. [Testes do núcleo](contact_center/tests/test_inbox.py) e
 O painel filtra uma janela de até 500 conversas. Conversas sem prévia não
 deslocam as com atividade. Os filtros ainda são locais a essa janela.
 O histórico abre em blocos de 50. A atualização em segundo plano revalida
-também o histórico aberto, sem pular para o fim durante a leitura. Não há migração do legado, envio de mídia, retenção automática do histórico, recibos
+também o histórico aberto, sem pular para o fim durante a leitura. Não há migração do legado, retenção automática do histórico, recibos
 individuais em grupos ou integração comercial nesta versão. A validação com serviço simulado
 não substitui homologação do motor, da conta e dos addons do ERP de destino.
 

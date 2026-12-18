@@ -14,7 +14,7 @@ from ..gows import history_text
 
 
 @tagged("post_install", "-at_install")
-class TestWaha(TransactionCase):
+class WahaCase(TransactionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
@@ -78,6 +78,35 @@ class TestWaha(TransactionCase):
         }
         return (route or self.route)._ingest(raw + (b" " if tamper else b""), headers)
 
+    def update(self, ref, text=None, stamp=1700000001):
+        event = self.event("operation")
+        payload = event["payload"]
+        payload["timestamp"] = stamp
+        if text is None:
+            event.update(
+                event="message.revoked",
+                payload={"after": payload, "before": None, "revokedMessageId": ref},
+            )
+        else:
+            event["event"] = "message.edited"
+            payload.update(body=text, editedMessageId=ref)
+        return event
+
+    def prepare_send(self):
+        msg = self.process(self.event())
+        agent = self.box.with_user(self.agent)
+        ch = msg.cc_channel_id
+        agent.perform(ch.id, "join")
+        return agent, ch, {"key": "a" * 32, "text": "Teste & 1 < 2\nlinha 2", "reply_to": msg.id}
+
+    def _reserve(self, msg, ref="R"):
+        with patch.dict(
+            os.environ, {self.route.api_ref: "fixture", self.route.origin_ref: self.server.url}
+        ):
+            return msg._reserve(self.route._client(), ref, False)
+
+
+class TestWaha(WahaCase):
     def test_contact_suggestions_only_remote_phone(self):
         self.route.allow_send = True
         msg = self.process(self.event(peer="000123@lid", alt=None))
@@ -257,20 +286,6 @@ class TestWaha(TransactionCase):
         }
         return data
 
-    def update(self, ref, text=None, stamp=1700000001):
-        event = self.event("operation")
-        payload = event["payload"]
-        payload["timestamp"] = stamp
-        if text is None:
-            event.update(
-                event="message.revoked",
-                payload={"after": payload, "before": None, "revokedMessageId": ref},
-            )
-        else:
-            event["event"] = "message.edited"
-            payload.update(body=text, editedMessageId=ref)
-        return event
-
     def test_temporary_direct_text_not_retained(self):
         for flag in ("IsEphemeral", "IsViewOnce", "IsViewOnceV2", "IsViewOnceV2Extension"):
             ev = self.event(flag)
@@ -390,13 +405,6 @@ class TestWaha(TransactionCase):
         self.assertFalse(second.cc_revoked)
         self.assertTrue(other.cc_revoked)
 
-    def prepare_send(self):
-        msg = self.process(self.event())
-        agent = self.box.with_user(self.agent)
-        ch = msg.cc_channel_id
-        agent.perform(ch.id, "join")
-        return agent, ch, {"key": "a" * 32, "text": "Teste & 1 < 2\nlinha 2", "reply_to": msg.id}
-
     def test_mode_and_key(self):
         agent, ch, payload = self.prepare_send()
         self.assertEqual(agent.get_panel()["boxes"][0]["mode"], "observe")
@@ -514,12 +522,6 @@ class TestWaha(TransactionCase):
         agent.perform(ch.id, "join")
         agent.perform(ch.id, "send", {"key": key * 32, "text": "Test"})
         return ch.cc_latest_id
-
-    def _reserve(self, msg, ref="R"):
-        with patch.dict(
-            os.environ, {self.route.api_ref: "fixture", self.route.origin_ref: self.server.url}
-        ):
-            return msg._reserve(self.route._client(), ref, False)
 
     def test_late_address_reconciles_other_ids(self):
         lid = "000123@lid"
