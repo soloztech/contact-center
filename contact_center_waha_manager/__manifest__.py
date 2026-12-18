@@ -1,7 +1,8 @@
 {
     "name": "Contact Center - WAHA Session Manager",
     "summary": "Provisionamento e pareamento delegado de sessões GOWS",
-    "version": "16.0.1.6.0",
+    "version": "16.0.0.7.0",
+    "development_status": "Alpha",
     "category": "Productivity/Discuss",
     "installable": True,
     "license": "AGPL-3",

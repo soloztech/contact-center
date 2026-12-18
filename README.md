@@ -1,9 +1,27 @@
-# Contact Center para Odoo
+# Contact Center para Odoo · 0.7.0 Alpha
 
 Projeto iniciado em 27/10/2026. Reescrita gradual e independente do legado.
 Use a branch da sua série, `16.0` ou `18.0`. **Em homologação. Não instale
 por cima de uma base com os módulos antigos de mesmo nome.**
 O projeto não depende do repositório anterior em tempo de execução.
+
+**Alpha:** contrato e recursos em desenvolvimento. O prefixo do manifesto identifica o
+Odoo: `16.0.0.7.0` ou `18.0.0.7.0` para o mesmo produto `0.7.0`. A indicação de
+maturidade não desativa os envios de uma caixa real.
+
+### Transição da numeração anterior
+
+A numeração 1.x desta reescrita foi usada em desenvolvimento, não representa
+uma versão estável. As instalações já atualizadas com núcleo 1.7.0, conector
+1.7.0 e demais módulos instalados da mesma entrega (gestor 1.6.0) podem fazer
+a transição com atualização explícita (`-u`) dos módulos instalados em conjunto.
+O número é menor: não dependa da detecção automática de atualização nem altere
+o banco manualmente. Verifique em uma cópia as versões, o histórico e os anexos.
+
+Se estiver em uma revisão anterior da **reescrita**, complete antes as migrações
+da última árvore com numeração antiga da sua série ([16](https://github.com/soloztech/contact-center/commit/abae558caf2392d19b209015fa6ad6f3a9bb7d1b),
+[18](https://github.com/soloztech/contact-center/commit/17fb140a8639c5adb29c1e90bed67636f5beef97)). Os scripts foram renumerados para que não se
+repitam na futura 1.0. Não há conversão automática do legado.
 
 | Addon | Responsabilidade |
 |---|---|
@@ -37,10 +55,27 @@ interface inclui a dependência nativa `rating` para o atalho Avaliações;
 o núcleo continua dependendo apenas de Mail. Nenhum pedido de avaliação
 é enviado por esta configuração.
 
-**Atualização para 1.5.0:** atualizar juntos os módulos instalados da
+**Atualização:** atualizar juntos os módulos instalados da
 família, inclusive o gestor e o diagnóstico se presentes. Não instalar
 os opcionais só para obter os menus. Os IDs de atendimento, configuração,
 pareamento e webhooks existentes são preservados.
+
+### Simular retenção
+
+Em **Configuração → Caixas**, abra a caixa e clique em **Simular retenção**.
+É necessário ter configuração e acesso de agente na caixa ativa da empresa atual.
+O histórico dos grupos é avaliado por data da mensagem (7, 30 ou 90 dias);
+nas diretas vale o encerramento do atendimento a que a mensagem pertence
+(12 ou 24 meses). Um marcador opcional preserva a conversa inteira no cenário.
+Notas internas, revogações, envios a conferir e datas sem comprovação ficam de fora.
+Quando disponível ao usuário técnico, a contagem de edições sem mensagem original
+aparece separadamente.
+
+A soma lógica considera anexos privados do canal ligados apenas àquela mensagem.
+A estimativa do filestore conta cada arquivo uma vez entre as duas classes, se
+todos os registros de anexo com o mesmo caminho estiverem no conjunto. Não prevê
+o espaço recuperável na base, em backups ou armazenamento externo. A simulação
+não grava prazos, não altera o histórico e não executa exclusões.
 
 ## Experimentar em uma base isolada
 
@@ -201,10 +236,10 @@ intervalo continua exclusiva de conversas diretas.
 
 Para atualizar a partir da versão anterior desta reescrita, atualize juntos
 `contact_center,contact_center_ui,contact_center_waha` com `-u`, quando instalados.
-A migração troca a chave de deduplicação sem reclassificar o histórico. A versão 1.3.0
-adiciona o vínculo opcional de contato; não preenche conversas anteriores.
+A migração troca a chave de deduplicação sem reclassificar o histórico.
+O vínculo opcional de contato não preenche conversas anteriores.
 
-Para a versão 1.4.0, atualize o núcleo e a interface juntos. A operação anterior
+A operação anterior
 de vincular apenas a conversa continua válida; nenhum cadastro é alterado
 durante a atualização.
 
@@ -423,13 +458,13 @@ atribuir parceiro, trocar autor ou baixar a agenda. A verificação de uma saíd
 já entregue, lida ou reproduzida apenas atualiza a visão local do remetente
 autorizado. O painel volta a consultar o Odoo quando recupera foco ou conexão e
 faz uma conferência local pontual após envio ainda não confirmado. Não há
-consulta periódica à WAHA. Atualize juntos a interface e o conector para 1.4.1.
+consulta periódica à WAHA. Atualize juntos a interface e o conector.
 
 ### Atualização de integridade
 
 Atualize o núcleo, a interface e os conectores instalados juntos. O núcleo
-1.6.0 vincula os visitantes da Central à caixa, inclusive em bases anteriores.
-O conector WAHA 1.6.1 faz o mesmo com autores de grupos. Teste em cópia antes
+vincula os visitantes da Central à caixa, inclusive em bases anteriores.
+O conector WAHA faz o mesmo com autores de grupos. Teste em cópia antes
 de atualizar bases com muitos registros. Visitantes externos à Central continuam
 sujeitos às regras nativas do Mail.
 

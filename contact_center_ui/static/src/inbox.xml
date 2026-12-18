@@ -6,7 +6,7 @@
         <t t-set="c" t-value="r.current"/>
         <div class="o_action o_cc_inbox" t-att-data-screen="state.screen === 'chat' and !c ? 'list' : state.screen" t-att-aria-busy="state.busy ? 'true' : 'false'">
             <header>
-                <strong><i class="fa fa-comments" aria-hidden="true"/> Atendimento</strong>
+                <strong><i class="fa fa-comments" aria-hidden="true"/> Atendimento <span class="cc_notice" title="Versão em desenvolvimento. A caixa ativa pode enviar mensagens reais.">Alpha</span></strong>
                 <span t-if="c" class="cc_notice">
                     <t t-if="c.kind === 'group' and c.mode === 'live'">Grupo · envio para todos</t>
                     <t t-elif="c.group_mode === 'off'">Grupo desativado · histórico</t>

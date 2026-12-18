@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="inbox_retention_button" model="ir.ui.view">
+        <field name="name">cc.inbox.form.retention</field>
+        <field name="model">cc.inbox</field>
+        <field name="inherit_id" ref="contact_center.inbox_form"/>
+        <field name="arch" type="xml">
+            <sheet position="before">
+                <header>
+                    <button name="action_retention_preview" type="object" string="Simular retenção"
+                            groups="contact_center.group_agent" icon="fa-clock-o"/>
+                </header>
+            </sheet>
+        </field>
+    </record>
+
+    <record id="retention_preview_form" model="ir.ui.view">
+        <field name="name">cc.retention.preview.form</field>
+        <field name="model">cc.retention.preview</field>
+        <field name="arch" type="xml">
+            <form>
+                <div class="alert alert-info" role="status">
+                    Apenas simulação. Nenhum prazo será salvo e nenhuma mensagem será apagada.
+                </div>
+                <group>
+                    <group>
+                        <field name="box_id" string="Caixa" options="{'no_open': True}"/>
+                        <field name="company_id" string="Empresa" options="{'no_open': True}"/>
+                    </group>
+                    <group>
+                        <field name="group_days" string="Grupos · por mensagem"/>
+                        <field name="direct_months" string="Diretas · após resolver"/>
+                    </group>
+                </group>
+                <group>
+                    <field name="keep_label_id" string="Preservar marcador" placeholder="Opcional · manter todas as conversas com este marcador"
+                           options="{'no_create': True, 'no_open': True}"/>
+                </group>
+                <field name="summary" widget="html" nolabel="1" readonly="1" class="w-100"/>
+                <footer>
+                    <button string="Fechar" special="cancel" class="btn-primary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+
+    <template id="retention_report">
+        <table class="table table-sm">
+            <thead><tr>
+                <th>Mensagens</th>
+                <th class="text-end">Diretas</th>
+                <th class="text-end">Grupos</th>
+            </tr></thead>
+            <tbody>
+                <tr class="fw-bold">
+                    <td>Além do prazo simulado</td>
+                    <td class="text-end" t-out="direct.get('candidate', 0)"/>
+                    <td class="text-end" t-out="groups.get('candidate', 0)"/>
+                </tr>
+                <tr t-foreach="[('recent', 'Dentro do prazo'), ('protected', 'Preservadas pelo marcador'),
+                                ('undated', 'Sem data ou encerramento confiável'), ('pending', 'Envio ou captura a conferir'),
+                                ('excluded', 'Notas internas e revogadas')]" t-as="row">
+                    <td t-out="row[1]"/>
+                    <td class="text-end" t-out="direct.get(row[0], 0)"/>
+                    <td class="text-end" t-out="groups.get(row[0], 0)"/>
+                </tr>
+                <tr>
+                    <th>Anexos privados além do prazo</th>
+                    <th class="text-end" t-out="direct.get('files', 0)"/>
+                    <th class="text-end" t-out="groups.get('files', 0)"/>
+                </tr>
+                <tr>
+                    <td>Tamanho lógico</td>
+                    <td class="text-end" t-out="size(direct.get('bytes', 0))"/>
+                    <td class="text-end" t-out="size(groups.get('bytes', 0))"/>
+                </tr>
+            </tbody>
+        </table>
+        <p>
+            <strong>Espaço potencial no filestore: <t t-out="size(disk.get('bytes', 0))"/></strong>
+            · Arquivos exclusivos: <t t-out="disk['exclusive']"/>.
+        </p>
+        <p class="text-muted">
+            As duas classes são consideradas juntas. Cópias idênticas contam uma vez no disco.
+            Referências em outros anexos reduzem a estimativa. O espaço efetivo depende da coleta do Odoo.
+        </p>
+        <p t-foreach="exceptions" t-as="line" t-out="line"/>
+    </template>
+</odoo>

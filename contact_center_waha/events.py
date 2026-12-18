@@ -402,3 +402,19 @@ class Receipt(models.Model):
                 limit=1,
             )
             self.cc_episode_id.last_agent_id = last.cc_sender_id
+
+
+class Inbox(models.Model):
+    _inherit = "cc.inbox"
+
+    def _retention_exceptions(self):
+        lines = super()._retention_exceptions()
+        if self.env.user.has_group("base.group_system") and self.env.user.has_group(
+            "contact_center_waha.group_waha"
+        ):
+            count = self.env["cc.waha.delta"].search_count(
+                [("connection_id.box_id", "=", self.id), ("replacement", "!=", False)]
+            )
+            if count:
+                lines.append(_("Edições WAHA sem mensagem original, fora da simulação: %s") % count)
+        return lines
