@@ -112,7 +112,13 @@ class Message(models.Model):
     )
 
     def _cc_preview(self):
-        return html2plaintext(self.body or "") or LABELS.get(self.cc_media_kind, "")
+        body = self.body or ""
+        # Avoid parsing an HTML tree for a plain single paragraph. Keep Odoo's
+        # conversion for entities, markup, line breaks and whitespace handling.
+        plain = body[3:-4] if body.startswith("<p>") and body.endswith("</p>") else body
+        if plain and not re.search(r"[<>&\r\n]|  ", plain) and plain.strip():
+            return plain.strip()
+        return html2plaintext(body) or LABELS.get(self.cc_media_kind, "")
 
     def _cc_file(self):
         self.ensure_one()

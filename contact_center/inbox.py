@@ -304,7 +304,8 @@ class Inbox(models.Model):
         raise UserError(_("This operation requires an active connector."))
 
     @api.model
-    def get_panel(self, focus_id=False):
+    def get_panel(self, focus_id=False, filters=None, offset=0, draft_ids=None):
+        self = self.with_context(active_test=True)
         boxes = self._authorized()
         modes = boxes._delivery_modes()
         pool = {b.id: b._eligible() for b in boxes}
@@ -314,20 +315,18 @@ class Inbox(models.Model):
             .browse(list({u.id for group in pool.values() for u in group}))
         )
         labels = self.env["cc.label"].search([("company_id", "=", self.env.company.id)])
-        # PostgreSQL DESC puts NULL first. Imported/empty conversations may
-        # fill spare slots but must not evict the latest live conversations.
-        domain = [("cc_box_id", "in", boxes.ids), ("active", "in", [True, False])]
-        Channel = self.env[CHANNEL]
-        channels = Channel.search(
-            domain + [("cc_latest_at", "!=", False)], order="cc_latest_at desc,id desc", limit=500
+        channels, page = self._panel_page(
+            boxes, pool, labels, filters, offset, [] if draft_ids is None else draft_ids
         )
-        if len(channels) < 500:
-            channels |= Channel.search(
-                domain + [("cc_latest_at", "=", False)], order="id desc", limit=500 - len(channels)
-            )
-        if focus_id and len(channels) == 500 and int(focus_id) not in channels.ids:
-            # A contact opened by number can be older than the visible window.
-            channels = self._checked(focus_id) | channels[:499]
+        # Never let the open chat displace a match or change a counter.
+        separate = False
+        if focus_id and int(focus_id) not in channels.ids:
+            focus = self._checked(focus_id)
+            if filters is None:  # Previous clients expect focus in their 500-row window.
+                channels = focus | channels[:499]
+            else:
+                channels |= focus
+                separate = True
         prefs = {
             p.channel_id.id: p
             for p in self.env["cc.preference"].search(
@@ -364,7 +363,8 @@ class Inbox(models.Model):
             )
         return dict(
             me=self.env.uid,
-            limit=500,
+            focus=rows.pop() if separate else False,
+            **page,
             boxes=[
                 dict(id=b.id, name=b.name, mode=modes[b.id], user_ids=pool[b.id].ids) for b in boxes
             ],
@@ -442,6 +442,8 @@ class Inbox(models.Model):
                 pref.read_through = (ch.cc_latest_id.id or 0) if action == "read" else 0
             else:
                 pref.archived = action == "archive"
+            # Refresh only this operator's other tabs, never the customer's chat.
+            box._notify_agents(self.env.user)
             return True
         ch._cc_lock(change=True)
         box._notify_agents(allowed.filtered(lambda u: u.id != uid))

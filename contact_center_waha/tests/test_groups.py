@@ -251,6 +251,9 @@ class TestGroups(TransactionCase):
         (row,) = self.panel.get_panel()["conversations"]
         self.assertEqual(row["kind"], "group")
         self.assertTrue(row["read_only"])
+        filtered = self.panel.get_panel(ch.id, filters={"kind": "direct"})
+        self.assertFalse(filtered["conversations"])
+        self.assertEqual(filtered["focus"], row)
         self.assertFalse(self.calls)
         self.assertEqual(self.conn._addresses(ch), ["whatsapp:pn:990000000001:group:12077701"])
 
