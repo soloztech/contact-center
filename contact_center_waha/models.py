@@ -16,6 +16,9 @@ class Server(models.Model):
     _name = "cc.waha.server"
     _description = "WAHA server"
 
+    provider = fields.Selection(
+        [("waha", "WAHA")], string="Provedor", required=True, default="waha"
+    )
     name = fields.Char(required=True)
     url = fields.Char(required=True, help="Server origin only, without credentials.")
     company_id = fields.Many2one(
@@ -37,6 +40,8 @@ class Server(models.Model):
                 raise ValidationError(_("Use an HTTPS origin without credentials or parameters."))
 
     def write(self, vals):
+        if "provider" in vals and any(s.provider != vals["provider"] for s in self):
+            raise ValidationError(_("Cadastre outro servidor para trocar o provedor."))
         if "company_id" in vals and any(s.company_id.id != vals["company_id"] for s in self):
             raise ValidationError(_("Register a separate server for this company."))
         if "url" in vals and self.env["cc.waha.connection"].sudo().search_count(
@@ -69,6 +74,7 @@ class Connection(models.Model):
         ondelete="restrict",
         default=_default_server,
     )
+    provider = fields.Selection(related="server_id.provider", string="Provedor", readonly=True)
     technical_author_id = fields.Many2one(
         "res.users",
         string="Autor técnico",
