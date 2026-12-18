@@ -11,6 +11,7 @@ O projeto não depende do repositório anterior em tempo de execução.
 | `contact_center_ui` | Painel OWL, filtros, convites, transferências, notas, marcadores e arquivo pessoal. |
 | `contact_center_waha` | Conector opcional de texto direto e em grupos autorizados GOWS: entrada, saída, citação, edição e revogação recebidas, recibos e conciliação por ID. |
 | `contact_center_waha_manager` | Extensão opcional: provisionamento de sessão, pareamento delegado e verificação do titular. |
+| `contact_center_debug` | Monitor opcional de webhooks para desenvolvimento. Requer o conector WAHA, não o gestor. Desativado por conexão inicialmente. |
 
 ## Experimentar em uma base isolada
 
@@ -318,6 +319,55 @@ O contrato de referência é GOWS 2026.11.1, não uma garantia sobre outros moto
 O envio é pós-commit síncrono: o HTTP pode ocupar o worker, mas não mantém a
 transação de negócio aberta. Não há reenvio automático nem dependência da OCA.
 
+### Diagnóstico opcional em desenvolvimento
+
+Instale `contact_center_debug` apenas em ambiente de desenvolvimento. Os módulos
+de atendimento não dependem dele. Conceda **Contact Center / Webhook Debug**
+somente ao administrador de sistema que também configure a WAHA e seja agente
+das caixas autorizadas. Em **Configuração de atendimento → Conexões WAHA**,
+escolha um nível por conexão. Veja **Webhooks · Diagnóstico** na mesma aplicação.
+
+| Nível | O que fica no Odoo |
+|---|---|
+| Desativado | Nada novo. Não apaga as capturas anteriores. |
+| Erros | Metadados de falhas ou tentativas revertidas. |
+| Básico | Metadados das tentativas, resultado, duração e referências internas quando disponíveis. |
+| Completo | Também identificação do interlocutor, JSON permitido e dados normalizados antes do processamento. |
+
+A captura é do webhook de entrada, não de todo o tráfego HTTP. A duração mede
+o processamento do controlador, sem o custo de persistir o diagnóstico. Uma
+repetição cria outro diagnóstico, não outra mensagem. Uma atualização de estado
+não significa que uma pessoa leu a mensagem. O diagnóstico é de melhor esforço,
+não serve de fila, backup ou mecanismo de reenvio. A gravação ocorre em cursor
+separado após commit ou rollback da requisição. Não cobre falhas antes do
+controlador, queda do processo, indisponibilidade do banco ou rejeições 403.
+
+Em modo completo, baixe o JSON higienizado em gzip na aba **Webhook**. O arquivo
+inclui binários presentes no próprio evento; a prévia é limitada a 32.000
+caracteres. Não há download de mídia externa nem aumento do limite de entrada
+de 1 MiB. Não são coletados cabeçalhos HTTP, URL da rota ou segredos de
+configuração. Campos técnicos sensíveis são filtrados. **Texto e binários podem
+conter dados pessoais ou segredos enviados pelo próprio usuário.** Não publique
+a captura. Grupos não autorizados, conteúdo efêmero identificado e eventos de
+sessão ficam sem arquivo. Um bloqueio de tamanho da tabela a partir de 10 GiB
+suspende novos arquivos completos, não os metadados nem a recepção.
+
+Os dados ficam na própria tabela, sem anexos no filestore. A ação agendada
+do módulo remove diariamente os diagnósticos com mais de **30 dias** desde o
+registro local, em todos os níveis. Se o executor de cron estiver desligado,
+execute exclusivamente `env["cc.debug.event"].sudo()._purge()` e confirme a
+transação em manutenção diária. Não confundir essa rotina com retenção de
+mensagens ou documentos. Cópias descarregadas e backups têm ciclo próprio.
+
+### Atualização do painel
+
+Uma nova entrada direta com nome pode completar um rótulo provisório, sem
+atribuir parceiro, trocar autor ou baixar a agenda. A verificação de uma saída
+já entregue, lida ou reproduzida apenas atualiza a visão local do remetente
+autorizado. O painel volta a consultar o Odoo quando recupera foco ou conexão e
+faz uma conferência local pontual após envio ainda não confirmado. Não há
+consulta periódica à WAHA. Atualize juntos a interface e o conector para 1.4.1.
+
 ## Testes
 
 Em base descartável, com agendamentos e comunicações externas isolados:
@@ -329,14 +379,15 @@ odoo-bin -d cc_test -i account,contact_center_ui,contact_center_waha \
 ```
 
 Para incluir a gestão opcional, adicione `contact_center_waha_manager` à lista
-de instalação e `/contact_center_waha_manager` às tags. Os testes usam respostas
+de instalação e `/contact_center_waha_manager` às tags. Para incluir o diagnóstico, acrescente
+`contact_center_debug` e `/contact_center_debug`, respectivamente. Os testes usam respostas
 simuladas; não exigem uma conta WhatsApp.
 
 `account` habilita o teste de separação de faturas, não é uma dependência de
 operação. [Testes do núcleo](contact_center/tests/test_inbox.py) e
 [exemplos sintéticos WAHA](contact_center_waha/tests/test_waha.py).
 O painel filtra as 500 conversas mais recentes e pagina o histórico em blocos
-de 50. Não há migração do legado, envio de mídia, retenção automática, recibos
+de 50. Não há migração do legado, envio de mídia, retenção automática do histórico, recibos
 individuais em grupos ou integração comercial nesta versão. A validação com serviço simulado
 não substitui homologação do motor, da conta e dos addons do ERP de destino.
 

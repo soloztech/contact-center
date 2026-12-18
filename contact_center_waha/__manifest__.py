@@ -1,6 +1,6 @@
 {
     "name": "Contact Center - WAHA",
-    "version": "18.0.1.3.0",
+    "version": "18.0.1.4.1",
     "category": "Productivity/Discuss",
     "license": "AGPL-3",
     "author": "Contact Center Contributors",
