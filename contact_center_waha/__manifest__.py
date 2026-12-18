@@ -1,6 +1,6 @@
 {
     "name": "Contact Center - WAHA",
-    "version": "16.0.1.4.1",
+    "version": "16.0.1.5.0",
     "category": "Productivity/Discuss",
     "license": "AGPL-3",
     "author": "Contact Center Contributors",
@@ -12,5 +12,10 @@
             "contact_center_waha/static/src/groups.scss",
         ]
     },
-    "data": ["security/groups.xml", "security/ir.model.access.csv", "views/config.xml"],
+    "data": [
+        "security/groups.xml",
+        "security/ir.model.access.csv",
+        "views/config.xml",
+        "views/technical.xml",
+    ],
 }

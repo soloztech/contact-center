@@ -75,6 +75,6 @@
         <field name="res_model">cc.waha.connection</field>
         <field name="view_mode">tree,form</field>
     </record>
-    <menuitem id="menu_servers" action="servers" groups="group_waha" parent="contact_center.admin_root"/>
-    <menuitem id="menu_connections" action="connections" groups="group_waha" parent="contact_center.admin_root"/>
+    <menuitem id="menu_servers" sequence="50" action="servers" groups="group_waha" parent="contact_center.admin_root"/>
+    <menuitem id="menu_connections" sequence="40" action="connections" groups="group_waha" parent="contact_center.admin_root"/>
 </odoo>

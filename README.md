@@ -13,11 +13,38 @@ O projeto não depende do repositório anterior em tempo de execução.
 | `contact_center_waha_manager` | Extensão opcional: provisionamento de sessão, pareamento delegado e verificação do titular. |
 | `contact_center_debug` | Monitor opcional de webhooks para desenvolvimento. Requer o conector WAHA, não o gestor. Desativado por conexão inicialmente. |
 
+## Navegação e permissões
+
+O seletor do Odoo mostra um aplicativo **Contact Center**. O núcleo fornece
+a raiz, sem ação fixa. Cada addon acrescenta somente os menus que oferece:
+
+- **Atendimento** abre a caixa do operador e é a entrada padrão com a interface instalada.
+- **Parear WhatsApp** vem do gestor opcional. O acesso ao menu não delega
+  pareamento: a conexão ainda precisa estar autorizada para o operador.
+- **Configuração** reúne caixas, marcadores e conflitos de endereço; com o
+  perfil WAHA também há conexões e servidores.
+- **Técnico** exige Administração / Definições (`base.group_system`). O modo
+  desenvolvedor sozinho não é uma permissão. O monitor de webhooks e suas
+  consultas filtradas exigem também o módulo e os direitos de diagnóstico.
+
+**Registros da Central** e **WhatsApp** dão acesso a consultas técnicas dos
+dados já existentes; as restrições de empresa e caixa continuam valendo.
+**Mensagens do Odoo** reutiliza as telas nativas e as permissões próprias
+delas. São dados do Odoo, não somente conversas da Central. O addon de
+interface inclui a dependência nativa `rating` para o atalho Avaliações;
+o núcleo continua dependendo apenas de Mail. Nenhum pedido de avaliação
+é enviado por esta configuração.
+
+**Atualização para 1.5.0:** atualizar juntos os módulos instalados da
+família, inclusive o gestor e o diagnóstico se presentes. Não instalar
+os opcionais só para obter os menus. Os IDs de atendimento, configuração,
+pareamento e webhooks existentes são preservados.
+
 ## Experimentar em uma base isolada
 
 Inclua a raiz no `addons_path` e instale `contact_center_ui`. Sem conector o painel
 **simula** respostas. Atribua **Contact Center / Configuration** ao configurador e
-**Contact Center / Agent** aos operadores. Em **Configuração de atendimento** crie
+**Contact Center / Agent** aos operadores. Em **Contact Center → Configuração** crie
 uma caixa, atribua usuários da mesma empresa e crie marcadores. No shell da base
 de laboratório, com o ID da caixa criada:
 
@@ -99,8 +126,7 @@ canais nem redirecionamento automático de uma intenção a outro endereço.
 
 Em conflito, a rota responde 409 e registra os identificadores em disputa sem
 o conteúdo da mensagem. A saída é bloqueada, inclusive para reservas pendentes.
-Quem ainda tem acesso pode ler e registrar notas. Em **Configuração de
-atendimento → Conflitos de endereço**, o usuário com **Configuration** e **Agent**
+Quem ainda tem acesso pode ler e registrar notas. Em **Contact Center → Configuração → Conflitos de endereço**, o usuário com **Configuration** e **Agent**
 da caixa pode conferir os vínculos e confirmar a manutenção dos destinos separados.
 A decisão registra data e revisor, não reaplica eventos nem dispara um envio.
 Quando os vínculos anteriores não forem confiáveis, mantenha o bloqueio; ainda
@@ -151,7 +177,7 @@ Não ligar a uma conta operacional sem validar o tratamento de dados e retençã
 
 ### Grupos por caixa
 
-Em **Configuração de atendimento → Conexões WAHA**, abra a conexão e clique
+Em **Contact Center → Configuração → Conexões WAHA**, abra a conexão e clique
 em **Grupos do WhatsApp**. É preciso administrar WAHA e ser atendente ativo
 da caixa na empresa atual. **Configurados** usa apenas o Odoo.
 **Buscar na WAHA** verifica o titular e consulta uma página de até 100 grupos
@@ -185,7 +211,7 @@ durante a atualização.
 Em uma base de homologação com a revisão anterior desta reescrita, atualize os
 addons com `-u contact_center,contact_center_waha` antes de abrir o assistente.
 
-Em **Configuração de atendimento → Conexões WAHA**, abra a conexão e clique em
+Em **Contact Center → Configuração → Conexões WAHA**, abra a conexão e clique em
 **Conferir intervalo**. Requer **WAHA configuration** e operador ativo na caixa
 da empresa atual. A conexão precisa receber eventos, com origem HTTPS e credencial
 de leitura da sessão configuradas; não precisa de permissão de envio ou do gestor.
@@ -324,8 +350,8 @@ transação de negócio aberta. Não há reenvio automático nem dependência da
 Instale `contact_center_debug` apenas em ambiente de desenvolvimento. Os módulos
 de atendimento não dependem dele. Conceda **Contact Center / Webhook Debug**
 somente ao administrador de sistema que também configure a WAHA e seja agente
-das caixas autorizadas. Em **Configuração de atendimento → Conexões WAHA**,
-escolha um nível por conexão. Veja **Webhooks · Diagnóstico** na mesma aplicação.
+das caixas autorizadas. Em **Contact Center → Configuração → Conexões WAHA**,
+escolha um nível por conexão. Veja **Contact Center → Técnico → Webhooks · Diagnóstico**.
 
 | Nível | O que fica no Odoo |
 |---|---|
@@ -375,7 +401,7 @@ Em base descartável, com agendamentos e comunicações externas isolados:
 ```sh
 odoo-bin -d cc_test -i account,contact_center_ui,contact_center_waha \
   --without-demo=all --max-cron-threads=0 --stop-after-init --test-enable \
-  --test-tags /contact_center,/contact_center_waha
+  --test-tags /contact_center,/contact_center_ui,/contact_center_waha
 ```
 
 Para incluir a gestão opcional, adicione `contact_center_waha_manager` à lista

@@ -26,9 +26,13 @@
         <field name="res_model">cc.label</field>
         <field name="view_mode">tree,form</field>
     </record>
-    <menuitem id="admin_root" name="Configuração de atendimento" sequence="49" groups="group_manager"/>
-    <menuitem id="menu_boxes" action="boxes" parent="admin_root"/>
-    <menuitem id="menu_labels" action="labels" parent="admin_root"/>
+    <!-- One actionless root: optional modules contribute their own entries. -->
+    <menuitem id="menu_root" name="Contact Center" sequence="45"/>
+    <menuitem id="admin_root" name="Configuração" parent="menu_root" sequence="80" groups="group_manager"/>
+    <menuitem id="menu_technical" name="Técnico" parent="menu_root" sequence="90" groups="base.group_system"/>
+    <menuitem id="menu_records" name="Registros da Central" parent="menu_technical" sequence="20" groups="base.group_system"/>
+    <menuitem id="menu_boxes" sequence="10" action="boxes" parent="admin_root"/>
+    <menuitem id="menu_labels" sequence="20" action="labels" parent="admin_root"/>
     <record id="review_form" model="ir.ui.view">
         <field name="name">cc.address.review.form</field>
         <field name="model">cc.address.review</field>
@@ -60,5 +64,5 @@
         <field name="res_model">cc.address.review</field>
         <field name="view_mode">tree,form</field>
     </record>
-    <menuitem id="menu_reviews" action="reviews" parent="admin_root"/>
+    <menuitem id="menu_reviews" sequence="30" action="reviews" parent="admin_root"/>
 </odoo>

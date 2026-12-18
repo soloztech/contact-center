@@ -130,5 +130,34 @@
         <field name="search_view_id" ref="events_search"/>
         <field name="help" type="html"><p>Nenhum evento nesta seleção. Confira o acesso à caixa e o nível de diagnóstico em Conexões WAHA. Retenção: 30 dias.</p></field>
     </record>
-    <menuitem id="menu_events" name="Webhooks · Diagnóstico" parent="contact_center.admin_root" action="events" groups="group_debug" sequence="95"/>
+    <menuitem id="menu_events" name="Webhooks · Diagnóstico" parent="contact_center.menu_technical" action="events" groups="group_debug" sequence="5"/>
+
+    <!-- The monitor remains the sole owner of the capture and its access rules. -->
+    <record id="events_inbound" model="ir.actions.act_window">
+        <field name="name">Eventos recebidos</field>
+        <field name="res_model">cc.debug.event</field>
+        <field name="view_mode">tree,form</field>
+        <field name="domain">[('direction','=','in')]</field>
+        <field name="search_view_id" ref="events_search"/>
+    </record>
+    <menuitem id="menu_events_inbound" action="events_inbound" groups="group_debug"
+              parent="contact_center.menu_records" sequence="5"/>
+    <record id="events_media" model="ir.actions.act_window">
+        <field name="name">Eventos de mídia</field>
+        <field name="res_model">cc.debug.event</field>
+        <field name="view_mode">tree,form</field>
+        <field name="domain">[('media','=',True)]</field>
+        <field name="search_view_id" ref="events_search"/>
+    </record>
+    <menuitem id="menu_events_media" action="events_media" groups="group_debug"
+              parent="contact_center_waha.menu_tech_waha" sequence="50"/>
+    <record id="events_receipts" model="ir.actions.act_window">
+        <field name="name">Recibos de entrega</field>
+        <field name="res_model">cc.debug.event</field>
+        <field name="view_mode">tree,form</field>
+        <field name="domain">[('event','=','message.ack')]</field>
+        <field name="search_view_id" ref="events_search"/>
+    </record>
+    <menuitem id="menu_events_receipts" action="events_receipts" groups="group_debug"
+              parent="contact_center_waha.menu_tech_waha" sequence="60"/>
 </odoo>

@@ -149,6 +149,31 @@ class TestGroups(TransactionCase):
         self.admin.set_group_mode(GROUP, mode, 0)
         self.calls.clear()
 
+    def test_technical_lists_require_admin_and_membership(self):
+        self.permit()
+        self.process(self.event())
+        self.process(self.update("later"))
+        for name in ("delta", "groups", "speakers", "pending", "outbox"):
+            action = self.env.ref("contact_center_waha.action_tech_" + name)
+            with self.assertRaises(AccessError):
+                action.with_user(self.manager).run()
+        self.manager.sudo().write({"groups_id": [(4, self.env.ref("base.group_system").id)]})
+        scopes = []
+        for model, domain in [
+            ("cc.waha.group", [("connection_id", "=", self.conn.id)]),
+            ("cc.waha.speaker", [("group_id.connection_id", "=", self.conn.id)]),
+            ("cc.waha.delta", [("connection_id", "=", self.conn.id)]),
+        ]:
+            record = self.env[model].with_user(self.manager).search(domain, limit=1)
+            self.assertTrue(record.read(["create_date"]))
+            with self.assertRaises(AccessError):
+                record.unlink()
+            scopes.append(record)
+        self.box.write({"user_ids": [(3, self.manager.id)]})
+        for record in scopes:
+            with self.assertRaises(AccessError):
+                record.read(["create_date"])
+
     def test_group_is_not_a_partner(self):
         self.permit()
         ch = self.process(self.event()).cc_channel_id

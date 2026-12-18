@@ -5,3 +5,6 @@ delta_private,Only the signed webhook may process early updates,model_cc_waha_de
 access_recovery,WAHA recovery,model_cc_waha_recovery,group_waha,1,1,1,0
 group_private,Only via group policy actions,model_cc_waha_group,group_waha,0,0,0,0
 speaker_private,Observed authors internal,model_cc_waha_speaker,group_waha,0,0,0,0
+tech_delta,WAHA delta diagnostics,model_cc_waha_delta,base.group_system,1,0,0,0
+tech_group,WAHA group diagnostics,model_cc_waha_group,base.group_system,1,0,0,0
+tech_speaker,WAHA speaker diagnostics,model_cc_waha_speaker,base.group_system,1,0,0,0

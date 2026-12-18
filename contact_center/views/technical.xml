@@ -1,0 +1,131 @@
+<odoo>
+    <record id="view_tech_channels" model="ir.ui.view">
+        <field name="name">Conversas</field>
+        <field name="model">mail.channel</field>
+        <field name="priority">99</field>
+        <field name="groups_id" eval="[(4, ref('base.group_system'))]"/>
+        <field name="arch" type="xml">
+            <tree create="0" edit="0" delete="0" default_order="id desc">
+                <field name="id" string="ID"/>
+                <field name="cc_box_id" string="Caixa"/>
+                <field name="name" string="Conversa"/>
+                <field name="cc_is_group" string="Grupo"/>
+                <field name="cc_episode_id" string="Episódio"/>
+                <field name="cc_due" string="Sem resposta"/>
+                <field name="cc_latest_at" string="Última mensagem"/>
+            </tree>
+        </field>
+    </record>
+    <record id="action_tech_channels" model="ir.actions.server">
+        <field name="name">Conversas</field>
+        <field name="model_id" ref="contact_center.model_cc_inbox"/>
+        <field name="groups_id" eval="[(4, ref('base.group_system'))]"/>
+        <field name="state">code</field>
+        <field name="code">action = model._technical_list('contact_center.view_tech_channels', [('cc_box_id','!=',False)])</field>
+    </record>
+    <menuitem id="menu_tech_channels" name="Conversas" parent="menu_records" action="action_tech_channels"
+              groups="base.group_system" sequence="10"/>
+
+    <record id="view_tech_episodes" model="ir.ui.view">
+        <field name="name">Episódios de atendimento</field>
+        <field name="model">cc.episode</field>
+        <field name="priority">99</field>
+        <field name="groups_id" eval="[(4, ref('base.group_system'))]"/>
+        <field name="arch" type="xml">
+            <tree create="0" edit="0" delete="0" default_order="id desc">
+                <field name="id" string="ID"/>
+                <field name="channel_id" string="Conversa"/>
+                <field name="opened_at" string="Abertura"/>
+                <field name="closed_at" string="Encerramento"/>
+                <field name="last_agent_id" string="Último atendente"/>
+                <field name="preferred_id" string="Preferência"/>
+            </tree>
+        </field>
+    </record>
+    <record id="action_tech_episodes" model="ir.actions.server">
+        <field name="name">Episódios de atendimento</field>
+        <field name="model_id" ref="contact_center.model_cc_inbox"/>
+        <field name="groups_id" eval="[(4, ref('base.group_system'))]"/>
+        <field name="state">code</field>
+        <field name="code">action = model._technical_list('contact_center.view_tech_episodes')</field>
+    </record>
+    <menuitem id="menu_tech_episodes" name="Episódios de atendimento" parent="menu_records" action="action_tech_episodes"
+              groups="base.group_system" sequence="20"/>
+
+    <record id="view_tech_identities" model="ir.ui.view">
+        <field name="name">Identidades remotas</field>
+        <field name="model">cc.alias</field>
+        <field name="priority">99</field>
+        <field name="groups_id" eval="[(4, ref('base.group_system'))]"/>
+        <field name="arch" type="xml">
+            <tree create="0" edit="0" delete="0" default_order="id desc">
+                <field name="id" string="ID"/>
+                <field name="box_id" string="Caixa"/>
+                <field name="channel_id" string="Conversa"/>
+                <field name="key" string="Identificador com escopo"/>
+                <field name="create_date" string="Registro"/>
+            </tree>
+        </field>
+    </record>
+    <record id="action_tech_identities" model="ir.actions.server">
+        <field name="name">Identidades remotas</field>
+        <field name="model_id" ref="contact_center.model_cc_inbox"/>
+        <field name="groups_id" eval="[(4, ref('base.group_system'))]"/>
+        <field name="state">code</field>
+        <field name="code">action = model._technical_list('contact_center.view_tech_identities')</field>
+    </record>
+    <menuitem id="menu_tech_identities" name="Identidades remotas" parent="menu_records" action="action_tech_identities"
+              groups="base.group_system" sequence="30"/>
+
+    <record id="view_tech_incoming" model="ir.ui.view">
+        <field name="name">Mensagens recebidas</field>
+        <field name="model">mail.message</field>
+        <field name="priority">99</field>
+        <field name="groups_id" eval="[(4, ref('base.group_system'))]"/>
+        <field name="arch" type="xml">
+            <tree create="0" edit="0" delete="0" default_order="id desc">
+                <field name="id" string="ID"/>
+                <field name="date" string="Data"/>
+                <field name="cc_channel_id" string="Conversa"/>
+                <field name="author_guest_id" string="Visitante"/>
+                <field name="cc_external_id" string="ID externo"/>
+                <field name="cc_revoked" string="Revogada"/>
+            </tree>
+        </field>
+    </record>
+    <record id="action_tech_incoming" model="ir.actions.server">
+        <field name="name">Mensagens recebidas</field>
+        <field name="model_id" ref="contact_center.model_cc_inbox"/>
+        <field name="groups_id" eval="[(4, ref('base.group_system'))]"/>
+        <field name="state">code</field>
+        <field name="code">action = model._technical_list('contact_center.view_tech_incoming', [('cc_channel_id','!=',False),('cc_direction','=','in')])</field>
+    </record>
+    <menuitem id="menu_tech_incoming" name="Mensagens recebidas" parent="menu_records" action="action_tech_incoming"
+              groups="base.group_system" sequence="40"/>
+
+    <record id="view_tech_notes" model="ir.ui.view">
+        <field name="name">Notas internas</field>
+        <field name="model">mail.message</field>
+        <field name="priority">99</field>
+        <field name="groups_id" eval="[(4, ref('base.group_system'))]"/>
+        <field name="arch" type="xml">
+            <tree create="0" edit="0" delete="0" default_order="id desc">
+                <field name="id" string="ID"/>
+                <field name="date" string="Data"/>
+                <field name="cc_channel_id" string="Conversa"/>
+                <field name="cc_episode_id" string="Episódio"/>
+                <field name="author_id" string="Autor"/>
+                <field name="body" string="Nota" widget="html"/>
+            </tree>
+        </field>
+    </record>
+    <record id="action_tech_notes" model="ir.actions.server">
+        <field name="name">Notas internas</field>
+        <field name="model_id" ref="contact_center.model_cc_inbox"/>
+        <field name="groups_id" eval="[(4, ref('base.group_system'))]"/>
+        <field name="state">code</field>
+        <field name="code">action = model._technical_list('contact_center.view_tech_notes', [('cc_channel_id','!=',False),('cc_direction','=','note')])</field>
+    </record>
+    <menuitem id="menu_tech_notes" name="Notas internas" parent="menu_records" action="action_tech_notes"
+              groups="base.group_system" sequence="60"/>
+</odoo>

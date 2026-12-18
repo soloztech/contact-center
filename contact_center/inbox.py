@@ -65,6 +65,20 @@ class Inbox(models.Model):
         for partner in team.partner_id:
             self.env["bus.bus"].sudo()._sendone(partner, "cc.refresh", {})
 
+    def _technical_list(self, view_ref, domain=None):
+        """Read-only technical shortcuts. Never elevate the underlying records."""
+        if not self.env.user.has_group("base.group_system"):
+            raise AccessError(_("Administrator access required."))
+        view = self.env.ref(view_ref)
+        return {
+            "type": "ir.actions.act_window",
+            "name": view.name,
+            "res_model": view.model,
+            "views": [(view.id, view.type)],
+            "domain": domain or [],
+            "context": {"active_test": False, "create": False, "edit": False, "delete": False},
+        }
+
     def _authorized(self):
         if not self.env.user.has_group("contact_center.group_agent"):
             raise AccessError(_("Agent access required."))
