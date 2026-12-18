@@ -7,11 +7,13 @@ from unittest.mock import patch
 
 from odoo import fields
 from odoo.exceptions import AccessError, UserError, ValidationError
+from odoo.tests import tagged
 from odoo.tests.common import TransactionCase, new_test_user
 
 from ..gows import history_text
 
 
+@tagged("post_install", "-at_install")
 class TestWaha(TransactionCase):
     @classmethod
     def setUpClass(cls):
@@ -268,6 +270,49 @@ class TestWaha(TransactionCase):
             event["event"] = "message.edited"
             payload.update(body=text, editedMessageId=ref)
         return event
+
+    def test_temporary_direct_text_not_retained(self):
+        for flag in ("IsEphemeral", "IsViewOnce", "IsViewOnceV2", "IsViewOnceV2Extension"):
+            ev = self.event(flag)
+            ev["payload"]["_data"][flag] = True
+            self.assertFalse(self.process(ev))
+        for ev in (self.event(), self.update("X", text="Temporary")):
+            ev["payload"]["_data"]["Message"] = {
+                "extendedTextMessage": {"contextInfo": {"expiration": 120}}
+            }
+            self.assertFalse(self.process(ev))
+        self.assertFalse(self.box.with_user(self.agent).get_panel()["conversations"])
+        self.assertFalse(
+            self.env["cc.waha.delta"].sudo().search_count([("connection_id", "=", self.route.id)])
+        )
+
+    def test_check_after_failure_is_also_local(self):
+        self.route.allow_send = True
+        ch = self.process(self.event()).cc_channel_id
+        msg = self._intent(ch)
+        self._reserve(msg, "X_1")
+        self.process(self.ack(ack=-1))
+        self.assertEqual(msg.cc_state, "failed")
+        with patch.object(type(msg), "_after_commit") as callback:
+            self.box.with_user(self.agent).perform(ch.id, "check", msg.id)
+            callback.assert_not_called()
+
+    def test_revoked_quote_cancels_only_unreserved_reply(self):
+        self.route.allow_send = True
+        quote = self.process(self.event("quoted"))
+        ch = quote.cc_channel_id
+        agent = self.box.with_user(self.agent)
+        agent.perform(ch.id, "join")
+        for key in ("a", "b"):
+            agent.perform(ch.id, "send", {"text": "Reply", "key": key * 32, "reply_to": quote.id})
+            if key == "a":
+                reserved = ch.cc_latest_id
+                self._reserve(reserved, "reserved")
+        pending = ch.cc_latest_id
+        self.process(self.update("quoted"))
+        self.assertEqual(reserved.cc_state, "uncertain")
+        self.assertEqual(pending.cc_state, "failed")
+        self.assertFalse(self._reserve(pending, "stop"))
 
     def test_ack_batch_and_lid(self):
         msg = self.process(self.event("X_1", out=True))

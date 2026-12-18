@@ -6,9 +6,11 @@ from unittest.mock import patch
 from odoo.addons.contact_center_waha.gows import EVENTS
 from odoo.addons.contact_center_waha.transport import Client, Missing, Unconfirmed
 from odoo.exceptions import AccessError, UserError
+from odoo.tests import tagged
 from odoo.tests.common import TransactionCase, new_test_user
 
 
+@tagged("post_install", "-at_install")
 class TestPairing(TransactionCase):
     @classmethod
     def setUpClass(cls):
@@ -148,6 +150,13 @@ class TestPairing(TransactionCase):
         self.assertFalse(self.box.with_user(self.op).pair_options())
         with self.assertRaises(UserError):
             self.conn.action_start_pairing()
+
+    def test_no_activation_if_signing_removed(self):
+        self.conn.action_provision()
+        self.remote["config"]["webhooks"][0].pop("hmac")
+        with self.assertRaises(UserError):
+            self.conn.action_verify_account()
+        self.assertFalse(self.conn.enabled)
 
     def test_webhook_change_rejected(self):
         self.conn.action_provision()

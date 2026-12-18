@@ -4,11 +4,13 @@ from datetime import datetime, timedelta
 from unittest.mock import patch
 
 from odoo.exceptions import AccessError, UserError
+from odoo.tests import tagged
 from odoo.tests.common import TransactionCase, new_test_user
 
 from ..transport import Client, Unconfirmed
 
 
+@tagged("post_install", "-at_install")
 class TestRecovery(TransactionCase):
     @classmethod
     def setUpClass(cls):

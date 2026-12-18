@@ -11,6 +11,7 @@ from .gows import group_key, peer_prefix
 from .transport import Unconfirmed
 
 _logger = logging.getLogger(__name__)
+FINAL_STATES = ("delivered", "read", "played", "failed")
 
 
 class Inbox(models.Model):
@@ -143,9 +144,7 @@ class Inbox(models.Model):
             raise UserError(
                 _("Número não confirmado. Confira o DDI, o DDD, o número e a permissão da caixa.")
             ) from None
-        # Lock only after the read-only HTTP calls. A concurrent route change
-        # invalidates this snapshot before we can join or create anything.
-        self.env.cr.execute("SELECT id FROM cc_waha_connection WHERE id=%s FOR UPDATE", [conn.id])
+        conn._check_lookup_access()
         keys = {peer_prefix(conn.owner) + key for key in addresses}
         if conn._disputed(keys):
             return {"blocked": True}
@@ -246,7 +245,7 @@ class Inbox(models.Model):
             raise AccessError(_("This operation is not available."))
         # A receipt can reach the server between rendering the button and clicking it.
         # Return to the normal local reload without scheduling a provider request.
-        if check and msg.cc_state in ("delivered", "read", "played"):
+        if check and msg.cc_state in FINAL_STATES:
             return
         msg._after_commit(check=check)
 
@@ -399,7 +398,7 @@ class Message(models.Model):
                 self.cc_external_id
                 and (
                     self.cc_state in ("accepted", "uncertain", "unknown", "sent")
-                    or (refresh and self.cc_state in ("delivered", "read", "played"))
+                    or (refresh and self.cc_state in FINAL_STATES)
                 )
             )
         return (
@@ -444,6 +443,8 @@ class Message(models.Model):
                 if kind == "group":
                     participant = parent._group_quote()
                     if not participant:
+                        self.write({"cc_state": "failed"})
+                        self.cc_channel_id.cc_box_id._notify_agents()
                         return
                     payload["reply_to"] += "_" + participant
             payload.update(text=self._plain(), linkPreview=False)

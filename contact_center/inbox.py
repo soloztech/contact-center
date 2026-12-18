@@ -149,7 +149,7 @@ class Inbox(models.Model):
         guest = (
             self.env["mail.guest"]
             if group
-            else self.env["mail.guest"].create({"name": name or _("Visitor")})
+            else self.env["mail.guest"].create({"name": name or _("Visitor"), "cc_box_id": self.id})
         )
         ch = Channel.create(
             {
@@ -312,11 +312,17 @@ class Inbox(models.Model):
             .browse(list({u.id for group in pool.values() for u in group}))
         )
         labels = self.env["cc.label"].search([("company_id", "=", self.env.company.id)])
-        channels = self.env[CHANNEL].search(
-            [("cc_box_id", "in", boxes.ids), ("active", "in", [True, False])],
-            order="cc_latest_at desc,id desc",
-            limit=500,
+        # PostgreSQL DESC puts NULL first. Imported/empty conversations may
+        # fill spare slots but must not evict the latest live conversations.
+        domain = [("cc_box_id", "in", boxes.ids), ("active", "in", [True, False])]
+        Channel = self.env[CHANNEL]
+        channels = Channel.search(
+            domain + [("cc_latest_at", "!=", False)], order="cc_latest_at desc,id desc", limit=500
         )
+        if len(channels) < 500:
+            channels |= Channel.search(
+                domain + [("cc_latest_at", "=", False)], order="id desc", limit=500 - len(channels)
+            )
         if focus_id and len(channels) == 500 and int(focus_id) not in channels.ids:
             # A contact opened by number can be older than the visible window.
             channels = self._checked(focus_id) | channels[:499]
@@ -349,6 +355,7 @@ class Inbox(models.Model):
                     archived=bool(pref and pref.archived),
                     due=ch.cc_due,
                     unread=bool(latest and (not pref or pref.read_through < latest.id)),
+                    latest_id=latest.id or 0,
                     preview=html2plaintext(latest.body or "")[:130] if latest else "",
                     date=fields.Datetime.to_string(latest.date or ch.create_date),
                 )
@@ -365,7 +372,7 @@ class Inbox(models.Model):
         )
 
     @api.model
-    def get_messages(self, channel_id, before=False):
+    def get_messages(self, channel_id, before=False, limit=50):
         ch = self._checked(channel_id)
         domain = [("cc_channel_id", "=", ch.id)]
         if before:
@@ -381,7 +388,9 @@ class Inbox(models.Model):
                     ("id", "<", cursor.id),
                 ]
             )
-        msgs = self.env["mail.message"].search(domain, order="date desc,id desc", limit=50)
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValidationError(_("Invalid history window."))
+        msgs = self.env["mail.message"].search(domain, order="date desc,id desc", limit=limit)
         return [
             dict(
                 id=m.id,
@@ -414,10 +423,17 @@ class Inbox(models.Model):
         uid = self.env.uid
         if uid not in allowed.ids:
             raise AccessError(_("Not an agent of this inbox."))
+        if action == "read" and value is not False and value != (ch.cc_latest_id.id or 0):
+            raise UserError(
+                _("Chegou uma nova mensagem. Confira a conversa antes de marcar como lida.")
+            )
         if action in ("read", "unread", "archive", "unarchive"):
             Pref = self.env["cc.preference"].sudo()
             pref = Pref.search([("user_id", "=", uid), ("channel_id", "=", ch.id)], limit=1)
             if not pref:
+                # Concurrent first use in two tabs: serialize before the unique
+                # insert so Odoo can retry with a fresh snapshot.
+                ch._cc_lock(change=True)
                 pref = Pref.create({"user_id": uid, "channel_id": ch.id})
             if action in ("read", "unread"):
                 pref.read_through = (ch.cc_latest_id.id or 0) if action == "read" else 0
@@ -453,6 +469,10 @@ class Inbox(models.Model):
         if action in ("transfer", "leave"):
             ch._cc_leave(uid)
         elif action == "resolve":
+            if value is not False and value != (ch.cc_latest_id.id or 0):
+                raise UserError(
+                    _("Chegou uma nova mensagem. Confira a conversa antes de resolver.")
+                )
             ep.sudo().closed_at = fields.Datetime.now()
             # Release the partial unique index before a same-transaction reopen.
             ep.sudo().flush_recordset(["closed_at"])

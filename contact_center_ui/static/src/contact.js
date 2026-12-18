@@ -137,9 +137,11 @@ class ContactDialog extends Component {
         s.busy = true;
         const id = this.props.channelId;
         try {
+            const selected = s.target === s.anchor?.id ? s.anchor : s.other;
             await this.orm.call("cc.inbox", "set_contact", [
                 id, s.data.current?.id || false, s.removing ? false : s.target,
                 this.pairing ? this.person.id : false, this.pairing ? this.company.id : false,
+                !s.removing && selected && !selected.company ? selected.parent_id || false : null,
             ]);
         } catch (error) {
             s.error = error.data?.message || _t("O vínculo não foi confirmado. Volte e confira os cadastros.");

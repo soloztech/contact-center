@@ -1,10 +1,12 @@
 # License AGPL-3.0-or-later
 from odoo.exceptions import AccessError, UserError, ValidationError
+from odoo.tests import tagged
 from odoo.tests.common import TransactionCase, new_test_user
 
 from ..inbox import CHANNEL
 
 
+@tagged("post_install", "-at_install")
 class TestInbox(TransactionCase):
     @classmethod
     def setUpClass(cls):
@@ -260,12 +262,39 @@ class TestInbox(TransactionCase):
             with self.assertRaises(AccessError):
                 record.with_user(user).read([field])
 
+    def test_guest_hidden_outside_inbox(self):
+        guest = self.ch.cc_guest_id
+        normal = self.env["mail.guest"].sudo().create({"name": "Not a CC guest"})
+        self.assertTrue(normal.with_user(self.outside).read(["name"]))
+        self.assertTrue(guest.with_user(self.a).read(["name"]))
+        with self.assertRaises(AccessError):
+            guest.with_user(self.outside).read(["name"])
+        self.box.write({"user_ids": [(3, self.a.id)]})
+        self.assertFalse(self.env["mail.guest"].with_user(self.a).search([("id", "=", guest.id)]))
+
+    def test_live_before_empty_and_stale_decisions(self):
+        self.act(self.a, "join")
+        panel = self.box.with_user(self.a)
+        empty = self.box._new_channel("Empty", {"demo:empty"})
+        rows = panel.get_panel()["conversations"]
+        self.assertEqual([r["id"] for r in rows], [self.ch.id, empty.id])
+        shown = rows[0]["latest_id"]
+        self.box._receive("visitor", "Visitor", "New", "latest")
+        for action in ("read", "resolve"):
+            with self.assertRaises(UserError):
+                self.act(self.a, action, shown)
+        self.assertEqual(self.ch.cc_episode_id, self.episode)
+        self.assertTrue(panel.get_panel()["conversations"][0]["unread"])
+
     def test_history_pagination(self):
         for i in range(50):
             self.box._receive("visitor", "", "Next", "page-%s" % i)
         inbox = self.box.with_user(self.a)
         last = inbox.get_messages(self.ch.id)
         self.assertEqual(len(last), 50)
+        self.assertEqual(len(inbox.get_messages(self.ch.id, limit=100)), 51)
+        with self.assertRaises(ValidationError):
+            inbox.get_messages(self.ch.id, limit=501)
         self.assertEqual(
             [m["id"] for m in inbox.get_messages(self.ch.id, last[0]["id"])], [self.first.id]
         )

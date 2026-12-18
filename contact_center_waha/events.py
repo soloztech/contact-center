@@ -89,6 +89,7 @@ class Event(models.Model):
         candidates = self.env["mail.message"].search(
             [
                 ("cc_waha_id", "=", self.id),
+                ("cc_channel_id.cc_is_group", "=", False),
                 ("cc_direction", "=", "out"),
                 ("cc_external_id", "=", ref),
                 ("cc_sender_id", "!=", False),
@@ -339,6 +340,17 @@ class Event(models.Model):
         if change:
             msg.write(change)
             if revoked:
+                # A local reply not yet reserved can no longer quote this message.
+                # Never cancel an attempt that may already have reached the provider.
+                self.env["mail.message"].search(
+                    [
+                        ("cc_channel_id", "=", msg.cc_channel_id.id),
+                        ("cc_quote_id", "=", msg.id),
+                        ("cc_sender_id", "!=", False),
+                        ("cc_state", "=", "pending"),
+                        ("cc_external_id", "=", False),
+                    ]
+                ).write({"cc_state": "failed"})
                 msg._cc_reassess()
             self.box_id._notify_agents()
         if state and not revoked:

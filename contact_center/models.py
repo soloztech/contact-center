@@ -6,6 +6,13 @@ from odoo.exceptions import AccessError
 from .inbox import ANSWERS, CHANNEL, MEMBER
 
 
+class Guest(models.Model):
+    _inherit = "mail.guest"
+
+    # A CC visitor is not a channel member. Scope the name even outside the inbox.
+    cc_box_id = fields.Many2one("cc.inbox", copy=False, index="btree_not_null", ondelete="restrict")
+
+
 class Episode(models.Model):
     _name = "cc.episode"
     _description = "Contact Center interaction"
@@ -256,7 +263,7 @@ class Membership(models.Model):
 class Message(models.Model):
     _inherit = "mail.message"
 
-    cc_channel_id = fields.Many2one(CHANNEL, index="btree_not_null", copy=False, ondelete="cascade")
+    cc_channel_id = fields.Many2one(CHANNEL, copy=False, ondelete="cascade")
     cc_episode_id = fields.Many2one("cc.episode", copy=False, ondelete="set null")
     cc_direction = fields.Selection(
         [("in", "Incoming"), ("out", "Outgoing"), ("note", "Note")], copy=False
@@ -299,6 +306,10 @@ class Message(models.Model):
 
     def init(self):
         super().init()
+        self.env.cr.execute(
+            "CREATE INDEX IF NOT EXISTS cc_history_page "
+            "ON mail_message(cc_channel_id,date DESC,id DESC) WHERE cc_channel_id IS NOT NULL"
+        )
         # Ordinary Odoo chatter must not inflate our deduplication index.
         self.env.cr.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS cc_transport_by_sender "

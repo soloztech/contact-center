@@ -55,11 +55,15 @@ class Inbox extends Component {
             drafts: {}, error: false, start: { box: "", phone: "", error: "" },
         });
         this.startDialog = useRef("startDialog");
-        const thread = useRef("thread");
+        const thread = this.thread = useRef("thread");
         useEffect(() => {
-            if (thread.el) {
-                thread.el.scrollTop = thread.el.scrollHeight - (this.historyHeight || 0);
-                this.historyHeight = 0;
+            const anchor = this.anchor;
+            this.anchor = null;
+            if (!thread.el) return;
+            if (anchor?.node.isConnected) {
+                thread.el.scrollTop += anchor.node.getBoundingClientRect().top - anchor.top;
+            } else {
+                thread.el.scrollTop = thread.el.scrollHeight;
             }
         }, () => [this.state.current, this.state.messages, this.state.screen]);
         // The bus carries a refresh hint only. The ORM rechecks access on every reload.
@@ -69,6 +73,7 @@ class Inbox extends Component {
             if (timer) return;
             timer = setTimeout(() => {
                 timer = null;
+                if (document.hidden) return;
                 if (this.state.busy || this.background) {
                     update();
                 } else {
@@ -274,26 +279,37 @@ class Inbox extends Component {
     }
 
     async perform(action, value = false) {
+        if (action === "resolve" || action === "read") {
+            value = this.state.current.latest_id;
+        }
         return this.refresh(this.state.current.id, action, value);
+    }
+
+    rememberPosition(loadingOlder = false) {
+        const el = this.thread.el;
+        if (!el || (!loadingOlder && el.scrollHeight - el.scrollTop - el.clientHeight < 20)) return;
+        const top = el.getBoundingClientRect().top;
+        for (const node of el.querySelectorAll(".cc_bubble")) {
+            const rect = node.getBoundingClientRect();
+            if (rect.bottom > top) {
+                this.anchor = { node, top: rect.top };
+                break;
+            }
+        }
     }
 
     async refresh(id = this.state.current && this.state.current.id, action = "", value = false, passive = false) {
         const s = this.state;
-        if (this.background) {
-            await this.background;
-            if (action && (!s.current || s.current.id !== id)) {
-                return;
-            }
-        }
-        if (s.busy) {
-            return;
-        }
-        s.busy = !passive;
-        if (action || !s.current || s.current.id !== id) {
-            s.picker = "";
-        }
-        s.error = false;
+        if (s.busy) return;
+        // Lock the draft before waiting for any passive reload in progress.
+        if (!passive) s.busy = true;
         try {
+            if (this.background) {
+                await this.background;
+                if (action && s.current?.id !== id) return;
+            }
+            if (action || s.current?.id !== id) s.picker = "";
+            s.error = false;
             if (action) {
                 await this.orm.call("cc.inbox", "perform", [id, action, value]);
                 if (action === "note" || action === "send") {
@@ -314,9 +330,27 @@ class Inbox extends Component {
                 s.screen = "list";
                 return;
             }
-            const messages = await this.orm.call("cc.inbox", "get_messages", [id]);
+            const same = s.current?.id === id;
+            const changed = same && row.latest_id !== s.current.latest_id;
+            if (changed || !row.member || row.resolved) s.picker = "";
+            // Re-read visible history, including edits and revocations. Do not
+            // retain old message bodies across an access check.
+            const keep = passive && same;
+            const el = this.thread.el;
+            const reading = el && el.scrollHeight - el.scrollTop - el.clientHeight >= 20;
+            const needed = keep ? s.messages.length + (changed && reading ? 1 : 0) : 50;
+            let messages = [];
+            let more;
+            do {
+                const size = Math.min(500, Math.max(50, needed - messages.length));
+                const page = await this.orm.call("cc.inbox", "get_messages",
+                    [id, messages[0]?.id || false, size]);
+                more = page.length === size;
+                messages = page.concat(messages);
+            } while (more && messages.length < needed);
+            if (keep) this.rememberPosition();
             s.messages = messages.map(msg => ({ ...msg, ...dateParts(msg.date) }));
-            s.hasOlder = messages.length === 50;
+            s.hasOlder = more;
             s.current = row;
             if (!passive) s.screen = "chat";
             if (action === "send" && row.mode === "live" && messages.at(-1)?.can_check) {
@@ -327,6 +361,12 @@ class Inbox extends Component {
                 s.drafts[id] = { body: "", mode, note: mode === "observe" || !!row.blocked, replyTo: false };
             }
         } catch (error) {
+            if (action && ["odoo.exceptions.UserError", "odoo.exceptions.ValidationError"].includes(error.data?.name)) {
+                s.picker = "";
+                this.notification.add(error.data.message || _t("Confira a operação."), { type: "warning" });
+                this.refreshSoon();
+                return;
+            }
             // On a transport interruption keep the operation key in memory. A draft
             // only becomes visible again after the panel revalidates participation.
             if (error.data) {
@@ -340,29 +380,29 @@ class Inbox extends Component {
             this.notification.add(_t("Não foi possível concluir. Atualize e confira o histórico antes de repetir."),
                 { type: "warning" });
         } finally {
-            s.busy = false;
+            if (!passive) s.busy = false;
         }
     }
 
-    async loadOlder(ev) {
-        const thread = ev.currentTarget.parentElement;
+    async loadOlder() {
+        const id = this.state.current?.id;
         const s = this.state;
         if (this.background) {
             await this.background;
         }
-        if (s.busy || !s.messages.length) {
+        if (s.busy || !s.messages.length || id !== s.current?.id) {
             return;
         }
         s.busy = true;
         try {
             const older = await this.orm.call("cc.inbox", "get_messages",
                 [s.current.id, s.messages[0].id]);
-            this.historyHeight = thread.scrollHeight;
+            this.rememberPosition(true);
             s.hasOlder = older.length === 50;
             s.messages = [...older.map(msg => ({ ...msg, ...dateParts(msg.date) })), ...s.messages];
         } catch {
             s.busy = false;
-            return this.refresh();
+            await this.refresh();
         } finally {
             s.busy = false;
         }

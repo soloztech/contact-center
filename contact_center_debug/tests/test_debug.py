@@ -7,12 +7,14 @@ from unittest.mock import patch
 
 from odoo import fields
 from odoo.exceptions import AccessError
+from odoo.tests import tagged
 from odoo.tests.common import TransactionCase, new_test_user
 
 from ..events import _store
 from ..waha import _clean, _details, _snapshot
 
 
+@tagged("post_install", "-at_install")
 class TestDebug(TransactionCase):
     @classmethod
     def setUpClass(cls):
@@ -111,6 +113,8 @@ class TestDebug(TransactionCase):
         for user in (self.agent, self.plain, self.outside):
             with self.assertRaises(AccessError), self.env.cr.savepoint():
                 self.route.with_user(user).write({"debug_level": "basic"})
+            with self.assertRaises(AccessError), self.env.cr.savepoint():
+                self.route.with_user(user).write({"debug_level": "off"})
         row = self.events.create(self.sample)
         self.assertTrue(row.with_user(self.admin).read(["event"]))
         for user in (self.agent, self.plain, self.outside):

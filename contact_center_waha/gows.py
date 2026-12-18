@@ -90,14 +90,16 @@ def _normalize(event, owner):
         or info["Chat"].endswith(("@broadcast", "@newsletter"))
     ):
         return None
-    if group and (
-        receipt
-        or any(
-            data["_data"].get(k)
-            for k in ("IsEphemeral", "IsViewOnce", "IsViewOnceV2", "IsViewOnceV2Extension")
-        )
-    ):
+    if group and receipt:
         return None
+    if action in ("message.any", "message.edited"):
+        raw = data["_data"]
+        extended = (raw.get("Message") or {}).get("extendedTextMessage") or {}
+        if (extended.get("contextInfo") or {}).get("expiration") or any(
+            raw.get(k)
+            for k in ("IsEphemeral", "IsViewOnce", "IsViewOnceV2", "IsViewOnceV2Extension")
+        ):
+            return None
     address = group_key if group else jid
     remote = address(info["Chat"])
     out = data["fromMe"]
@@ -159,8 +161,6 @@ def _normalize(event, owner):
         if len({k.split(":")[0] for k in actors}) != len(actors) or (not out and own & actors):
             return None
         message = data["_data"].get("Message") or {}
-        if ((message.get("extendedTextMessage") or {}).get("contextInfo") or {}).get("expiration"):
-            return None
         if not target and data.get("id"):
             # The native ID can itself contain underscores.
             serialized = str(out).lower() + "_" + info["Chat"] + "_" + ref + "_"
