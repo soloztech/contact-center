@@ -102,6 +102,15 @@ class TestWaha(TransactionCase):
             self.assertEqual(self.process(self.event()), msg)
             self.assertEqual(panel.get_panel()["conversations"][0]["destination"], before)
 
+    def test_provider_comes_from_server(self):
+        self.assertEqual(self.server.provider, "waha")
+        self.assertEqual(self.route.provider, self.server.provider)
+        with self.assertRaises(ValidationError):
+            self.server.write({"provider": "other"})
+        for menu, title in (("servers", "Servidores"), ("connections", "Conexões")):
+            self.assertEqual(self.env.ref("contact_center_waha.menu_" + menu).name, title)
+            self.assertEqual(self.env.ref("contact_center_waha." + menu).name, title)
+
     def test_alias_replay_and_own_echo(self):
         msg = self.process(self.event())
         self.assertEqual(self.process(self.event(peer="000123@lid", alt=None)), msg)

@@ -1,10 +1,43 @@
 <odoo>
+    <record id="server_list" model="ir.ui.view">
+        <field name="name">cc.waha.server.list</field>
+        <field name="model">cc.waha.server</field>
+        <field name="arch" type="xml">
+            <tree>
+                <field name="name" string="Servidor"/>
+                <field name="provider"/>
+                <field name="url" string="URL"/>
+                <field name="company_id" string="Empresa" groups="base.group_multi_company"/>
+            </tree>
+        </field>
+    </record>
+    <record id="conn_list" model="ir.ui.view">
+        <field name="name">cc.waha.connection.list</field>
+        <field name="model">cc.waha.connection</field>
+        <field name="arch" type="xml">
+            <tree>
+                <field name="box_id" string="Caixa"/>
+                <field name="provider"/>
+                <field name="server_id" string="Servidor"/>
+                <field name="session" string="Sessão"/>
+                <field name="enabled" string="Recepção"/>
+                <field name="allow_send" string="Envio"/>
+                <field name="company_id" string="Empresa" groups="base.group_multi_company"/>
+            </tree>
+        </field>
+    </record>
     <record id="server_form" model="ir.ui.view">
         <field name="name">cc.waha.server.form</field>
         <field name="model">cc.waha.server</field>
         <field name="arch" type="xml">
             <form><sheet>
-                <group><field name="name"/><field name="url"/><field name="company_id"/></group>
+                <group>
+                    <field name="id" invisible="1"/>
+                    <field name="name" string="Nome"/>
+                    <field name="provider" attrs="{'readonly':[('id','!=',False)]}"/>
+                    <field name="url" string="URL"/>
+                    <field name="company_id" string="Empresa"/>
+                </group>
             </sheet></form>
         </field>
     </record>
@@ -22,8 +55,9 @@
                     <field name="technical_author_id" placeholder="Sem atribuição"
                            domain="[('id','in',eligible_author_ids)]"
                            options="{'no_create': True, 'no_open': True}"/>
-                    <field name="server_id"/>
-                    <field name="session"/>
+                    <field name="server_id" string="Servidor" options="{'no_quick_create': True}"/>
+                    <field name="provider"/>
+                    <field name="session" string="Sessão"/>
                     <field name="owner" attrs="{'readonly':[('id','!=',False)]}"/>
                     <field name="webhook_path"/>
                     <field name="secret_ref"/>
@@ -66,15 +100,15 @@
         </field>
     </record>
     <record id="servers" model="ir.actions.act_window">
-        <field name="name">Servidores WAHA</field>
+        <field name="name">Servidores</field>
         <field name="res_model">cc.waha.server</field>
         <field name="view_mode">tree,form</field>
     </record>
     <record id="connections" model="ir.actions.act_window">
-        <field name="name">Conexões WAHA</field>
+        <field name="name">Conexões</field>
         <field name="res_model">cc.waha.connection</field>
         <field name="view_mode">tree,form</field>
     </record>
-    <menuitem id="menu_servers" sequence="50" action="servers" groups="group_waha" parent="contact_center.admin_root"/>
-    <menuitem id="menu_connections" sequence="40" action="connections" groups="group_waha" parent="contact_center.admin_root"/>
+    <menuitem id="menu_servers" name="Servidores" sequence="50" action="servers" groups="group_waha" parent="contact_center.admin_root"/>
+    <menuitem id="menu_connections" name="Conexões" sequence="40" action="connections" groups="group_waha" parent="contact_center.admin_root"/>
 </odoo>

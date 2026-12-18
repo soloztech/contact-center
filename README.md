@@ -22,7 +22,9 @@ a raiz, sem ação fixa. Cada addon acrescenta somente os menus que oferece:
 - **Parear WhatsApp** vem do gestor opcional. O acesso ao menu não delega
   pareamento: a conexão ainda precisa estar autorizada para o operador.
 - **Configuração** reúne caixas, marcadores e conflitos de endereço; com o
-  perfil WAHA também há conexões e servidores.
+  perfil do conector também há **Conexões** e **Servidores**. O provedor é
+  definido uma vez no servidor. A conexão herda o provedor, sem duplicá-lo.
+  Hoje apenas WAHA está disponível. Pareamento e grupos continuam no conector.
 - **Técnico** exige Administração / Definições (`base.group_system`). O modo
   desenvolvedor sozinho não é uma permissão. O monitor de webhooks e suas
   consultas filtradas exigem também o módulo e os direitos de diagnóstico.
@@ -177,7 +179,7 @@ Não ligar a uma conta operacional sem validar o tratamento de dados e retençã
 
 ### Grupos por caixa
 
-Em **Contact Center → Configuração → Conexões WAHA**, abra a conexão e clique
+Em **Contact Center → Configuração → Conexões**, abra a conexão e clique
 em **Grupos do WhatsApp**. É preciso administrar WAHA e ser atendente ativo
 da caixa na empresa atual. **Configurados** usa apenas o Odoo.
 **Buscar na WAHA** verifica o titular e consulta uma página de até 100 grupos
@@ -211,7 +213,7 @@ durante a atualização.
 Em uma base de homologação com a revisão anterior desta reescrita, atualize os
 addons com `-u contact_center,contact_center_waha` antes de abrir o assistente.
 
-Em **Contact Center → Configuração → Conexões WAHA**, abra a conexão e clique em
+Em **Contact Center → Configuração → Conexões**, abra a conexão e clique em
 **Conferir intervalo**. Requer **WAHA configuration** e operador ativo na caixa
 da empresa atual. A conexão precisa receber eventos, com origem HTTPS e credencial
 de leitura da sessão configuradas; não precisa de permissão de envio ou do gestor.
@@ -350,7 +352,7 @@ transação de negócio aberta. Não há reenvio automático nem dependência da
 Instale `contact_center_debug` apenas em ambiente de desenvolvimento. Os módulos
 de atendimento não dependem dele. Conceda **Contact Center / Webhook Debug**
 somente ao administrador de sistema que também configure a WAHA e seja agente
-das caixas autorizadas. Em **Contact Center → Configuração → Conexões WAHA**,
+das caixas autorizadas. Em **Contact Center → Configuração → Conexões**,
 escolha um nível por conexão. Veja **Contact Center → Técnico → Webhooks · Diagnóstico**.
 
 | Nível | O que fica no Odoo |
