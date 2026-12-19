@@ -5,24 +5,6 @@
         <t t-set="r" t-value="results"/>
         <t t-set="c" t-value="r.current"/>
         <div class="o_action o_cc_inbox" t-att-data-screen="state.screen === 'chat' and !c ? 'list' : state.screen" t-att-aria-busy="state.busy ? 'true' : 'false'">
-            <header>
-                <strong><i class="fa fa-comments" aria-hidden="true"/> Atendimento <span class="cc_notice" title="Versão em desenvolvimento. A caixa ativa pode enviar mensagens reais.">Alpha</span></strong>
-                <span t-if="c" class="cc_notice">
-                    <t t-if="c.kind === 'group' and c.mode === 'live'">Grupo · envio para todos</t>
-                    <t t-elif="c.group_mode === 'off'">Grupo desativado · histórico</t>
-                    <t t-elif="c.kind === 'group'">Grupo · somente leitura</t>
-                    <t t-elif="c.mode === 'live'">WhatsApp · envio ativo</t>
-                    <t t-elif="c.mode === 'simulation'">Simulação · sem envio externo</t>
-                    <t t-else="">Observação · sem envio externo</t>
-                </span>
-                <button class="cc_primary cc_start" t-if="availableBoxes.length" t-on-click="newConversation" t-att-disabled="state.busy">
-                    <i class="fa fa-plus" aria-hidden="true"/> Nova conversa
-                </button>
-                <button t-on-click="() => this.refresh()" t-att-disabled="state.busy">
-                    <i class="fa fa-refresh" t-att-class="{'fa-spin': state.busy}" aria-hidden="true"/>
-                    Atualizar
-                </button>
-            </header>
             <dialog class="cc_start_dialog" t-ref="startDialog" aria-labelledby="cc_start_title" t-on-cancel="ev => state.busy and ev.preventDefault()">
                 <form t-on-submit.prevent="openDirect">
                     <h2 id="cc_start_title">Nova conversa</h2>
@@ -86,9 +68,24 @@
                             </div>
                         </div>
                         <div class="cc_line">
-                            <input type="search" maxlength="128" t-att-value="f.query"
+                            <input class="cc_grow" type="search" maxlength="128" t-att-value="f.query"
                                    t-on-input="ev => this.filterBy({ query: ev.target.value })" aria-label="Buscar nome ou última mensagem"
                                    placeholder="Buscar nome ou última mensagem"/>
+                            <button class="cc_primary cc_start" t-if="availableBoxes.length" t-on-click="newConversation" t-att-disabled="state.busy"
+                                    title="Nova conversa" aria-label="Nova conversa">
+                                <i class="fa fa-plus" aria-hidden="true"/>
+                            </button>
+                            <Dropdown position="'bottom-end'">
+                                <button class="cc_list_options" title="Opções da lista" aria-label="Opções da lista"><i class="fa fa-ellipsis-h" aria-hidden="true"/><span class="visually-hidden">Opções da lista</span></button>
+                                <t t-set-slot="content">
+                                    <DropdownItem onSelected="() => this.refresh()">
+                                        <i class="fa fa-refresh fa-fw" aria-hidden="true"/> Atualizar
+                                    </DropdownItem>
+                                    <DropdownItem onSelected="() => this.about()">
+                                        <i class="fa fa-info-circle fa-fw" aria-hidden="true"/> Sobre o aplicativo
+                                    </DropdownItem>
+                                </t>
+                            </Dropdown>
                         </div>
                         <div class="cc_line" t-on-change="() => this.filterBy({})">
                             <select aria-label="Tipo de conversa" class="cc_grow" t-model="f.kind">
@@ -190,13 +187,17 @@
                                     <small t-if="!state.searching and !r.rows.some(item => item.id === c.id)" class="d-block">
                                         Fora da lista exibida
                                     </small>
-                                    <strong t-if="c.blocked" role="alert">Destino em revisão · envio bloqueado</strong>
-                                    <small t-elif="live and c.destination">Destino: <t t-esc="c.destination"/> · </small>
-                                    <small>
-                                        <t t-esc="c.box.name"/> ·
-                                        <t t-if="c.kind === 'group'">Grupo</t><t t-else="">Individual</t>
+                                    <small class="d-block">
+                                        <t t-if="c.box.service"><t t-esc="c.box.service"/> · </t><t t-esc="c.box.name"/>
                                         · <t t-call="contact_center_ui.Stage"/>
                                     </small>
+                                    <small t-if="live and c.destination" class="d-block">Destino: <t t-esc="c.destination_label || c.destination"/></small>
+                                    <strong t-if="c.blocked" role="alert">Destino em revisão · envio bloqueado</strong>
+                                    <strong t-elif="c.mode === 'simulation'">Treino · sem envio externo</strong>
+                                    <strong t-elif="c.group_mode === 'off'">Grupo desativado · histórico</strong>
+                                    <strong t-elif="c.kind === 'group' and live">Grupo · envio para todos</strong>
+                                    <strong t-elif="c.kind === 'group'">Grupo · somente leitura</strong>
+                                    <strong t-elif="!live">Observação · sem envio externo</strong>
                                 </div>
                                 <ContactButton t-if="c.kind === 'direct'" t-key="c.id + ':' + canPost"
                                     channelId="c.id" canManage="!!canPost" busy="state.busy" onChanged.bind="contactChanged"/>
@@ -241,8 +242,8 @@
                                 <t t-else="">
                                     <t t-set="people" t-value="choices"/>
                                     <strong t-if="!people.length">Ninguém disponível nesta caixa.</strong>
-                                    <strong t-elif="state.picker === 'transfer'">Sair e transferir para:</strong>
-                                    <strong t-else="">Convidar e continuar com:</strong>
+                                    <strong t-elif="state.picker === 'transfer'">Transferir e sair. Escolha quem entra:</strong>
+                                    <strong t-else="">Convidar e continuar no atendimento com:</strong>
                                     <button t-att-disabled="state.busy" t-foreach="people" t-as="person" t-key="person.id" class="cc_outline"
                                             t-on-click="() => this.perform(state.picker, person.id)" t-esc="person.name"/>
                                 </t>
@@ -252,45 +253,79 @@
                         <div class="cc_thread" t-ref="thread" role="log" aria-label="Histórico">
                             <button t-if="state.hasOlder" t-on-click="loadOlder" t-att-disabled="state.busy">Mensagens anteriores</button>
                             <small t-if="!state.messages.length">Sem mensagens.</small>
-                            <div t-foreach="state.messages" t-as="msg" t-key="msg.id" t-attf-class="cc_bubble cc_{{msg.direction}}">
-                                <strong t-if="msg.author">
-                                    <t t-esc="msg.author"/>
-                                    <t t-if="msg.direction === 'note'"> · Nota interna</t>
-                                </strong>
-                                <div t-if="msg.revoked"><em>Mensagem apagada</em></div>
-                                <t t-else="">
-                                    <blockquote t-if="msg.quote" t-esc="msg.quote"/>
-                                    <MediaCard t-if="msg.media" t-key="msg.id + ':' + msg.media.id" messageId="msg.id" media="msg.media"/>
-                                    <div t-if="msg.body" t-esc="msg.body"/>
-                                </t>
-                                <small>
-                                    <span t-if="msg.external_source === 'external_device'"
-                                          title="O nome, quando presente, é atribuído pela configuração da conexão.">
-                                        <i class="fa fa-mobile" aria-hidden="true"/> Outro dispositivo ·
-                                    </span>
-                                    <t t-elif="msg.external_source === 'external_api'">API externa · </t>
-                                    <t t-elif="msg.external_source === 'unknown'">Saída externa · </t>
-                                    <t t-if="msg.edited and !msg.revoked">Editada · </t>
-                                    <t t-esc="msg.stamp"/>
-                                    <t t-if="msg.direction === 'out' and !msg.revoked"> · <t t-esc="status[msg.state] || status.unknown"/></t>
-                                </small>
-                                <t t-if="live and !msg.revoked">
-                                    <button t-if="msg.can_check" t-att-disabled="state.busy" t-on-click="() => this.perform('check', msg.id)">Verificar envio</button>
-                                    <button t-if="msg.can_resume and msg.state === 'pending'" t-att-disabled="state.busy"
-                                            t-on-click="() => this.perform('resume', msg.id)">Retomar envio</button>
-                                    <button t-if="canPost and draft and !draft.note and !c.blocked and msg.quotable" t-att-disabled="state.busy"
-                                            t-on-click="() => draft.replyTo = msg.id"><i class="fa fa-reply" aria-hidden="true"/> Citar</button>
-                                </t>
-                            </div>
+                            <t t-foreach="state.messages" t-as="msg" t-key="msg.id">
+                                <t t-set="prev" t-value="state.messages[msg_index - 1]"/>
+                                <t t-set="same" t-value="this.continues(prev, msg)"/>
+                                <t t-set="internal" t-value="msg.direction === 'note'"/>
+                                <t t-set="replyable" t-value="live and canPost and draft and !draft.note and !c.blocked and msg.quotable and !internal"/>
+                                <t t-set="forwardable" t-value="live and canPost and draft and !draft.note and !draft.recording and !c.blocked and msg.forwardable"/>
+                                <t t-set="file" t-value="msg.media and msg.media.state === 'ready' and msg.media.id"/>
+                                <span class="cc_day" t-if="msg.day and (!prev or msg.day !== prev.day)" t-esc="msg.day"/>
+                                <div t-attf-class="cc_message cc_{{msg.direction}}" t-att-class="{cc_continued: same}">
+                                    <div class="cc_bubble">
+                                        <strong class="cc_author" t-if="!same and msg.author" t-esc="msg.author"/>
+                                        <span class="cc_private" t-if="internal"><i class="fa fa-lock" aria-hidden="true"/> Nota interna</span>
+                                        <em t-if="msg.revoked">Mensagem apagada</em>
+                                        <t t-else="">
+                                            <blockquote t-if="msg.quote" t-esc="msg.quote"/>
+                                            <MediaCard t-if="msg.media" t-key="msg.id + ':' + msg.media.id" messageId="msg.id" media="msg.media"/>
+                                            <span class="cc_body" t-if="msg.body" t-esc="msg.body"/>
+                                        </t>
+                                        <small class="cc_stamp">
+                                            <i t-if="msg.external_source" role="img"
+                                               t-attf-class="fa {{msg.external_source === 'external_device' ? 'fa-mobile' : 'fa-external-link'}}"
+                                               t-att-title="origins[msg.external_source]" t-att-aria-label="origins[msg.external_source]"/>
+                                            <t t-if="msg.edited and !msg.revoked">Editada · </t>
+                                            <time t-att-title="msg.stamp" t-att-aria-label="msg.stamp" t-esc="msg.time"/>
+                                            <t t-if="msg.direction === 'out' and !msg.revoked">
+                                                <span t-if="ticks[msg.state]" class="cc_ticks" role="img"
+                                                      t-att-class="{cc_read: msg.state === 'read' or msg.state === 'played'}"
+                                                      t-att-title="status[msg.state]" t-att-aria-label="status[msg.state]">
+                                                    <i t-if="msg.state === 'played'" class="fa fa-headphones" aria-hidden="true"/>
+                                                    <t t-esc="ticks[msg.state]"/>
+                                                </span>
+                                                <span t-else="" t-att-class="{cc_warning: ['failed','uncertain','unknown'].includes(msg.state)}"
+                                                      t-esc="status[msg.state] || status.unknown"/>
+                                            </t>
+                                        </small>
+                                        <div class="cc_recovery" t-if="live and !msg.revoked and (msg.can_resume or (msg.can_check and !ticks[msg.state]))">
+                                            <button t-if="msg.can_check" t-att-disabled="state.busy" t-on-click="() => this.perform('check', msg.id)">Verificar envio</button>
+                                            <button t-if="msg.can_resume" t-att-disabled="state.busy" t-on-click="() => this.perform('resume', msg.id)">Retomar envio</button>
+                                        </div>
+                                    </div>
+                                    <div class="cc_message_menu" t-if="!msg.revoked and (replyable or forwardable or msg.body or file or msg.can_check)">
+                                        <Dropdown position="'bottom-end'">
+                                            <button class="cc_options" title="Opções da mensagem" aria-label="Opções da mensagem"><i class="fa fa-ellipsis-h" aria-hidden="true"/><span class="visually-hidden">Opções da mensagem</span></button>
+                                            <t t-set-slot="content">
+                                                <DropdownItem t-if="replyable" onSelected="() => this.reply(msg)">
+                                                    <i class="fa fa-reply fa-fw" aria-hidden="true"/> Responder
+                                                </DropdownItem>
+                                                <DropdownItem t-if="forwardable" onSelected="() => this.forward(msg)">
+                                                    <i class="fa fa-share fa-fw" aria-hidden="true"/> Encaminhar
+                                                </DropdownItem>
+                                                <DropdownItem t-if="msg.body" onSelected="() => this.copyText(msg.body)">
+                                                    <i class="fa fa-copy fa-fw" aria-hidden="true"/> Copiar
+                                                </DropdownItem>
+                                                <DropdownItem t-if="file" onSelected="() => this.download(msg)">
+                                                    <i class="fa fa-download fa-fw" aria-hidden="true"/> Baixar
+                                                </DropdownItem>
+                                                <DropdownItem t-if="live and msg.can_check and ticks[msg.state]" onSelected="() => this.perform('check', msg.id)">
+                                                    <i class="fa fa-check fa-fw" aria-hidden="true"/> Verificar envio
+                                                </DropdownItem>
+                                            </t>
+                                        </Dropdown>
+                                    </div>
+                                </div>
+                            </t>
                         </div>
-                        <div class="cc_panel cc_composer">
+                        <div class="cc_panel cc_composer" t-att-class="{cc_internal: canPost and draft and draft.note}">
                             <div class="cc_line cc_spaced">
                                 <small t-if="c.mode === 'observe'">Somente notas internas</small>
                                 <div t-elif="canPost and draft" class="cc_segment">
                                     <button t-att-aria-pressed="!draft.note ? 'true' : 'false'" t-att-disabled="state.busy || !!draft.body || c.blocked"
                                             t-on-click="() => draft.note = false">Resposta</button>
                                     <button t-att-aria-pressed="draft.note ? 'true' : 'false'" t-att-disabled="state.busy || !!draft.body || !!draft.replyTo || !!draft.file || !!draft.recording"
-                                            t-on-click="() => draft.note = true">Nota interna</button>
+                                            t-on-click="() => draft.note = true"><i class="fa fa-lock" aria-hidden="true"/> Nota interna</button>
                                 </div>
                                 <button t-att-disabled="state.busy" t-on-click="() => this.perform(c.unread ? 'read' : 'unread')">
                                     <t t-if="c.unread">Marcar lida no Odoo</t><t t-else="">Marcar não lida</t>
@@ -300,18 +335,18 @@
                             <div t-if="live and canPost and draft and draft.replyTo" class="cc_line">
                                 <blockquote class="cc_grow cc_cut">
                                     <t t-if="quoted and quoted.quotable and !quoted.revoked"><strong t-esc="quoted.author"/>: <t t-esc="quoteText(quoted)"/></t>
-                                    <t t-elif="quoted">Mensagem indisponível. Remova a citação.</t>
-                                    <t t-else="">Citando mensagem anterior</t>
+                                    <t t-elif="quoted">Mensagem indisponível. Cancele a resposta.</t>
+                                    <t t-else="">Respondendo à mensagem anterior</t>
                                 </blockquote>
-                                <button t-att-disabled="state.busy" t-on-click="() => draft.replyTo = false">Remover citação</button>
+                                <button t-att-disabled="state.busy" t-on-click="() => draft.replyTo = false">Cancelar resposta</button>
                             </div>
-                            <MediaInput t-if="canPost and draft and live and !draft.note and !c.blocked"
-                                t-key="c.id" draft="draft" busy="state.busy"/>
-                            <div t-if="canPost and draft" class="cc_line">
-                                <textarea t-if="!draft.voice and !draft.recording" class="cc_grow" rows="2" t-model="draft.body" aria-label="Rascunho" t-att-maxlength="draft.file ? 1024 : 8000" t-att-disabled="state.busy"
+                            <div t-if="canPost and draft" class="cc_line cc_entry">
+                                <MediaInput t-if="live and !draft.note and !c.blocked"
+                                    t-key="c.id" draft="draft" busy="state.busy"/>
+                                <textarea t-ref="composerInput" t-if="!draft.voice and !draft.recording" class="cc_grow" rows="1" t-model="draft.body" aria-label="Rascunho" t-att-maxlength="draft.file ? 1024 : 8000" t-att-disabled="state.busy"
                                           t-att-placeholder="draft.file ? 'Legenda opcional' : draft.note ? 'Somente para a equipe' : live ? 'Mensagem para o cliente' : 'Simulação sem envio real'"/>
-                                <button class="cc_primary" t-att-disabled="state.busy || draft.recording || (!draft.body.trim() and !draft.file) || (c.blocked and !draft.note) || !!(quoted and (quoted.revoked || !quoted.quotable))" t-on-click="submit">
-                                    <t t-if="draft.note">Anotar</t><t t-elif="live and c.kind === 'group'">Enviar ao grupo</t><t t-elif="live">Enviar pelo WhatsApp</t><t t-else="">Simular envio</t>
+                                <button class="cc_primary cc_send" t-att-disabled="state.busy || draft.recording || (!draft.body.trim() and !draft.file) || (c.blocked and !draft.note) || !!(quoted and (quoted.revoked || !quoted.quotable))" t-on-click="submit">
+                                    <t t-if="draft.note">Anotar</t><t t-elif="live and c.kind === 'group'">Enviar ao grupo</t><t t-elif="live">Enviar</t><t t-else="">Simular envio</t>
                                 </button>
                             </div>
                             <small t-elif="c.resolved">Uma nova mensagem do cliente reabre o atendimento.</small>

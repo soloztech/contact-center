@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<templates xml:space="preserve">
+    <t t-name="contact_center_ui.ForwardDialog" owl="1">
+        <Dialog title="title" size="'md'">
+            <div class="o_cc_forward">
+                <t t-if="s.target">
+                    <small>Destino · <t t-esc="s.target.box"/></small>
+                    <h4 t-esc="s.target.name"/>
+                    <p t-esc="s.target.label"/>
+                    <div class="alert alert-warning" t-if="s.target.group">Grupo: todos os participantes receberão a cópia.</div>
+                    <div class="p-3 rounded bg-light text-break">
+                        <strong t-if="props.message.media" t-esc="props.message.media.name"/>
+                        <div style="white-space: pre-wrap" t-esc="props.message.body"/>
+                    </div>
+                    <p class="mt-3 mb-0">Envio real, sem o autor nem a citação original.</p>
+                </t>
+                <t t-else="">
+                    <form class="d-flex gap-2 mb-2" t-on-submit.prevent="() => this.search()">
+                        <input class="form-control" type="search" maxlength="128" placeholder="Buscar conversa" aria-label="Buscar conversa" t-model="s.query" t-att-disabled="s.busy"/>
+                        <button class="btn btn-secondary" t-att-disabled="s.busy">Buscar</button>
+                    </form>
+                    <small>Somente conversas em que você participa e pode enviar. Selecione um destino para conferir.</small>
+                    <p role="alert" class="text-danger" t-if="s.error" t-esc="s.error"/>
+                    <t t-if="s.page">
+                        <div class="list-group my-2">
+                            <button class="list-group-item list-group-item-action text-break"
+                                    t-foreach="s.page.choices" t-as="row" t-key="row.id"
+                                    t-att-disabled="s.busy or s.query.trim() !== s.term"
+                                    t-on-click="() => s.target = row">
+                                <strong t-esc="row.name"/> <span t-if="row.group" class="badge text-bg-warning">Grupo</span>
+                                <small class="d-block"><t t-esc="row.box"/> · <t t-esc="row.label"/></small>
+                            </button>
+                            <p class="mt-2" t-if="!s.page.choices.length">Nenhum destino disponível nesta página.</p>
+                        </div>
+                        <div t-if="s.page.total > s.page.limit">
+                            <small>Minhas conversas</small>
+                            <Pager offset="s.page.offset" limit="s.page.limit" total="s.page.total"
+                                   isEditable="false" withAccessKey="false" onUpdate="page => this.search(page.offset)"/>
+                        </div>
+                    </t>
+                </t>
+            </div>
+            <t t-set-slot="footer">
+                <button class="btn btn-secondary" t-on-click="props.close" t-att-disabled="s.busy">Cancelar</button>
+                <t t-if="s.target">
+                    <button class="btn btn-secondary" t-on-click="() => s.target = null" t-att-disabled="s.busy">Voltar</button>
+                    <button class="btn btn-primary cc_confirm_forward" t-on-click="confirm" t-att-disabled="s.busy">
+                        <t t-if="s.target.group">Encaminhar ao grupo</t><t t-else="">Encaminhar</t>
+                    </button>
+                </t>
+            </t>
+        </Dialog>
+    </t>
+</templates>

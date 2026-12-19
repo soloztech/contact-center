@@ -1,4 +1,4 @@
-# Contact Center para Odoo · 0.8.0 Alpha
+# Contact Center para Odoo · 0.8.1 Alpha
 
 Projeto iniciado em 27/10/2026. Reescrita gradual e independente do legado.
 Use a branch da sua série, `16.0` ou `18.0`. **Em homologação. Não instale
@@ -6,7 +6,7 @@ por cima de uma base com os módulos antigos de mesmo nome.**
 O projeto não depende do repositório anterior em tempo de execução.
 
 **Alpha:** contrato e recursos em desenvolvimento. O prefixo do manifesto identifica o
-Odoo: `16.0.0.8.0` ou `18.0.0.8.0` para o mesmo produto `0.8.0`. A indicação de
+Odoo: `16.0.0.8.1` ou `18.0.0.8.1` para o mesmo produto `0.8.1`. A indicação de
 maturidade não desativa os envios de uma caixa real.
 
 ### Transição da numeração anterior
@@ -125,6 +125,35 @@ congela uma cópia: novas mensagens podem mudar a posição das conversas.
   as contagens. O acesso e a participação voltam a ser verificados.
 - Ao atualizar, recarregue o navegador. Chamadas antigas sem filtros mantêm a
   janela de até 500 itens; a interface nova envia filtros mesmo quando vazios.
+
+## Ações da conversa e das mensagens
+
+O botão **+** na lista inicia uma conversa. Em **⋯** ao lado da busca estão
+**Atualizar** e **Sobre o aplicativo**. Confira a caixa, o serviço e o destino
+junto ao contato antes de enviar. No grupo, **Enviar ao grupo** fala com todos.
+A área de nota interna tem fundo distinto e usa **Anotar**. **Simular envio**
+não contata o provedor.
+
+Passe o ponteiro ou use Tab para encontrar **⋯** ao lado de uma mensagem.
+Em telas de toque o botão fica visível. As ações dependem da mensagem e do
+acesso atual. **Responder** cita a mensagem. **Copiar** copia o texto e
+**Baixar** baixa o arquivo privado. Os controles próprios do player variam
+conforme o navegador. Um horário curto com o estado substitui a data repetida.
+Falhas e envios sem confirmação continuam explícitos.
+
+**Encaminhar** cria uma cópia independente para outra conversa aberta em que
+o operador participa e tem permissão para enviar. Confira o destino e a caixa
+antes de confirmar. Não é um encaminhamento nativo do provedor: não envia a
+autoria ou a citação original nem vincula o arquivo ao canal de origem. Uma
+revogação posterior não desfaz o envio já confirmado. Sem notas internas,
+vídeos, anexos indisponíveis ou arquivos acima do limite normal de envio.
+Usa as mesmas verificações, reserva e conciliação do envio comum.
+
+Imagens são reduzidas pelo Odoo e carregadas quando entram na tela. Para PDFs
+de até 1 MiB, a prévia usa a primeira página com o PDF.js incluído no Odoo.
+Para documentos maiores ou quando a miniatura falhar, use o cartão do arquivo.
+Clique para abrir a foto ou o PDF. As prévias usam a mesma autorização da
+mensagem, sem URL pública, serviço externo ou nova cópia no filestore.
 
 ## Gerenciar contato
 
@@ -404,8 +433,7 @@ outro telefone, a ação não prossegue. Um conflito entre vínculos existentes
 
 O atendente entra na conversa existente ou inicia uma nova ocorrência na
 mesma caixa. Abrir não grava um texto fictício, não cria um cliente no ERP
-e não envia nada. Revise a identificação e a caixa antes de usar **Enviar
-pelo WhatsApp**. Para responder a uma conversa em curso, basta entrar nela;
+e não envia nada. Revise a identificação e a caixa antes de usar **Enviar**. Para responder a uma conversa em curso, basta entrar nela;
 não há nova consulta de número a cada resposta.
 
 ### Saída e conciliação

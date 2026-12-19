@@ -4,7 +4,7 @@ import hashlib
 from unittest.mock import MagicMock, patch
 
 from odoo.addons.contact_center.media import MAX_RECEIVE, MAX_SEND, prepare_file
-from odoo.exceptions import AccessError, ValidationError
+from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase
 
@@ -156,6 +156,123 @@ class TestMediaFlow(WahaCase):
         self.assertFalse(private.exists())
         original.invalidate_recordset(["raw"])
         self.assertEqual(original.raw, PDF)
+
+    def _forward_target(self, panel):
+        dest = self.process(self.event("D", peer="990000000003@c.us", alt="321@lid")).cc_channel_id
+        panel.perform(dest.id, "join")
+        row = next(r for r in panel.get_panel()["conversations"] if r["id"] == dest.id)
+        target = dict(
+            id=dest.id,
+            name=row["name"],
+            group=False,
+            box_id=self.box.id,
+            box=self.box.name,
+            destination=row["destination"],
+        )
+        return dest, target
+
+    def test_forward_text_is_a_new_idempotent_delivery(self):
+        panel, source, _ = self.prepare_send()
+        self.route.allow_send = True
+        dest, target = self._forward_target(panel)
+        msg = source.cc_latest_id
+        args = (source.id, msg.id, "Hello", False, target, "b" * 32)
+        self.assertTrue(panel.get_messages(source.id)[0]["forwardable"])
+        panel.forward_message(*args)
+        copy = dest.cc_latest_id
+        self.assertEqual(copy.author_id, self.agent.partner_id)
+        self.assertEqual(copy.cc_state, "pending")
+        self.assertFalse(copy.cc_quote_id)
+        panel.forward_message(*args)
+        self.assertEqual(dest.cc_latest_id, copy)
+        self.assertEqual(source.cc_latest_id, msg)
+        payload, _ = self._reserve(copy, "COPY")
+        self.assertEqual(payload["text"], "Hello")
+        self.assertEqual(payload["chatId"], "990000000003@c.us")
+        self.assertNotIn("reply_to", payload)
+
+    def test_forward_private_file_is_independent(self):
+        panel, source, _ = self.prepare_send()
+        self.route.allow_send = True
+        dest, target = self._forward_target(panel)
+        msg = self.process(self.document())
+        msg._cc_attach(prepare_file(PDF, "a.pdf", expected="application/pdf"))
+        file = msg._cc_file()
+        with self.assertRaises(UserError):
+            panel.forward_message(source.id, msg.id, "", file.id + 1, target, "b" * 32)
+        panel.forward_message(source.id, msg.id, "", file.id, target, "b" * 32)
+        copy = dest.cc_latest_id._cc_file()
+        self.assertTrue(copy)
+        self.assertNotEqual(file, copy)
+        self.assertEqual(copy.res_id, dest.id)
+        self.assertEqual(copy.checksum, file.checksum)
+        self.assertFalse(copy.public or copy.access_token)
+        self.process(self.update("R"))
+        self.assertEqual(copy.raw, PDF)
+
+    def test_forward_rechecks_both_participants(self):
+        panel, source, _ = self.prepare_send()
+        self.route.allow_send = True
+        dest, target = self._forward_target(panel)
+        args = (source.id, source.cc_latest_id.id, "Hello", False, target, "b" * 32)
+        original = dest.cc_latest_id
+        for ch in (source, dest):
+            panel.perform(ch.id, "leave")
+            with self.assertRaises(AccessError):
+                panel.forward_message(*args)
+            panel.perform(ch.id, "join")
+        self.box.write({"user_ids": [(3, self.agent.id)]})
+        with self.assertRaises(AccessError):
+            panel.forward_message(*args)
+        self.assertEqual(dest.cc_latest_id, original)
+
+    def test_forward_rejects_note_changed_or_revoked_message(self):
+        panel, source, _ = self.prepare_send()
+        self.route.allow_send = True
+        dest, target = self._forward_target(panel)
+        msg = source.cc_latest_id
+        panel.perform(source.id, "note", "Internal")
+        note = source.cc_latest_id
+        self.assertFalse(note._cc_controls()["forwardable"])
+        with self.assertRaises(AccessError):
+            panel.forward_message(source.id, note.id, "Internal", False, target, "f" * 32)
+        for changes in (
+            {"destination": "pn:990000009999"}, {"box_id": -1}, {"group": True},
+            {"name": "Other"}, {"id": source.id},
+        ):
+            with self.assertRaises(UserError):
+                panel.forward_message(source.id, msg.id, "Hello", False, dict(target, **changes), "c" * 32)
+        self.process(self.update("native", "Changed"))
+        with self.assertRaises(UserError):
+            panel.forward_message(source.id, msg.id, "Hello", False, target, "c" * 32)
+        self.process(self.update("native"))
+        with self.assertRaises(AccessError):
+            panel.forward_message(source.id, msg.id, "Changed", False, target, "c" * 32)
+        self.assertEqual(dest.cc_latest_id.cc_direction, "in")
+
+    def test_forward_rechecks_destination_and_its_box(self):
+        panel, source, _ = self.prepare_send()
+        self.route.allow_send = True
+        dest, target = self._forward_target(panel)
+        msg = source.cc_latest_id
+        for changes in ({"id": False}, {"destination": False}):
+            with self.assertRaises(ValidationError):
+                panel.forward_message(source.id, msg.id, "Hello", False, dict(target, **changes), "d" * 32)
+        self.route.allow_send = False
+        with self.assertRaises(AccessError):
+            panel.forward_message(source.id, msg.id, "Hello", False, target, "d" * 32)
+        self.assertEqual(dest.cc_latest_id.cc_direction, "in")
+
+    def test_forward_refuses_incomplete_media(self):
+        panel, source, _ = self.prepare_send()
+        self.route.allow_send = True
+        dest, target = self._forward_target(panel)
+        msg = self.process(self.document())
+        for state in ("pending", "failed", "expired"):
+            msg.cc_media_state = state
+            with self.assertRaises(AccessError):
+                panel.forward_message(source.id, msg.id, "", False, target, "e" * 32)
+        self.assertEqual(dest.cc_latest_id.cc_direction, "in")
 
     def test_idempotent_file_send_and_echo(self):
         panel, ch, params = self.prepare_send()
