@@ -1,6 +1,7 @@
 /** @odoo-module **/
 
 import { Component, onWillDestroy, useEffect, useRef, useState } from "@odoo/owl";
+import { loadJS } from "@web/core/assets";
 import { _t } from "@web/core/l10n/translation";
 import { useService } from "@web/core/utils/hooks";
 
@@ -13,10 +14,70 @@ function sizeLabel(bytes) {
     return bytes < 1048576 ? Math.ceil(bytes / 1024) + " KB" : (bytes / 1048576).toFixed(1) + " MB";
 }
 
+export function mediaUrl(messageId, media) {
+    return media.state === "ready" && media.id ? "/contact-center/media/" + messageId + "/" + media.id : "";
+}
+
 export class MediaCard extends Component {
     setup() {
-        this.s = useState({ preview: false, failed: false });
+        this.s = useState({ visible: false, failed: false, thumbnail: false, open: false });
+        this.viewer = useRef("viewer");
+        const card = useRef("card");
+        const canvas = useRef("thumbnail");
+        useEffect(() => {
+            const m = this.props.media;
+            if (!this.url || !(m.kind === "image" || (m.kind === "pdf" && m.size <= 1048576))) return;
+            const watch = new IntersectionObserver(([entry]) => {
+                if (!entry.isIntersecting) return;
+                watch.disconnect();
+                this.s.visible = true;
+                if (m.kind === "pdf") this.firstPage(canvas.el);
+            });
+            watch.observe(card.el);
+            return () => watch.disconnect();
+        }, () => [this.url]);
+        onWillDestroy(() => {
+            this.gone = true;
+            this.pdf?.destroy();
+        });
     }
+
+    async firstPage(canvas) {
+        // Use only the PDF.js shipped with web. Failure leaves the compact file card usable.
+        try {
+            await loadJS("/web/static/lib/pdfjs/build/pdf.js");
+            const lib = window.pdfjsLib;
+            if (this.gone || !lib) return;
+            lib.GlobalWorkerOptions.workerSrc = "/web/static/lib/pdfjs/build/pdf.worker.js";
+            this.pdf = lib.getDocument({
+                url: this.url, isEvalSupported: false, maxImageSize: 4000000,
+            });
+            const doc = await this.pdf.promise;
+            const page = await doc.getPage(1);
+            if (this.gone) return;
+            const { width, height } = page.getViewport({ scale: 1 });
+            const viewport = page.getViewport({ scale: Math.min(120 / width, 154 / height) });
+            canvas.width = viewport.width;
+            canvas.height = viewport.height;
+            await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
+            if (!this.gone) this.s.thumbnail = true;
+        } catch {
+            // Protected, unreadable, or removed: the full viewer still rechecks access.
+        } finally {
+            if (!this.gone) await this.pdf?.destroy();
+            this.pdf = null;
+        }
+    }
+
+    open() {
+        this.s.open = true;
+        this.viewer.el.showModal();
+    }
+
+    get pdfUrl() {
+        return "/web/static/lib/pdfjs/web/viewer.html?file=" + encodeURIComponent(this.url) + "#pagemode=none";
+    }
+
     get label() { return mediaLabel(this.props.media); }
     get size() { return sizeLabel(this.props.media.size); }
     get status() {
@@ -24,11 +85,7 @@ export class MediaCard extends Component {
             failed: _t("Falha na captura"), expired: _t("Mídia expirada"),
             unsupported: _t("Formato não suportado") }[this.props.media.state] || _t("Arquivo indisponível");
     }
-    get url() {
-        const { messageId, media } = this.props;
-        if (media.state !== "ready" || !media.id) return "";
-        return "/contact-center/media/" + messageId + "/" + media.id;
-    }
+    get url() { return mediaUrl(this.props.messageId, this.props.media); }
 }
 MediaCard.template = "contact_center_ui.MediaCard";
 MediaCard.props = { messageId: Number, media: Object };

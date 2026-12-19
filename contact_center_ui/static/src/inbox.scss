@@ -65,18 +65,6 @@
         &.cc_outline { border: 1px solid $line; }
     }
 
-    header {
-        display: flex;
-        align-items: center;
-        padding: 10px 21px;
-        gap: 15px;
-        background: $ink;
-        color: white;
-        strong { font-size: 17px; }
-        button { margin-left: auto; }
-        button:hover { background: #254957; }
-    }
-    header .cc_start + button { margin-left: 0; }
     .cc_start_dialog {
         width: 420px;
         max-width: 92vw;
@@ -90,13 +78,6 @@
         label { display: grid; gap: 5px; font-weight: 600; }
         input, select { width: 100%; font-size: 15px; font-weight: 400; }
         p[role="alert"] { color: #9b341b; font-size: 13px; }
-    }
-    .cc_notice {
-        font-size: 12px;
-        background: #234955;
-        color: #c9f6ea;
-        padding: 4px 10px;
-        border-radius: 7px;
     }
     .cc_grid {
         flex: 1;
@@ -245,7 +226,7 @@
         padding: 18px 5%;
         display: flex;
         flex-direction: column;
-        gap: 11px;
+        gap: 4px;
     }
     blockquote {
         margin: 4px 0;
@@ -256,56 +237,169 @@
         color: $sub;
         font-size: 12px;
     }
-    .cc_bubble {
-        background: white;
-        border-radius: 4px 13px 13px;
-        max-width: 82%;
-        padding: 10px 14px 7px;
-        align-self: flex-start;
-        box-shadow: 0 1px 2px rgba(21,48,58,.08);
-        div { white-space: pre-wrap; }
-        button { color: $green; padding: 5px; }
-        strong { font-size: 12px; color: $green; }
-        small { display: block; text-align: right; margin-top: 5px; font-size: 11px; }
-        &.cc_out { background: #d4f2e7; align-self: flex-end; border-radius: 13px 4px 13px 13px; }
-        &.cc_note { background: #fff0ca; align-self: center; }
-        &.cc_note strong { color: #845306; }
+    .cc_day {
+        align-self: center;
+        flex: none;
+        margin: 10px 0 3px;
+        padding: 3px 12px;
+        background: rgba(255,255,255,.8);
+        border: 1px solid $line;
+        border-radius: 18px;
+        color: $sub;
+        font-size: 11px;
+        font-weight: 600;
     }
-    .cc_bubble {
-        flex: 0 0 auto;
-        .cc_media {
-            box-sizing: border-box;
-            width: 300px;
-            max-width: 100%;
-            margin: 5px 0;
-            padding: 10px;
-            border: 1px solid rgba(19,46,59,.12);
-            background: rgba(246,249,250,.7);
-            border-radius: 10px;
-            display: flex;
-            flex-direction: column;
-            gap: 6px;
-            font-size: 13px;
-            &, div { white-space: normal; }
-            .cc_meta { font-size: 12px; color: $sub; }
-            a { color: $green; text-decoration: underline; }
-            audio, video, img { display: block; width: 100%; min-width: 0; }
-            audio { height: 44px; }
-            img, video { height: 180px; object-fit: contain; border-radius: 7px; background: #e8eeee; }
+    .cc_message {
+        flex: none;
+        display: flex;
+        align-items: center;
+        align-self: flex-start;
+        gap: 4px;
+        max-width: 88%;
+        margin-top: 8px;
+        &.cc_continued { margin-top: 0; }
+        &.cc_out { flex-direction: row-reverse; align-self: flex-end; }
+        &.cc_note { align-self: center; }
+        .cc_message_menu { flex: none; }
+        .cc_options {
+            padding: 0;
+            height: 34px;
+            width: 34px;
+            border-radius: 50%;
+            font-size: 16px;
+            color: $sub;
+            &:hover, &:focus-visible, &[aria-expanded=true] { background: white; }
+            &::after { display: none; }
+        }
+        @media (hover: hover) and (pointer: fine) {
+            &:not(:hover):not(:focus-within) .cc_options:not([aria-expanded=true]) { opacity: 0; }
         }
     }
-    .cc_upload audio { height: 40px; max-width: 100%; }
+    .cc_bubble {
+        min-width: 0;
+        max-width: 660px;
+        background: white;
+        border-radius: 4px 14px 14px;
+        padding: 8px 11px;
+        box-shadow: 0 1px 2px rgba(21,48,58,.09);
+        .cc_author { display: block; color: $green; font-size: 12px; margin-bottom: 2px; }
+        .cc_body { white-space: pre-wrap; }
+        .cc_private { display: block; font-weight: 600; font-size: 12px; color: #724400; }
+        .cc_stamp {
+            float: right;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            color: #506873;
+            line-height: 16px;
+            font-size: 11px;
+            margin: 4px 0 0 10px;
+            .fa-mobile { font-size: 15px; }
+        }
+        .cc_ticks { font-size: 14px; letter-spacing: -2px; padding-right: 2px; }
+        .cc_read { color: #006597; font-weight: 700; }
+        .cc_warning { font-weight: 650; color: #9b341b; }
+        .cc_recovery { clear: both; text-align: right; }
+        .cc_recovery button { color: $green; text-decoration: underline; }
+    }
+    .cc_out .cc_bubble { background: #d4f2e7; border-radius: 14px 4px 14px 14px; }
+    .cc_note .cc_bubble { background: #fff0ca; .cc_author { color: #714b0b; } }
+    .cc_continued .cc_bubble { border-radius: 13px; }
+    .cc_media {
+        width: 268px;
+        max-width: 100%;
+        margin: 1px 0;
+        audio, video { width: 100%; display: block; }
+        audio { height: 40px; }
+        video { max-height: 220px; border-radius: 8px; }
+        .cc_meta { font-size: 12px; color: $sub; }
+        .cc_photo {
+            width: 100%;
+            height: 178px;
+            padding: 0;
+            background: rgba(19,46,59,.06);
+            border-radius: 9px;
+            overflow: hidden;
+            cursor: zoom-in;
+            img { width: 100%; height: 100%; object-fit: contain; }
+        }
+        .cc_pdf {
+            width: 100%;
+            text-align: left;
+            background: rgba(19,46,59,.045);
+            padding: 6px 10px;
+            gap: 12px;
+            font-size: 13px;
+            &:hover { background: rgba(19,46,59,.09); }
+            bdi { font-weight: 600; }
+        }
+        .cc_sheet {
+            flex: none;
+            width: 46px;
+            height: 60px;
+            display: grid;
+            place-items: center;
+            color: #a44934;
+            font-size: 24px;
+            canvas { width: 100%; max-height: 60px; object-fit: contain; box-shadow: 0 1px 4px rgba(0,0,0,.14); }
+        }
+        .cc_viewer {
+            width: 90vw;
+            max-width: 1100px;
+            padding: 12px;
+            border: 0;
+            border-radius: 12px;
+            color: $ink;
+            &::backdrop { background: rgba(10,29,37,.66); }
+            img, iframe { display: block; margin: 6px auto 0; width: 100%; height: 75vh; object-fit: contain; border: 0; }
+            button { width: 40px; height: 40px; font-size: 18px; }
+        }
+    }
+    .cc_upload {
+        gap: 4px;
+        button { min-height: 38px; font-size: 16px; color: $green; }
+        &.cc_selected { flex-basis: 100%; button { font-size: 13px; } }
+        audio { height: 40px; max-width: 100%; }
+    }
+    .cc_list {
+        .cc_list_options, .cc_start { flex: none; width: 36px; height: 36px; font-size: 15px; }
+        .cc_list_options::after { display: none; }
+    }
     .cc_composer {
+        padding: 8px 16px 13px;
         overflow-y: auto;
         border-top: 1px solid $line;
         border-bottom: 0;
-        max-height: 38%;
-        textarea { resize: vertical; max-height: 150px; }
+        max-height: 42%;
+        &.cc_internal {
+            background: #fff5d9;
+            border-color: #e6cf91;
+            textarea { background: #fffdf5; border-color: #dac489; }
+            .cc_send { background: #76520f; }
+            .cc_segment button[aria-pressed=true] { color: #76520f; }
+        }
+        textarea { resize: vertical; min-height: 40px; max-height: 150px; font-size: 14px; }
+        .cc_send { min-height: 40px; font-size: 14px; padding: 8px 16px; }
+        .cc_entry { gap: 5px; }
     }
     .cc_mobile { display: none; }
     @media (max-width: 960px) {
-        header { gap: 6px; padding: 7px 10px; flex-wrap: wrap; }
-        header strong { display: none; }
+        .cc_thread { padding: 10px; }
+        .cc_message {
+            max-width: 100%;
+            .cc_options { opacity: 1 !important; height: 44px; width: 44px; }
+        }
+        .cc_chat > .cc_panel:first-child {
+            .cc_avatar { display: none; }
+            > .cc_line { gap: 5px; }
+            > .cc_line + .cc_line { margin-top: 4px; }
+            > .cc_line:nth-child(2) small { flex-basis: 100%; }
+            > .cc_line:first-child > .cc_grow { min-width: 58%; }
+            button { padding: 6px 8px; }
+        }
+        .cc_composer .cc_send { padding: 8px 10px; }
+        .cc_upload button { padding: 7px; }
+        .cc_composer textarea { font-size: 16px; }
         .cc_grid { grid-template-columns: 1fr; }
         .cc_mobile { display: inline-flex; }
         .cc_panel { padding: 10px; }

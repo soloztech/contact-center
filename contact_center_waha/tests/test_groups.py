@@ -283,6 +283,14 @@ class TestGroups(TransactionCase):
         self.assertFalse(a.cc_revoked)
         self.assertEqual(self.process(self.event()), a)
 
+    def test_same_name_is_not_the_same_author(self):
+        self.permit()
+        first = self.process(self.event("first"))
+        self.process(self.event("second", sender="123456@lid", alt=None, name="Visitor"))
+        rows = self.panel.get_messages(first.cc_channel_id.id)
+        self.assertEqual(rows[0]["author"], rows[1]["author"])
+        self.assertNotEqual(rows[0]["author_key"], rows[1]["author_key"])
+
     def test_tombstone_and_late_quote(self):
         self.permit()
         self.assertFalse(self.process(self.update("early")))

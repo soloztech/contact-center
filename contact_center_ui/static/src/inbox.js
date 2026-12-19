@@ -5,9 +5,12 @@ import { deserializeDateTime } from "@web/core/l10n/dates";
 import { _t } from "@web/core/l10n/translation";
 import { Pager } from "@web/core/pager/pager";
 import { registry } from "@web/core/registry";
-import { useService } from "@web/core/utils/hooks";
+import { useOwnedDialogs, useService } from "@web/core/utils/hooks";
 import { ContactButton } from "./contact";
-import { MediaCard, MediaInput, upload, mediaLabel } from "./media";
+import { Dropdown } from "@web/core/dropdown/dropdown";
+import { DropdownItem } from "@web/core/dropdown/dropdown_item";
+import { ForwardDialog } from "./forward";
+import { MediaCard, MediaInput, upload, mediaLabel, mediaUrl } from "./media";
 
 function filters() {
     return {
@@ -22,9 +25,11 @@ function emptyPage(offset = 0) {
 
 function dateParts(date) {
     const local = date && deserializeDateTime(date);
-    return local && local.isValid
-        ? { day: local.toISODate(), stamp: local.toFormat("dd/MM/yyyy · HH:mm") }
-        : { day: "", stamp: "" };
+    if (!local?.isValid) return { day: "", stamp: "", time: "" };
+    return {
+        day: local.toFormat("dd/MM/yyyy"), time: local.toFormat("HH:mm"),
+        stamp: local.toFormat("dd/MM/yyyy · HH:mm"), ms: local.toMillis(),
+    };
 }
 
 function operationKey() {
@@ -36,6 +41,14 @@ class Inbox extends Component {
     setup() {
         this.orm = useService("orm");
         this.notification = useService("notification");
+        this.addDialog = useOwnedDialogs();
+        this.input = useRef("composerInput");
+        this.origins = {
+            external_device: _t("Outro dispositivo · nome, quando presente, atribuído pela conexão"),
+            external_api: _t("API externa"),
+            unknown: _t("Saída externa"),
+        };
+        this.ticks = { sent: "✓", delivered: "✓✓", read: "✓✓", played: "✓✓" };
         this.views = [
             { id: "all", name: _t("Todas"), icon: "comments-o" },
             { id: "mine", name: _t("Minhas"), icon: "user-o" },
@@ -45,9 +58,9 @@ class Inbox extends Component {
         ];
         this.status = {
             received: _t("Recebida"), simulated: _t("Simulada · sem envio"),
-            pending: _t("Pendente"), accepted: _t("Aceita pelo provedor"), sent: _t("Enviada ✓"),
+            pending: _t("Pendente"), accepted: _t("Aceita pelo provedor"), sent: _t("Enviada"),
             unknown: _t("Sem confirmação"),
-            delivered: _t("Entregue ✓✓"), read: _t("Lida ✓✓"),
+            delivered: _t("Entregue"), read: _t("Lida"),
             failed: _t("Falhou"), uncertain: _t("Envio incerto"), played: _t("Reproduzida"),
         };
         this.state = useState({
@@ -68,6 +81,17 @@ class Inbox extends Component {
                 thread.el.scrollTop = thread.el.scrollHeight;
             }
         }, () => [this.state.current, this.state.messages, this.state.screen]);
+        // A dialog must not keep a revoked message on screen after a bus refresh.
+        useEffect(() => {
+            const f = this.forwarding;
+            if (!f) return;
+            const c = this.state.current;
+            const msg = this.state.messages.find(m => m.id === f.message.id);
+            if (!c?.member || c.id !== f.source || c.resolved || c.blocked || c.mode !== "live"
+                || !msg?.forwardable || msg.body !== f.message.body || msg.media?.id !== f.message.media?.id) {
+                f.close();
+            }
+        }, () => [this.state.current, this.state.messages]);
         // The bus carries a refresh hint only. The ORM rechecks access on every reload.
         const bus = useService("bus_service");
         let timer;
@@ -405,6 +429,52 @@ class Inbox extends Component {
         }
     }
 
+    continues(prev, msg) {
+        return !!prev && !!msg.author_key && !msg.revoked && !prev.revoked &&
+            msg.author_key === prev.author_key && msg.direction === prev.direction &&
+            msg.external_source === prev.external_source && msg.day === prev.day &&
+            msg.ms - prev.ms <= 300000;
+    }
+
+    about() {
+        this.notification.add(_t("Versão Alpha. Caixas reais enviam mensagens de verdade."),
+            { title: "Contact Center 0.8.1", type: "info" });
+    }
+
+    reply(msg) {
+        const s = this.state;
+        const draft = s.drafts[s.current?.id];
+        if (s.busy || !draft || draft.note || !msg.quotable) return;
+        draft.replyTo = msg.id;
+        this.input.el?.focus();
+    }
+
+    async copyText(text) {
+        try {
+            await navigator.clipboard.writeText(text);
+            this.notification.add(_t("Texto copiado."), { type: "success" });
+        } catch {
+            this.notification.add(_t("Selecione o texto e copie manualmente."), { type: "warning" });
+        }
+    }
+
+    download(msg) {
+        const link = document.createElement("a");
+        link.href = mediaUrl(msg.id, msg.media) + "?download=1";
+        link.download = msg.media.name;
+        link.click();
+    }
+
+    forward(msg) {
+        if (!this.state.busy && this.state.current) {
+            const source = this.state.current.id;
+            const close = this.addDialog(ForwardDialog, {
+                source, message: msg, requestKey: operationKey(),
+            }, { onClose: () => { this.forwarding = null; } });
+            this.forwarding = { source, message: msg, close };
+        }
+    }
+
     quoteText(msg) {
         return msg.body || (msg.media && mediaLabel(msg.media)) || "";
     }
@@ -433,6 +503,6 @@ class Inbox extends Component {
     }
 }
 
-Inbox.components = { ContactButton, MediaInput, MediaCard, Pager };
+Inbox.components = { ContactButton, MediaInput, MediaCard, Pager, Dropdown, DropdownItem };
 Inbox.template = "contact_center_ui.Inbox";
 registry.category("actions").add("contact_center_ui.inbox", Inbox);

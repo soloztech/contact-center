@@ -397,6 +397,10 @@ class Inbox(models.Model):
             dict(
                 id=m.id,
                 author=m.author_id.name or m.author_guest_id.name or "",
+                # Don't merge the labels of two different authors with the same name.
+                author_key=f"p{m.author_id.id}" if m.author_id else (
+                    f"g{m.author_guest_id.id}" if m.author_guest_id else False
+                ),
                 external_source=m.cc_external_source,
                 date=fields.Datetime.to_string(m.date),
                 body=html2plaintext(m.body or ""),

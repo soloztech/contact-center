@@ -7,8 +7,9 @@ from html import unescape
 
 from odoo import SUPERUSER_ID, _, api, fields, models
 from odoo.addons.contact_center.inbox import CHANNEL, AddressConflict
-from odoo.addons.contact_center.media import prepare_file
+from odoo.addons.contact_center.media import MAX_SEND, prepare_file
 from odoo.exceptions import AccessError, UserError, ValidationError
+from odoo.tools import html2plaintext
 
 from .gows import group_key, peer_prefix
 from .transport import Unconfirmed
@@ -79,6 +80,8 @@ class Inbox(models.Model):
         live = self.browse([b["id"] for b in data["boxes"] if b["mode"] == "live"])
         prefixes = {c.box_id.id: peer_prefix(c.owner) for c in live._connections()}
         for box in data["boxes"]:
+            if box["mode"] != "simulation":
+                box["service"] = "WhatsApp"
             box["can_start"] = box["id"] in prefixes
         if not rows:
             return data
@@ -123,7 +126,9 @@ class Inbox(models.Model):
             prefix = prefixes[bid]
             if alias.key.startswith(prefix):
                 row = rows[alias.channel_id.id]
-                row.setdefault("destination", alias.key[len(prefix) :])
+                peer = alias.key[len(prefix) :]
+                row.setdefault("destination", peer)
+                row.setdefault("destination_label", "+" + peer[3:] if peer.startswith("pn:") else peer)
                 if (bid, alias.key) in blocked:
                     row["blocked"] = True
         return data
@@ -173,6 +178,59 @@ class Inbox(models.Model):
         ).write({"archived": False})
         box._notify_agents()
         return {"id": ch.id}
+
+    @api.model
+    def forward_message(self, channel_id, message_id, text, file_id, target, key):
+        """Copy one authorized message. Never accept a file, URL or author from the caller."""
+        if (
+            not isinstance(target, dict)
+            or not isinstance(target.get("destination"), str)
+            or any(type(i) is not int or i <= 0 for i in (channel_id, message_id, target.get("id")))
+        ):
+            raise ValidationError(_("Seleção inválida."))
+        self = self.with_context({}, allowed_company_ids=[self.env.company.id])
+        source = self._checked(channel_id)
+        dest = self._checked(target["id"])
+        if dest == source or not target.get("destination") or dest.cc_box_id.id != target.get("box_id"):
+            raise UserError(_("Confira a conversa de destino."))
+        # Serialize with revocation/transfer, also for two opposite forwards.
+        for ch in (source | dest).sorted("id"):
+            ch._cc_lock()
+        box = source.cc_box_id
+        conn = box._connections()
+        addresses = conn._addresses(source) if conn else []
+        if (
+            self.env.user not in source._cc_active(box._eligible())
+            or self.env.user not in dest._cc_active(dest.cc_box_id._eligible())
+            or not conn
+            or not conn._can_send()
+            or not addresses
+            or conn._disputed(addresses)
+            or (source.cc_is_group and conn._group_for_channel(source).mode != "reply")
+        ):
+            raise AccessError(_("Você não pode encaminhar desta conversa."))
+        msg = self.env["mail.message"].search(
+            [("id", "=", message_id), ("cc_channel_id", "=", source.id)], limit=1
+        )
+        if not msg or not msg._cc_controls().get("forwardable"):
+            raise AccessError(_("Mensagem indisponível para encaminhamento."))
+        content = html2plaintext(msg.body or "")
+        file = msg._cc_file()
+        if content != text or file.id != file_id or bool(msg.cc_media_kind) != bool(file):
+            raise UserError(_("A mensagem mudou. Confira novamente antes de encaminhar."))
+        partner = self._linked_contacts(dest).get(dest.id)
+        if (
+            target.get("group") != bool(dest.cc_is_group)
+            or target.get("name") != (partner.name if partner else dest.name)
+            or target.get("box") != dest.cc_box_id.name
+        ):
+            raise UserError(_("O destino mudou. Confira novamente."))
+        value = dict(text=content, key=key, destination=target["destination"])
+        if file:
+            file.check("read")
+            value["upload"] = dict(name=file.name, raw=file.raw, voice=msg.cc_media_kind == "voice")
+        # Same participant check, address pinning, idempotency and postcommit as Send.
+        return self.perform(dest.id, "send", value)
 
     def _send_text(self, ch, value):
         conn = self._connections()
@@ -353,6 +411,13 @@ class Message(models.Model):
             and msg.cc_generation == msg.cc_waha_id.generation
         )
         return dict(
+            forwardable=bool(
+                msg.cc_external_id
+                and not msg.cc_revoked
+                and msg.cc_direction in ("in", "out")
+                and msg.cc_state in ("received", "accepted", "sent", "delivered", "read", "played")
+                and (not msg.cc_media_kind or self._forwardable_media())
+            ),
             quotable=bool(
                 msg.cc_external_id
                 and not msg.cc_revoked
@@ -366,6 +431,15 @@ class Message(models.Model):
                 and not msg.cc_external_id
                 and not msg.cc_quote_id.cc_revoked
             ),
+        )
+
+    def _forwardable_media(self):
+        if self.cc_media_state != "ready" or self.cc_media_kind == "video":
+            return False
+        file = self._cc_file()
+        return (
+            file and file.file_size <= MAX_SEND
+            and (self.cc_media_kind == "voice" or file.mimetype != "audio/webm")
         )
 
     def _group_quote(self):

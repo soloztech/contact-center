@@ -13,7 +13,7 @@ class Media(http.Controller):
         auth="user",
         methods=["GET", "HEAD"],
     )
-    def content(self, message_id, attachment_id, download=False, **kwargs):
+    def content(self, message_id, attachment_id, download=False, thumbnail=False, **kwargs):
         try:
             msg = request.env["mail.message"].search(
                 [
@@ -31,9 +31,15 @@ class Media(http.Controller):
             if not attachment or attachment.id != attachment_id:
                 return request.not_found()
             attachment.check("read")
-            stream = request.env["ir.binary"]._get_stream_from(
-                attachment, "raw", filename=attachment.name
-            )
+            binary = request.env["ir.binary"]
+            if thumbnail:
+                if msg.cc_media_kind != "image" or attachment.mimetype not in ("image/png", "image/jpeg"):
+                    return request.not_found()
+                stream = binary._get_image_stream_from(
+                    attachment, "raw", filename=attachment.name, width=540, height=360
+                )
+            else:
+                stream = binary._get_stream_from(attachment, "raw", filename=attachment.name)
             if stream.type not in ("path", "data"):
                 return request.not_found()
             stream.conditional = True

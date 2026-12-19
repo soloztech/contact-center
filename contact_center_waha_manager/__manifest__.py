@@ -1,7 +1,7 @@
 {
     "name": "Contact Center - WAHA Session Manager",
     "summary": "Provisionamento e pareamento delegado de sessões GOWS",
-    "version": "16.0.0.8.0",
+    "version": "16.0.0.8.1",
     "development_status": "Alpha",
     "category": "Productivity/Discuss",
     "installable": True,
