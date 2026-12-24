@@ -132,6 +132,67 @@ class WahaCase(TransactionCase):
 
 
 class TestWaha(WahaCase):
+    def _ad_event(self, ref, *, text="Hello", out=False, **changes):
+        ev = self.event(ref, out=out)
+        ad = dict(sourceType="ad", sourceID="900001", title="Sample", body="Offer",
+                  sourceURL="https://www.instagram.com/p/Example/?tracking=private#fragment",
+                  thumbnailURL="https://example.invalid/track", ctwaClid="private")
+        ad.update(changes)
+        ev["payload"]["body"] = text
+        ev["payload"]["_data"]["Message"] = {
+            "extendedTextMessage": {"text": text, "contextInfo": {"externalAdReply": ad}}
+        }
+        return ev
+
+    def test_origin_scoped_to_message_history_and_rights(self):
+        panel = self.box.with_user(self.agent)
+        with patch("requests.sessions.Session.request", side_effect=AssertionError) as network:
+            first = self.process(self._ad_event("first", title="Sample\u202e \x00text"))
+            self.process(self._ad_event("first", title="Replay"))
+            ch = first.cc_channel_id
+            latest = self.process(self._ad_event("second", text="", sourceURL="https://example.invalid/"))
+            self.process(self.event("ordinary"))
+            rows = panel.get_messages(ch.id)
+            expected = dict(confirmed=True, title="Sample text", body="Offer",
+                            platform="Instagram", url="https://www.instagram.com/p/Example/")
+            self.assertEqual(rows[0]["body"], "Hello")
+            self.assertEqual(rows[0]["origin"], expected)
+            self.assertEqual(first.cc_origin, expected)
+            self.assertEqual(panel.history_context(ch.id, first.id)[0]["origin"], expected)
+            self.assertTrue(rows[1]["body"])
+            self.assertFalse(rows[1]["origin"]["url"])
+            self.assertFalse(rows[2]["origin"])
+            self.assertEqual(panel.latest_origin(ch.id)["message_id"], latest.id)
+            self.process(self.update("second"))
+            self.assertFalse(latest.cc_origin)
+            self.assertEqual(panel.latest_origin(ch.id), dict(expected, message_id=first.id, date=rows[0]["date"]))
+            self.box.write({"user_ids": [(3, self.agent.id)]})
+            with self.assertRaises(AccessError):
+                panel.latest_origin(ch.id)
+            network.assert_not_called()
+
+    def test_origin_signals_no_inference_or_unsafe_links(self):
+        hint = self.process(self._ad_event("hint", sourceID="", sourceType="post", showAdAttribution=True,
+                                           sourceURL="https://www.instagram.com@example.invalid/p/1"))
+        self.assertFalse(hint.cc_origin["confirmed"])
+        self.assertFalse(hint.cc_origin["url"])
+        self.assertFalse(self.process(self._ad_event("empty", text="", sourceID="")))
+        self.assertFalse(self.process(self._ad_event("out", out=True)).cc_origin)
+        self.assertFalse(self.process(self._ad_event("mixed", sourceApp="facebook")).cc_origin)
+        self.assertFalse(self.process(self._ad_event("plain", sourceType="post")).cc_origin)
+        for key in ("quoted", "forwarded"):
+            ev = self._ad_event(key)
+            ext = ev["payload"]["_data"]["Message"]["extendedTextMessage"]
+            if key == "quoted":
+                ext["contextInfo"] = {"quotedMessage": {"extendedTextMessage": dict(ext)}}
+            else:
+                ext["contextInfo"]["isForwarded"] = True
+            self.assertFalse(self.process(ev).cc_origin)
+        hint._cc_expire_content()
+        self.assertFalse(hint.cc_origin)
+        self.process(self._ad_event("hint"))
+        self.assertFalse(self.box.with_user(self.agent).latest_origin(hint.cc_channel_id.id))
+
     def test_contact_suggestions_only_remote_phone(self):
         self.route.allow_send = True
         msg = self.process(self.event(peer="000123@lid", alt=None))

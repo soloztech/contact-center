@@ -9,7 +9,8 @@ import { useOwnedDialogs, useService } from "@web/core/utils/hooks";
 import { GroupDirectory, GroupMention, ProfilePhoto, mentionsFor } from "./group_tools";
 import { Interactive, Vote } from "./interactive";
 import { Communication } from "./communication";
-import { ContactButton } from "./contact";
+import { ContextPanel } from "./context";
+import { useColumns } from "./columns";
 import { Dropdown } from "@web/core/dropdown/dropdown";
 import { DropdownItem } from "@web/core/dropdown/dropdown_item";
 import { available, criteria, describe, PersonalFilters } from "./filters";
@@ -138,6 +139,7 @@ class Inbox extends Component {
             current: null, messages: [], gallery: false, movements: 0, groupDirectory: null, interaction: null, picker: "", busy: false,
             drafts: {}, error: false, start: { box: "", phone: "", error: "" },
         });
+        this.columns = useColumns(this);
         this.quick = useQuickReplies(this);
         this.follow = useFollowup(this);
         this.textDraft = useTextDraft(this);
@@ -175,7 +177,7 @@ class Inbox extends Component {
             } else {
                 thread.el.scrollTop = thread.el.scrollHeight;
             }
-        }, () => [this.state.current, this.state.messages, this.state.screen]);
+        }, () => [this.state.current, this.state.messages, this.state.screen, this.columns.current().open]);
         // A dialog must not keep a revoked message on screen after a bus refresh.
         useEffect(() => {
             const f = this.forwarding;
@@ -436,6 +438,11 @@ class Inbox extends Component {
         return selected;
     }
 
+    toggleContext() {
+        this.rememberPosition();
+        this.columns.toggle();
+    }
+
     async contactChanged(id) {
         if (this.state.current?.id === id) {
             await this.refresh(id);
@@ -533,7 +540,11 @@ class Inbox extends Component {
             }
             if (hint === "receipt" && await this.refreshReceipts()) return;
             if (action || s.current?.id !== id) s.picker = "";
-            if (s.current?.id !== id) s.mobileTools = false;
+            if (s.current?.id !== id) {
+                s.mobileTools = false;
+                this.columns.state.overlay = false;
+                this.columns.state.menu = false;
+            }
             s.error = false;
             if (action) {
                 if (posting && (!original || s.drafts[id] !== original)) return;
@@ -854,7 +865,7 @@ class Inbox extends Component {
 Inbox.components = {
     HistorySearch, Movements,
     GroupDirectory, GroupMention, ProfilePhoto, Interactive, Vote, Communication,
-    PersonalFilters, GroupParticipants, FileGallery, ContactButton, MediaInput, MediaCard, Pager, Dropdown, DropdownItem,
+    PersonalFilters, GroupParticipants, FileGallery, ContextPanel, MediaInput, MediaCard, Pager, Dropdown, DropdownItem,
 };
 Inbox.template = "contact_center_ui.Inbox";
 registry.category("actions").add("contact_center_ui.inbox", Inbox);

@@ -1,7 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
 <templates xml:space="preserve">
     <t t-name="contact_center_ui.Documents" owl="1">
-        <div class="mt-3 mb-2">
+        <t t-if="props.panel">
+            <details t-foreach="props.documents.models" t-as="model" t-key="model" class="cc_doc_section"
+                     t-att-data-model="model" t-on-toggle="ev => this.toggle(model, ev.target.open)">
+                <summary><i class="fa fa-file-text-o"/> <t t-esc="props.documents.titles[model]"/></summary>
+                <t t-set="page" t-value="state.rows[model]"/>
+                <div t-if="page" class="cc_detail_content">
+                    <small t-if="page.error">Consulta indisponível. Confira o vínculo e suas permissões.</small>
+                    <small t-elif="!page.rows">Consultando…</small>
+                    <small t-elif="!page.rows.length">Sem registros visíveis.</small>
+                    <button t-foreach="page.rows || []" t-as="doc" t-key="doc.id" class="cc_doc_link"
+                            t-on-click="() => this.open(model, doc.id)" t-att-disabled="state.busy">
+                        <span t-esc="doc.name"/><small t-esc="doc.day"/>
+                    </button>
+                    <button t-if="page.rows and page.rows.length" class="cc_all_docs" t-att-disabled="state.busy"
+                            t-on-click="() => this.open(model)">Consultar todos <i class="fa fa-angle-right"/></button>
+                </div>
+            </details>
+            <p t-if="state.error" class="cc_error" role="alert">Confira o vínculo e suas permissões.</p>
+        </t>
+        <div t-else="" class="mt-3 mb-2">
             <small class="d-block text-muted mb-1">Consultar registros do contato e da empresa</small>
             <div class="d-flex flex-wrap gap-2">
                 <button type="button" class="btn btn-outline-secondary btn-sm"

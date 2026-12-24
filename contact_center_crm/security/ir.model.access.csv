@@ -1,0 +1,2 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_cc_crm_link_private,Private CRM conversation links,model_cc_crm_link,contact_center.group_agent,0,0,0,0

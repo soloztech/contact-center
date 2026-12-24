@@ -52,6 +52,15 @@ QUnit.module("Contact Center documents", hooks => {
         assert.notOk(panel.state.busy);
     });
 
+    QUnit.test("a rejected opening clears the sidebar preview", async assert => {
+        panel.props.panel = true;
+        panel.state.rows = { "example.document": { rows: [{ id: 41 }] } };
+        panel.orm.call = async () => { throw new Error("Revoked"); };
+        await panel.open("example.document", 41);
+        assert.deepEqual(panel.state.rows["example.document"], { error: true });
+        assert.strictEqual(dialogs.length, 0);
+    });
+
     QUnit.test("a bank document requires explicit confirmation and keeps the reviewed version", async assert => {
         const dialog = Object.create(DocumentDialog.prototype);
         const row = { id: 3, partner: 7 };

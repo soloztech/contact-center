@@ -31,9 +31,9 @@ class Inbox(models.Model):
         }
 
     @api.model
-    def contact_options(self, channel_id, query="", related_to=False):
+    def contact_options(self, channel_id, query="", related_to=False, summary=False):
         self = self.sudo(False).with_context({}, allowed_company_ids=[self.env.company.id])
-        result = super().contact_options(channel_id, query, related_to)
+        result = super().contact_options(channel_id, query, related_to, summary)
         current = result["current"]
         if current and not related_to:
             # The core has already checked visibility of the exact partner and its parents.
@@ -75,6 +75,14 @@ class Inbox(models.Model):
         view_ref = "tree_view_ref" if release.version_info[0] == 16 else "list_view_ref"
         context[view_ref] = types[model][1]
         return {"context": context, "resModel": model, "domain": domain}
+
+    @api.model
+    def recent_documents(self, channel_id, partner_id, entity_id, model):
+        """Reuse the list scope. The native form independently rechecks each selection."""
+        self = self.sudo(False).with_context({}, allowed_company_ids=[self.env.company.id])
+        options = self.commercial_documents(channel_id, partner_id, entity_id, model)
+        records = self.env[model].search(options["domain"], order="id desc", limit=5)
+        return [dict(id=r.id, name=r.display_name, date=r.create_date) for r in records]
 
     def _visible_documents(self, model, ids):
         definition = self._document_types().get(model)

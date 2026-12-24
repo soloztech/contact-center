@@ -71,6 +71,7 @@
                         <small t-if="m.media" t-esc="m.media.name || mediaLabel(m.media)"/>
                         <p t-if="m.parts" dir="auto"><t t-esc="m.parts[0]"/><mark t-esc="m.parts[1]"/><t t-esc="m.parts[2]"/></p>
                         <p t-elif="m.body" dir="auto" t-esc="m.body"/>
+                        <t t-if="s.target and m.origin and !m.revoked" t-call="contact_center_ui.Origin"><t t-set="origin" t-value="m.origin"/></t>
                         <button t-if="!s.target" class="cc_outline cc_history_context" t-on-click="() => this.context(m.id)">
                             Ver contexto <i class="fa fa-arrow-right" aria-hidden="true"/>
                         </button>

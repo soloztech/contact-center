@@ -133,8 +133,12 @@
             </dialog>
             <FileGallery t-if="c and state.gallery === c.id" t-key="c.id" conversation="c"
                          close="() => state.gallery = false" download.bind="download"/>
-            <div class="cc_grid">
-                <aside>
+            <t t-set="layout" t-value="columns.current()"/>
+            <div class="cc_grid" t-ref="columns" t-att-style="'grid-template-columns:' + layout.tracks"
+                 t-att-class="{cc_docked: layout.dock, cc_filter_drawer: !layout.filters and !layout.mobile, cc_show_filters: layout.menu}">
+                <button t-if="layout.menu and !layout.mobile and !layout.filters" class="cc_scrim" tabindex="-1" aria-label="Fechar filtros" t-on-click="() => this.columns.state.menu = false"/>
+                <aside t-on-keydown="ev => ev.key === 'Escape' and (this.columns.state.menu = false)">
+                    <button t-if="!layout.filters and !layout.mobile" class="cc_outline" t-on-click="() => this.columns.state.menu = false">Voltar à lista</button>
                     <button class="cc_mobile cc_primary" t-on-click="() => state.screen = 'list'">Ver lista</button>
                     <h3>Visão</h3>
                     <button t-foreach="views" t-as="view" t-key="view.id" class="cc_nav"
@@ -176,9 +180,13 @@
                     <p t-if="state.labels.length" class="cc_tip">Com vários marcadores, basta um deles. Os demais filtros se combinam.</p>
                     <small t-else="">Nenhum marcador cadastrado.</small>
                 </aside>
+                <t t-if="layout.handles.filters and !layout.mobile" t-call="contact_center_ui.Handle">
+                    <t t-set="h" t-value="layout.handles.filters"/><t t-set="label" t-value="'Largura dos filtros'"/>
+                </t>
                 <section class="cc_list">
                     <div class="cc_panel">
                         <div class="cc_line">
+                            <button t-if="!layout.filters and !layout.mobile" class="cc_toggle_filters" aria-label="Filtros" title="Filtros" t-on-click="() => this.columns.state.menu = true"><i class="fa fa-sliders"/></button>
                             <button class="cc_mobile cc_outline" t-on-click="() => state.screen = 'menu'">
                                 <i class="fa fa-sliders" aria-hidden="true"/> Filtros
                             </button>
@@ -285,7 +293,7 @@
                             <button t-foreach="group.items" t-as="row" t-key="row.id" class="cc_card"
                                     t-att-aria-current="c and row.id === c.id ? 'true' : 'false'"
                                     t-on-click="() => this.select(row)">
-                                <span t-attf-class="cc_avatar cc_avatar_{{row.id % 4}}" t-esc="row.initials"/>
+                                <t t-call="contact_center_ui.Avatar"/>
                                 <span class="cc_grow">
                                     <span class="cc_line">
                                         <i t-if="row.pinned" class="fa fa-thumb-tack cc_pinned" role="img" title="Fixada para mim" aria-label="Fixada para mim"/>
@@ -315,6 +323,9 @@
                     <Pager t-if="r.total > r.limit" offset="r.offset" limit="r.limit" total="r.total"
                            isEditable="false" withAccessKey="false" onUpdate.bind="changePage"/>
                 </section>
+                <t t-if="layout.handles.list and !layout.mobile" t-call="contact_center_ui.Handle">
+                    <t t-set="h" t-value="layout.handles.list"/><t t-set="label" t-value="'Largura das conversas'"/>
+                </t>
                 <section class="cc_chat">
                     <div t-if="!c" class="cc_empty">
                         <i class="fa fa-comment-o" aria-hidden="true"/>
@@ -326,18 +337,12 @@
                         <t t-set="canPost" t-value="c.member and !c.resolved"/>
                         <t t-set="draft" t-value="state.drafts[c.id]"/>
                         <t t-set="live" t-value="c.mode === 'live'"/>
-                        <div class="cc_panel cc_chat_head" t-att-class="{cc_compact: !state.mobileTools and !state.picker}">
+                        <div class="cc_panel cc_chat_head" t-att-class="{cc_compact: !state.mobileTools}">
                             <div class="cc_line">
                                 <button class="cc_mobile cc_outline" t-on-click="() => state.screen = 'list'">Voltar</button>
-                                <span t-attf-class="cc_avatar cc_avatar_{{c.id % 4}}" t-esc="c.initials"/>
+                                <t t-call="contact_center_ui.Avatar"/>
                                 <div class="cc_grow">
-                                    <h2 t-esc="c.contact ? c.contact.name : c.name"/>
-                                    <small t-if="c.contact" class="d-block">
-                                        <t t-if="c.contact.company">Empresa · número geral</t>
-                                        <t t-elif="c.contact.parent" t-esc="c.contact.parent"/>
-                                        <t t-else="">Pessoa</t>
-                                        <t t-if="c.name !== c.contact.name"> · No canal: <t t-esc="c.name"/></t>
-                                    </small>
+                                    <h2 class="cc_cut" t-att-title="c.contact ? c.contact.name : c.name" t-esc="c.contact ? c.contact.name : c.name"/>
                                     <small t-if="!state.searching and !r.rows.some(item => item.id === c.id)" class="d-block">
                                         Fora da lista exibida
                                     </small>
@@ -354,10 +359,20 @@
                                     <strong t-elif="c.kind === 'group'">Grupo · somente leitura</strong>
                                     <strong t-elif="!live">Observação · sem envio externo</strong>
                                 </div>
-                                <button type="button" class="cc_mobile cc_outline cc_mobile_tools" t-att-aria-expanded="state.mobileTools ? 'true' : 'false'"
-                                        t-on-click="() => state.mobileTools = !state.mobileTools">
-                                    <t t-if="state.mobileTools">Menos</t><t t-else="">Ações</t>
+                                <HistorySearch t-key="c.id" onFavorite.bind="showFavorite" focusId="follow.s.focusId" clearFocus="follow.clearFocus" conversation="c" busy="!!(state.busy or (draft and draft.recording))"/>
+                                <button t-if="canPost" class="cc_primary" t-att-disabled="state.busy" t-on-click="() => this.openPicker('resolve')">Resolver</button>
+                                <button t-elif="!c.resolved" class="cc_primary" t-att-disabled="state.busy" t-on-click="() => this.perform('join')">Entrar</button>
+                                <button t-elif="c.latest_id" class="cc_primary cc_reopen" t-att-disabled="state.busy"
+                                        t-on-click="() => this.openPicker('reopen')">Reabrir</button>
+                                <button class="cc_mobile_tools cc_outline" aria-label="Ações" title="Ações"
+                                        t-att-aria-expanded="state.mobileTools ? 'true' : 'false'"
+                                        t-on-click="() => state.mobileTools = !state.mobileTools"><i class="fa fa-ellipsis-h"/></button>
+                                <button class="cc_toggle_context" title="Detalhes da conversa" aria-label="Detalhes da conversa"
+                                        t-att-aria-expanded="layout.open ? 'true' : 'false'" t-on-click="toggleContext">
+                                    <i class="fa fa-address-card-o"/><span>Detalhes</span>
                                 </button>
+                            </div>
+                            <div class="cc_line cc_extra">
                                 <button t-if="c.kind === 'group' and c.box.can_manage_groups" class="cc_outline cc_group_access"
                                         aria-label="Informações do grupo" title="Informações do grupo" aria-haspopup="dialog"
                                         t-att-disabled="state.busy or (draft and draft.recording)"
@@ -370,16 +385,11 @@
                                         t-att-disabled="state.busy" t-on-click="() => this.perform(c.pinned ? 'unpin' : 'pin')">
                                     <i class="fa fa-thumb-tack" aria-hidden="true"/>
                                 </button>
-                                <ProfilePhoto t-if="c.can_photo" t-key="c.id" channelId="c.id" name="c.name"
-                                    group="c.kind === 'group'" busy="!!state.busy"/>
                                 <Communication t-if="live and canPost and c.destination and !c.blocked and c.box.communication"
                                     t-key="c.id + ':' + c.destination + ':' + c.box.communication.token"
                                     conversation="c" messages="state.messages" busy="!!(state.busy or (draft and draft.recording))"/>
-                                <ContactButton t-if="c.kind === 'direct'" t-key="c.id + ':' + canPost"
-                                    channelId="c.id" canManage="!!canPost" busy="state.busy" onChanged.bind="contactChanged"/>
                                 <GroupParticipants t-if="c.kind === 'group' and ['receive', 'reply'].includes(c.group_mode)"
                                     t-key="c.id" channelId="c.id" name="c.name" busy="!!(state.busy or (draft and draft.recording))"/>
-                                <HistorySearch t-key="c.id" onFavorite.bind="showFavorite" focusId="follow.s.focusId" clearFocus="follow.clearFocus" conversation="c" busy="!!(state.busy or (draft and draft.recording))"/>
                                 <button class="cc_outline cc_open_files" t-att-disabled="state.busy or (draft and draft.recording)"
                                         t-on-click="() => state.gallery = c.id">
                                     <i class="fa fa-folder-open-o" aria-hidden="true"/> Arquivos
@@ -390,7 +400,7 @@
                                     <t t-if="c.archived">Desarquivar</t><t t-else="">Arquivar</t>
                                 </button>
                             </div>
-                            <div class="cc_line">
+                            <div class="cc_line cc_extra">
                                 <small class="cc_grow">
                                     <t t-if="c.team.length">Atendentes: <t t-esc="c.team.join(', ')"/></t>
                                     <t t-elif="c.resolved">Atendimento encerrado</t>
@@ -401,13 +411,9 @@
                                     <t t-call="contact_center_ui.Remind"/>
                                     <button class="cc_outline" t-att-disabled="state.busy" t-on-click="() => this.openPicker('invite')">Convidar</button>
                                     <button class="cc_outline" t-att-disabled="state.busy" t-on-click="() => this.openPicker('transfer')">Transferir</button>
-                                    <button class="cc_primary" t-att-disabled="state.busy" t-on-click="() => this.openPicker('resolve')">Resolver</button>
                                 </t>
-                                <button t-elif="!c.resolved" class="cc_primary" t-att-disabled="state.busy" t-on-click="() => this.perform('join')">Entrar</button>
-                                <button t-elif="c.latest_id" class="cc_primary cc_reopen" t-att-disabled="state.busy"
-                                        t-on-click="() => this.openPicker('reopen')">Reabrir</button>
                             </div>
-                            <div class="cc_line">
+                            <div class="cc_line cc_extra">
                                 <label t-if="canPost" title="Prioridade para toda a equipe">Prioridade
                                     <select class="cc_priority" aria-label="Prioridade da equipe"
                                             t-att-disabled="state.busy or (draft and draft.recording)"
@@ -477,6 +483,7 @@
                                             <blockquote t-if="msg.quote" t-esc="msg.quote"/>
                                             <MediaCard t-if="msg.media" t-key="msg.id + ':' + msg.media.id" messageId="msg.id" media="msg.media"/>
                                             <span class="cc_body" t-if="msg.body" t-esc="msg.body"/>
+                                            <t t-if="msg.origin and !msg.revoked" t-call="contact_center_ui.Origin"><t t-set="origin" t-value="msg.origin"/></t>
                                             <div t-if="msg.rsvp" class="cc_poll" role="status" t-esc="msg.rsvp"/>
                                             <Vote t-if="msg.poll" t-key="msg.id" conversation="c" message="msg"
                                                 busy="!!(state.busy || (draft and (draft.note || draft.recording)))" refresh="refreshSoon"/>
@@ -650,6 +657,14 @@
                         </div>
                     </t>
                 </section>
+                <t t-if="layout.handles.details and !layout.mobile" t-call="contact_center_ui.Handle">
+                    <t t-set="h" t-value="layout.handles.details"/><t t-set="label" t-value="'Largura dos detalhes'"/>
+                </t>
+                <button t-if="layout.open and !layout.dock" class="cc_scrim" tabindex="-1" aria-label="Voltar à conversa" t-on-click="toggleContext"/>
+                <ContextPanel t-if="layout.open" t-key="c.id + ':' + (c.contact and [c.contact.id, c.contact.parent_id, c.contact.commercial].join('/')) + ':' + c.member"
+                    row="c" busy="!!(state.busy or (state.drafts[c.id] and state.drafts[c.id].recording))"
+                    revision="state.messages" close.bind="toggleContext" changed.bind="contactChanged" photo="refreshListSoon"
+                    gallery="() => state.gallery = c.id" movements="() => state.movements = c.id"/>
             </div>
         </div>
     </t>

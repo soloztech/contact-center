@@ -22,6 +22,7 @@ def _message_row(m, media):
         ),
         date=fields.Datetime.to_string(m.date),
         body=m._cc_text(),
+        origin=m.cc_origin if not m.cc_revoked and not m.cc_expired else False,
         media=media.get(m.id, False),
         direction=m.cc_direction,
         revoked=m.cc_revoked,
@@ -239,6 +240,7 @@ class Inbox(models.Model):
         group=False,
         participant=False,
         media_kind=False,
+        ad_origin=False,
     ):
         """Trusted adapter only: remote and native_id are scoped, normalized keys."""
         self.ensure_one()
@@ -283,6 +285,7 @@ class Inbox(models.Model):
             native_id=native_id,
             participant=participant,
             media_kind=media_kind,
+            ad_origin=ad_origin if inbound and not group else False,
             occurred_at=occurred_at,
             external_source=external_source if not inbound else False,
             partner=technical_author.partner_id.id if assigned else False,
@@ -481,6 +484,7 @@ class Inbox(models.Model):
                 )
             )
         boxes._group_panel(rows, modes)
+        boxes._contact_avatars(rows, contacts)
         group_boxes = (
             boxes._group_sources() if self.env.user.has_group("contact_center.group_manage_groups") else {}
         )
@@ -497,6 +501,23 @@ class Inbox(models.Model):
             labels=[dict(id=t.id, name=t.name, color=t.color) for t in labels],
             conversations=rows,
         )
+
+    @api.model
+    def latest_origin(self, channel_id):
+        """Last visible origin in this conversation, independent of a CRM link."""
+        self = self.sudo(False).with_context({}, allowed_company_ids=[self.env.company.id])
+        ch = self._checked(channel_id)
+        if ch.cc_is_group:
+            return False
+        messages = self.env["mail.message"]
+        messages.flush_model(["cc_channel_id", "cc_origin", "cc_revoked", "cc_expired", "date"])
+        msg = messages.search([
+            ("cc_channel_id", "=", ch.id), ("cc_direction", "=", "in"),
+            ("cc_origin", "!=", False), ("cc_revoked", "=", False), ("cc_expired", "=", False),
+        ], order="date desc,id desc", limit=1)
+        if msg and msg.cc_origin:
+            return dict(msg.cc_origin, message_id=msg.id, date=fields.Datetime.to_string(msg.date))
+        return False
 
     @api.model
     def get_messages(self, channel_id, before=False, limit=50):

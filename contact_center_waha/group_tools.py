@@ -15,7 +15,9 @@ from PIL import Image
 from urllib3.exceptions import HTTPError
 
 from odoo import SUPERUSER_ID, _, api, fields, models
+from odoo.addons.contact_center.inbox import CHANNEL
 from odoo.exceptions import AccessError, UserError, ValidationError
+from odoo.tools.image import image_process
 from odoo.tools.misc import hmac
 
 from .gows import group_key, peer_prefix
@@ -87,6 +89,29 @@ def _picture(result, field):
         raise Unconfirmed() from None
 
 
+class Avatar(models.Model):
+    """Short-lived channel thumbnail. Members' personal photos are never stored."""
+    _name = "cc.waha.avatar"
+    _description = "Private WAHA conversation thumbnail"
+
+    channel_id = fields.Many2one(CHANNEL, required=True, ondelete="cascade")
+    generation = fields.Char(required=True)
+    image = fields.Binary(attachment=False, required=True)
+
+    _sql_constraints = [("channel_unique", "unique(channel_id)", "One thumbnail per conversation.")]
+
+    @api.model
+    def _visible(self, ids):
+        return self.sudo().search([
+            ("channel_id", "in", ids), ("channel_id.cc_partner_id", "=", False),
+            ("create_date", ">", fields.Datetime.now() - timedelta(days=1)),
+        ])
+
+    @api.autovacuum
+    def _expire_avatars(self):
+        self.sudo().search([("create_date", "<=", fields.Datetime.now() - timedelta(days=1))]).unlink()
+
+
 class Inbox(models.Model):
     _inherit = "cc.inbox"
 
@@ -103,6 +128,22 @@ class Inbox(models.Model):
             if (row["box_id"] in mentions and row.get("group_mode") == "reply"
                     and not row.get("read_only") and self.env.uid in row["member_ids"]):
                 row["mentions"] = True
+
+        ids = [row["id"] for row in rows.values() if row.get("can_photo") and not row.get("contact")]
+        if ids:
+            for thumb in self.env["cc.waha.avatar"]._visible(ids):
+                row = rows[thumb.channel_id.id]
+                if thumb.generation == routes[row["box_id"]].generation:
+                    row["avatar"] = f"/contact-center/avatar/{row['id']}/w{thumb.id}"
+
+    def _avatar_bytes(self, channel_id, version):
+        if not version.startswith("w"):
+            return super()._avatar_bytes(channel_id, version)
+        ch, conn, _group, _peers = self._tools_scope(channel_id, "PHOTOS")
+        thumb = self.env["cc.waha.avatar"]._visible(ch.ids)
+        if thumb and version == f"w{thumb.id}" and thumb.generation == conn.generation:
+            return thumb.image
+        return False
 
     def _tools_scope(self, channel_id, feature):
         if type(channel_id) is not int or channel_id <= 0:
@@ -177,6 +218,14 @@ class Inbox(models.Model):
         except LOOKUP_ERRORS:
             raise UserError(_("A foto não está disponível.")) from None
         self._finish_lookup(ch, conn, group, "PHOTOS")
+        if not member:
+            # The post-lookup lock already protects the channel. Replacing the
+            # row invalidates the old URL, including an explicit empty result.
+            Avatar = self.env["cc.waha.avatar"].sudo()
+            Avatar.search([("channel_id", "=", ch.id)]).unlink()
+            if image and not ch.sudo().cc_partner_id:
+                raw = image_process(base64.b64decode(image), size=(96, 96))
+                Avatar.create(dict(channel_id=ch.id, generation=conn.generation, image=base64.b64encode(raw)))
         return image
 
     def _mention_selection(self, ch, value):

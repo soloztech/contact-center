@@ -648,24 +648,9 @@
         .cc_list > .cc_panel label { min-height: 28px; }
         .cc_list .cc_line + .cc_line { margin-top: 5px; }
         .cc_list .cc_grow[type="search"] { min-width: 90px; font-size: 16px; }
-        .cc_chat > .cc_chat_head.cc_compact {
-            > .cc_line:first-child > :not(.cc_grow):not(.cc_mobile):not(.cc_pin):not(.cc_open_history):not(.cc_group_access):not(dialog) { display: none; }
-            > .cc_line:nth-child(2) > :not(small):not(.cc_primary):not(dialog), > .cc_line:nth-child(3) { display: none; }
-            > .cc_line:nth-child(2) > small { flex-basis: auto; }
-            > .cc_line:first-child > .cc_grow { min-width: 80px; }
-            h2 { font-size: 15px; }
-        }
         .cc_message {
             max-width: 100%;
             .cc_options { opacity: 1 !important; height: 44px; width: 44px; }
-        }
-        .cc_chat > .cc_panel:first-child {
-            .cc_avatar { display: none; }
-            > .cc_line { gap: 5px; }
-            > .cc_line + .cc_line { margin-top: 4px; }
-            &:not(.cc_compact) > .cc_line:nth-child(2) small { flex-basis: 100%; }
-            &:not(.cc_compact) > .cc_line:first-child > .cc_grow { min-width: 58%; }
-            button { padding: 6px 8px; }
         }
         .cc_composer .cc_send { padding: 8px 10px; }
         .cc_entry > textarea.cc_grow { flex: 1 0 calc(100% - 86px); }

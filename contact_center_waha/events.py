@@ -405,6 +405,7 @@ class Event(models.Model):
                 msg._cc_revoke_file()
             change.update(
                 cc_revoked=True,
+                cc_origin=False,
                 body=_("Mensagem apagada"),
                 cc_quote_id=False,
                 cc_quote_ref=False,
