@@ -1,13 +1,21 @@
 # License AGPL-3.0-or-later
+import base64
+import hashlib
 import os
+from contextlib import nullcontext
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from odoo.exceptions import AccessError, UserError
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase, new_test_user
 
+from .. import media
+from ..gows import history_item
 from ..transport import Client, Unconfirmed
+
+PDF = b"%PDF-1.5\nfixture\n%%EOF"
 
 
 @tagged("post_install", "-at_install")
@@ -84,6 +92,8 @@ class TestRecovery(TransactionCase):
         self.calls.append(path)
         if path == "/api/sessions/support":
             return {"name": "support", "me": self.me, "status": "WORKING"}
+        if path == getattr(self, "detail_path", None):
+            return self.detail
         self.assertTrue(path.startswith("/api/support/chats/all/messages?"))
         self.assertIn("downloadMedia=false", path)
         self.assertIn("filter.timestamp.gte=1700000000", path)
@@ -113,6 +123,136 @@ class TestRecovery(TransactionCase):
             },
         }
 
+    def pdf(self, ref, **kwargs):
+        row = self.row(ref, **kwargs)
+        row.update(hasMedia=True, body="", media={"url": None})
+        row["_data"]["Message"] = {"documentMessage": {
+            "fileName": "fixture.pdf", "mimetype": "application/pdf", "fileLength": len(PDF),
+            "fileSHA256": base64.b64encode(hashlib.sha256(PDF).digest()).decode(),
+        }}
+        return row
+
+    def _admit(self, *rows):
+        self.rows = list(rows)
+        self.wiz.action_preview()
+        with patch.object(type(self.conn), "_defer", return_value=True) as defer:
+            self.wiz.action_apply()
+        defer.assert_called_once()
+        op, mid, params = defer.call_args.args
+        self.assertEqual(op, "capture")
+        self.assertNotIn("url", str(params))
+        return self.env["mail.message"].sudo().browse(mid), params
+
+    def _capture(self, msg, params, row, raw=PDF):
+        self.detail = dict(row, media={"url": "/api/files/support/" + msg.cc_external_id + ".pdf"})
+        with patch.object(Client, "download", return_value=raw) as download:
+            media._capture_one(
+                SimpleNamespace(cursor=lambda: nullcontext(self.env.cr)),
+                self.conn.id, self.conn.generation, msg.id, msg.cc_external_id, params,
+            )
+        return download
+
+    def test_direct_file_after_admission(self):
+        row = self.pdf("A_1")
+        self.detail_path = "/api/support/chats/902%40c.us/messages/false_902%40c.us_A_1?downloadMedia=true"
+        msg, params = self._admit(row)
+        self.assertEqual(msg.cc_media_state, "pending")
+        self.assertEqual(len(self.calls), 6)
+        self._capture(msg, params, row).assert_called_once()
+        self.assertEqual(self.calls[-2], self.detail_path)
+        self.assertEqual(msg.cc_media_state, "ready")
+        self.assertEqual(msg._cc_file().raw, PDF)
+        msg._cc_expire_content(media_only=True)
+        with patch.object(type(self.conn), "_defer") as defer:
+            self.wiz.action_preview()
+            self.wiz.action_apply()
+            defer.assert_not_called()
+        self.assertTrue(msg.cc_media_expired)
+        self.assertFalse(msg.attachment_ids)
+
+    def test_limit_one_file_and_require_new_preview(self):
+        self.rows = [self.pdf("A"), self.pdf("B", seconds=1), self.row("C", seconds=2, out=True)]
+        self.wiz.action_preview()
+        fingerprint = self.wiz.fingerprint
+        with patch.object(type(self.conn), "_defer", return_value=True) as defer:
+            self.wiz.action_apply()
+            self.assertIn("Mídias para nova conferência: 1", self.wiz.summary)
+            self.wiz.fingerprint = fingerprint
+            with self.assertRaises(UserError):
+                self.wiz.action_apply()
+            self.wiz.action_preview()
+            self.wiz.action_apply()
+        ids = [call.args[1] for call in defer.call_args_list]
+        messages = self.env["mail.message"].sudo().browse(ids)
+        self.assertEqual(messages.mapped("cc_external_id"), ["B", "A"])
+        self.assertFalse(messages.cc_channel_id.cc_episode_id)
+
+    def test_no_capture_on_revocation_or_lost_access(self):
+        msg, params = self._admit(self.pdf("A"))
+        self.conn._apply_event(dict(action="message.revoked", remote="whatsapp:pn:901:pn:902",
+                                    direction="in", native_id="A"))
+        self._capture(msg, params, self.rows[0]).assert_not_called()
+        self.assertFalse(msg.attachment_ids)
+        msg, params = self._admit(self.pdf("B"))
+        self.box.user_ids = [(3, self.manager.id)]
+        self._capture(msg, params, self.rows[0]).assert_not_called()
+        self.assertFalse(msg.attachment_ids)
+        self.assertEqual(len(self.calls), 12)
+
+    def test_access_removed_during_download_discards_bytes(self):
+        row = self.pdf("DURING")
+        msg, params = self._admit(row)
+        self.detail_path = "/api/support/chats/902%40c.us/messages/false_902%40c.us_DURING?downloadMedia=true"
+        self.detail = dict(row, media={"url": "/api/files/support/DURING.pdf"})
+
+        def lose_access(*args):
+            self.box.user_ids = [(3, self.manager.id)]
+            return PDF
+
+        with patch.object(Client, "download", side_effect=lose_access) as download:
+            media._capture_one(
+                SimpleNamespace(cursor=lambda: nullcontext(self.env.cr)), self.conn.id,
+                self.conn.generation, msg.id, msg.cc_external_id, params,
+            )
+        download.assert_called_once()
+        self.assertFalse(msg.attachment_ids)
+        self.assertEqual(msg.cc_media_state, "failed")
+
+    def test_new_digest_requires_a_new_preview(self):
+        self.rows = [self.pdf("CHANGED")]
+        self.wiz.action_preview()
+        node = self.rows[0]["_data"]["Message"]["documentMessage"]
+        node["fileSHA256"] = base64.b64encode(b"x" * 32).decode()
+        with patch.object(type(self.conn), "_defer") as defer:
+            with self.assertRaises(UserError):
+                self.wiz.action_apply()
+            defer.assert_not_called()
+
+    def test_detail_identity_and_bytes(self):
+        for ref in ("MISMATCH", "DIGEST", "BYTES"):
+            row = self.pdf(ref)
+            self.detail_path = f"/api/support/chats/902%40c.us/messages/false_902%40c.us_{ref}?downloadMedia=true"
+            msg, params = self._admit(row)
+            if ref == "MISMATCH":
+                row["_data"]["Info"]["Chat"] = "903@c.us"
+            elif ref == "DIGEST":
+                row["_data"]["Message"]["documentMessage"]["fileSHA256"] = base64.b64encode(b"x"*32).decode()
+            download = self._capture(msg, params, row, PDF.replace(b"1.5", b"1.6"))
+            self.assertEqual(download.call_count, int(ref == "BYTES"))
+            self.assertEqual(msg.cc_media_state, "failed" if ref == "BYTES" else "unavailable")
+            self.assertFalse(msg.attachment_ids)
+
+    def test_media_scope_and_retention(self):
+        private = self.pdf("PRIVATE")
+        private["_data"]["Message"]["documentMessage"]["viewOnce"] = True
+        self.rows = [private, self.pdf("GROUP", peer="12@g.us"), self.pdf("OUT", out=True)]
+        self.wiz.action_preview()
+        self.assertFalse(self.wiz.fingerprint)
+        self.rows = [self.pdf("OLD")]
+        self.box.write({"retention_enabled": True, "retention_direct_media_days": 7})
+        self.wiz.action_preview()
+        self.assertFalse(self.wiz.fingerprint)
+
     def test_preview_and_overlap(self):
         self.rows = [
             self.row("A"),
@@ -141,6 +281,87 @@ class TestRecovery(TransactionCase):
         self.assertTrue(current["archived"])
         self.assertFalse(current["unread"])
         self.assertEqual(len(self.ui.get_messages(row["id"])), 3)
+
+    def test_duplicate_identity_is_scoped_and_idempotent(self):
+        self.rows = [
+            self.row("A"), self.row("A"), self.row("A", out=True),
+            self.row("A", peer="903@c.us"), self.row("A", peer="123@lid"),
+        ]
+        self.wiz.action_preview()
+        self.assertIn("Diretas: 4", self.wiz.summary)
+        self.assertIn("Só na WAHA: 4", self.wiz.summary)
+        self.wiz.action_apply()
+        self.assertIn("Novas mensagens: 4", self.wiz.summary)
+        self.wiz.action_preview()
+        self.assertIn("Em comum: 4", self.wiz.summary)
+        self.wiz.action_apply()
+        self.assertIn("Novas mensagens: 0", self.wiz.summary)
+        self.assertEqual(len(self.ui.get_panel()["conversations"]), 3)
+
+    def test_duplicate_file_is_one_capture(self):
+        self._admit(self.pdf("FILE"), self.pdf("FILE"))
+        self.assertIn("Mídias para nova conferência: 0", self.wiz.summary)
+
+    def test_conflicting_history_is_not_applied(self):
+        changed = self.row("A")
+        changed["body"] = changed["_data"]["Message"]["conversation"] = "Other"
+        for first, second in (
+            (self.row("A"), changed),
+            (self.row("A"), self.pdf("A")),
+            (self.row("A", alt="123@lid"), self.pdf("A", peer="123@lid")),
+        ):
+            for self.rows in ([first, second], [second, first]):
+                with self.assertRaisesRegex(UserError, "versões diferentes"):
+                    self.wiz.action_preview()
+        self.assertFalse(self.ui.get_panel()["conversations"])
+
+    def test_known_addresses_cannot_hide_conflicting_history(self):
+        self.conn._apply_event(history_item(self.row("FIRST", alt="123@lid"), self.me, self.conn.owner))
+        first, second = self.row("A"), self.pdf("A", peer="123@lid")
+        for self.rows in ([first, second], [second, first]):
+            with self.assertRaisesRegex(UserError, "versões diferentes"):
+                self.wiz.action_preview()
+        self.assertFalse(self.wiz.fingerprint)
+        # One explicit pair must still count once, and the other direction is distinct.
+        self.rows = [self.row("A", alt="123@lid"), self.row("A", out=True, peer="123@lid")]
+        self.wiz.action_preview()
+        self.assertIn("Só na WAHA: 2", self.wiz.summary)
+        self.wiz.action_apply()
+        self.assertIn("Novas mensagens: 2", self.wiz.summary)
+
+    def test_new_address_binding_invalidates_preview_even_before_id_matches(self):
+        self.rows = [self.row("MISSING", peer="123@lid")]
+        self.wiz.action_preview()
+        self.conn._apply_event(history_item(self.row("LIVE", alt="123@lid"), self.me, self.conn.owner))
+        with self.assertRaises(UserError):
+            self.wiz.action_apply()
+        (ch,) = self.ui.get_panel()["conversations"]
+        self.assertEqual(len(self.ui.get_messages(ch["id"])), 1)
+        self.wiz.action_preview()
+        self.wiz.action_apply()
+        self.assertEqual(len(self.ui.get_messages(ch["id"])), 2)
+
+    def test_full_second_cannot_be_subdivided(self):
+        self.wiz.stop = self.wiz.start
+        rows = [self.row("FULL%d" % i) for i in range(100)]
+        with patch.object(Client, "history", return_value=rows) as history:
+            with self.assertRaisesRegex(UserError, "único segundo"):
+                self.wiz.action_preview()
+            history.assert_called_once_with(1700000000, 1700000000, 100)
+        self.assertFalse(self.wiz.fingerprint)
+        self.assertFalse(self.ui.get_panel()["conversations"])
+
+    def test_live_text_invalidates_previous_preview(self):
+        self.rows = [self.row("A"), self.pdf("FILE")]
+        self.wiz.action_preview()
+        self.conn._apply_event(history_item(self.rows[0], self.me, self.conn.owner))
+        with patch.object(type(self.conn), "_defer") as defer:
+            with self.assertRaises(UserError):
+                self.wiz.action_apply()
+            defer.assert_not_called()
+        self.wiz.action_preview()
+        self.assertIn("Em comum: 1", self.wiz.summary)
+        self.assertIn("Só na WAHA: 1", self.wiz.summary)
 
     def test_answered_gap_does_not_open(self):
         self.rows = [self.row("A"), self.row("answer", 1, True)]
@@ -194,6 +415,18 @@ class TestRecovery(TransactionCase):
         with self.assertRaises(AccessError):
             self.wiz.action_apply()
         self.assertEqual(len(self.calls), 3)
+        self.assertFalse(self.ui.get_panel()["conversations"])
+
+    def test_revoke_mid_lookup_aborts_apply(self):
+        self.rows = [self.row("A")]
+        self.wiz.action_preview()
+
+        def revoke(*args):
+            self.box.write({"user_ids": [(3, self.manager.id)]})
+            return self.rows
+
+        with patch.object(Client, "history", side_effect=revoke), self.assertRaises(AccessError):
+            self.wiz.action_apply()
         self.assertFalse(self.ui.get_panel()["conversations"])
 
     def test_fail_closed(self):

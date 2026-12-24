@@ -1,28 +1,68 @@
 # License AGPL-3.0-or-later
-from odoo import _, fields, models
+from urllib.parse import quote
+
+from odoo import _, api, fields, models
+from odoo.addons.contact_center.groups import group_mode
 from odoo.exceptions import AccessError, UserError, ValidationError
 
 from .gows import group_key, peer_prefix
 from .transport import Unconfirmed
 
 
+class Inbox(models.Model):
+    _inherit = "cc.inbox"
+
+    def _group_sources(self):
+        sources = super()._group_sources()
+        sources.update({conn.box_id.id: conn for conn in self.sudo().waha_connection_ids})
+        return sources
+
+
+class Access(models.Model):
+    _inherit = "cc.group"
+
+    def write(self, vals):
+        result = super().write(vals)
+        if {"since", "mode"} & vals.keys():
+            # The cache and roster lookup share this lock even when the cache is empty.
+            self.env["cc.waha.group"].sudo().search([
+                ("policy_id", "in", self.ids),
+            ]).write({"participant_cache": False})
+        return result
+
+
 class Group(models.Model):
-    """Explicit activation only. An absent row denies group intake."""
+    """Transport identity. Speakers and receipt evidence keep their original IDs."""
 
     _name = "cc.waha.group"
-    _description = "WhatsApp group policy"
+    _description = "WhatsApp group identity"
 
     connection_id = fields.Many2one("cc.waha.connection", required=True, ondelete="cascade")
     jid = fields.Char(required=True)
-    name = fields.Char(required=True)
-    mode = fields.Selection(
-        [("off", "Disabled"), ("receive", "Receive"), ("reply", "Receive and reply")],
-        default="off",
-        required=True,
-    )
-    since = fields.Datetime()
+    policy_id = fields.Many2one("cc.group", required=True, ondelete="restrict")
+    name = fields.Char(related="policy_id.name", readonly=False)
+    mode = fields.Selection(related="policy_id.mode", readonly=False)
+    since = fields.Datetime(related="policy_id.since", readonly=False)
 
-    _sql_constraints = [("scope", "unique(connection_id,jid)", "Group already configured.")]
+    _sql_constraints = [
+        ("scope", "unique(connection_id,jid)", "Group already configured."),
+        ("policy", "unique(policy_id)", "Group already linked."),
+    ]
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        for vals in vals_list:
+            conn = self.env["cc.waha.connection"].browse(vals["connection_id"])
+            key = peer_prefix(conn.owner) + group_key(vals["jid"])
+            if not vals.get("policy_id"):
+                data = {k: vals.pop(k) for k in ("name", "mode", "since") if k in vals}
+                vals["policy_id"] = self.env["cc.group"].create(
+                    dict(data, box_id=conn.box_id.id, key=key)
+                ).id
+            policy = self.env["cc.group"].browse(vals["policy_id"])
+            if policy.box_id != conn.box_id or policy.key != key:
+                raise ValidationError(_("O grupo não corresponde à caixa."))
+        return super().create(vals_list)
 
     def _speaker(self, keys, name=None):
         """Match only participant addresses proven in this group; never merge two guests."""
@@ -93,24 +133,71 @@ class Connection(models.Model):
             "params": {"connection_id": self.id},
         }
 
-    def _group(self, jid):
+    def _group(self, jid, *, configured=False):
         self.ensure_one()
-        return (
-            self.env["cc.waha.group"]
-            .sudo()
-            .search([("connection_id", "=", self.id), ("jid", "=", jid)], limit=1)
-        )
+        groups = self.env["cc.waha.group"].sudo()
+        policy = self.box_id.group_policy
+        if not configured and policy == "none":
+            return groups
+        group = groups.search([("connection_id", "=", self.id), ("jid", "=", jid)], limit=1)
+        if group and not configured and group_mode(policy, group.mode) == "off":
+            return groups
+        return group
 
-    def _group_for_channel(self, ch):
+    def _admit_group(self, jid, occurred_at):
+        if self.box_id.group_policy == "none":
+            return False
+        group = self._group(jid, configured=True)
+        key = peer_prefix(self.owner) + group_key(jid)
+        policy = self.box_id._admit_group(
+            key, _("Grupo %s") % jid.split("@")[0], occurred_at, group.policy_id,
+        )
+        if not policy:
+            return False
+        return group or self._cc_bind_group(policy)
+
+    def _group_jid(self, key):
+        prefix = peer_prefix(self.owner) + "group:"
+        if not key.startswith(prefix):
+            raise AccessError(_("Grupo fora desta conexão."))
+        jid = key[len(prefix):] + "@g.us"
+        group_key(jid)
+        return jid
+
+    def _cc_bind_group(self, group):
+        return self.env["cc.waha.group"].sudo().create({
+            "connection_id": self.id, "jid": self._group_jid(group.key), "policy_id": group.id,
+        })
+
+    def _cc_cancel_groups(self, group=None, channel=None):
+        """Cancel only unreserved operations, for one group or a paused inbox."""
+        pending = [("connection_id", "=", self.id), ("state", "=", "pending")]
+        changes = pending + ([("target", "=", self._group_jid(group.key))] if group else [])
+        self.env["cc.waha.group.change"].sudo().search(changes).write({"state": "failed"})
+        if group and not channel:
+            return
+        channel_field = "cc_channel_id" if group else "cc_channel_id.cc_is_group"
+        target = channel.id if group else True
+        self.env["mail.message"].sudo().search([
+            ("cc_waha_id", "=", self.id), ("cc_state", "=", "pending"),
+            (channel_field, "=", target),
+        ]).write({"cc_state": "failed"})
+        self.env["cc.waha.action"].sudo().search(
+            pending + [("message_id." + channel_field, "=", target)]
+        ).write({"state": "failed"})
+
+    def _group_for_channel(self, ch, *, history=False):
         if not ch.cc_is_group or ch.cc_box_id != self.box_id:
             return self.env["cc.waha.group"]
         keys = self._addresses(ch)
         prefix = peer_prefix(self.owner) + "group:"
         if len(keys) != 1 or not keys[0].startswith(prefix):
             return self.env["cc.waha.group"]
-        return self._group(keys[0][len(prefix) :] + "@g.us")
+        return self._group(keys[0][len(prefix) :] + "@g.us", configured=history)
 
     def _group_page(self, offset):
+        if self.box_id.group_policy == "none":
+            raise UserError(_("A recepção de grupos está desativada nesta caixa."))
         if not self.enabled or type(offset) != int or not 0 <= offset <= 100000 or offset % 100:
             raise UserError(_("Invalid session or page."))
         try:
@@ -136,64 +223,63 @@ class Connection(models.Model):
         except (KeyError, TypeError, ValueError, AttributeError, Unconfirmed):
             raise UserError(_("Não foi possível validar os grupos desta conexão.")) from None
 
+    def _cc_group_page(self, offset):
+        page, more = self._group_page(offset)
+        prefix = peer_prefix(self.owner)
+        return {prefix + group_key(jid): name for jid, name in page.items()}, more
+
+    def _cc_group_name(self, key):
+        """Verify the precise group without scanning the session's directory."""
+        jid = self._group_jid(key)
+        if not self.enabled:
+            raise UserError(_("Conexão indisponível."))
+        try:
+            client = self.sudo()._client()
+            client.verify()
+            row = client.request(f"/api/{self.session}/groups/{quote(jid, safe='')}")
+            self._check_lookup_access()
+            if row["JID"] != jid or any(row.get(k) for k in ("IsEphemeral", "IsParent", "Suspended")):
+                raise Unconfirmed()
+            return (row.get("Name") or jid)[:160]
+        except (KeyError, TypeError, ValueError, AttributeError, Unconfirmed):
+            raise UserError(_("Não foi possível confirmar este grupo.")) from None
+
     def group_options(self, offset=-1):
         self._group_admin()
-        policies = (
-            self.env["cc.waha.group"]
-            .sudo()
-            .search([("connection_id", "=", self.id)], order="name,id")
-        )
-        configured = {p.jid: p.mode for p in policies}
-        page, more = (
-            ({p.jid: p.name for p in policies}, False) if offset == -1 else self._group_page(offset)
-        )
+        policy = self.box_id.group_policy
+        domain = [("connection_id", "=", self.id)]
+        more = False
+        if offset != -1:
+            page, more = self._group_page(offset)
+            domain.append(("jid", "in", list(page)))
+        groups = self.env["cc.waha.group"].sudo().search(domain, order="id")
+        configured = {g.jid: g.mode for g in groups}
+        if offset == -1:
+            page = {g.jid: g.name for g in groups}
         return {
             "session": self.session,
             "box": self.box_id.name,
+            "receive_groups": policy != "none",
+            "group_policy": policy,
             "more": more,
-            "rows": [dict(jid=k, name=n, mode=configured.get(k, "off")) for k, n in page.items()],
+            "rows": [
+                dict(jid=jid, name=name, configured=configured.get(jid, "auto"),
+                     mode=group_mode(policy, configured.get(jid, "auto")))
+                for jid, name in page.items()
+            ],
         }
 
-    def set_group_mode(self, jid, mode, offset=-1):
-        self = self.with_context({}, allowed_company_ids=self.env.companies.ids)
+    def set_group_mode(self, jid, mode, offset=-1, expected_policy=None):
+        """Compatibility with callers of the previous technical action."""
+        self = self.with_context({}, allowed_company_ids=[self.env.company.id])
         self._group_admin()
-        if not isinstance(jid, str) or mode not in ("off", "receive", "reply"):
+        self.box_id._require_group_manager()
+        if not isinstance(jid, str):
             raise ValidationError(_("Invalid group policy."))
-        if mode == "reply" and not self._can_send():
-            raise AccessError(_("Sending is disabled on this connection."))
-        group = self._group(jid)
-        if not group or (mode != "off" and (group.mode == "off" or offset != -1)):
-            page, _more = self._group_page(offset)
-            if jid not in page:
-                raise UserError(_("Group not found in the verified list."))
-            name = page[jid]
-        else:
-            name = group.name
         key = peer_prefix(self.owner) + group_key(jid)
-        vals = {"name": name, "mode": mode}
-        if mode != "off" and (not group or group.mode == "off"):
-            vals["since"] = fields.Datetime.now()
-        if group:
-            group.write(vals)
-        elif mode != "off":
-            self.env["cc.waha.group"].sudo().create(dict(vals, jid=jid, connection_id=self.id))
-        ch = (
-            self.env["cc.alias"]
-            .sudo()
-            .search([("box_id", "=", self.box_id.id), ("key", "=", key)])
-            .channel_id
+        current = self.box_id._group_record(key)
+        row = self.box_id._set_group(
+            self.sudo(), key, mode, expected_policy or self.box_id.group_policy,
+            current.mode if current else "auto", offset, False,
         )
-        if ch:
-            ch._cc_lock(change=True)
-            if name != ch.name:
-                ch.name = name
-            if mode != "reply":
-                self.env["mail.message"].sudo().search(
-                    [
-                        ("cc_channel_id", "=", ch.id),
-                        ("cc_state", "=", "pending"),
-                        ("cc_waha_id", "=", self.id),
-                    ]
-                ).write({"cc_state": "failed"})
-            self.box_id._notify_agents()
-        return dict(jid=jid, name=name, mode=mode)
+        return dict(jid=jid, name=row["name"], mode=row["mode"], configured=row["configured"])

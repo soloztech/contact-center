@@ -6,10 +6,11 @@ import { useService } from "@web/core/utils/hooks";
 
 export function mediaLabel(m) {
     return { voice: _t("Mensagem de voz"), audio: _t("Áudio"), image: _t("Imagem"),
-        pdf: _t("Documento PDF"), video: _t("Vídeo") }[m.kind] || _t("Arquivo");
+        pdf: _t("Documento PDF"), video: _t("Vídeo"), ptv: _t("Nota de vídeo"),
+        sticker: _t("Figurinha"), gif: _t("GIF") }[m.kind] || _t("Arquivo");
 }
 
-function sizeLabel(bytes) {
+export function sizeLabel(bytes) {
     return bytes < 1048576 ? Math.ceil(bytes / 1024) + " KB" : (bytes / 1048576).toFixed(1) + " MB";
 }
 
@@ -79,7 +80,7 @@ export class MediaCard extends Component {
     get label() { return mediaLabel(this.props.media); }
     get size() { return sizeLabel(this.props.media.size); }
     get status() {
-        return { pending: _t("Recebendo arquivo…"), too_large: _t("Acima de 8 MiB"),
+        return { pending: _t("Recebendo arquivo…"), too_large: _t("Acima do limite de recebimento"),
             failed: _t("Falha na captura"), expired: _t("Mídia expirada"),
             unsupported: _t("Formato não suportado") }[this.props.media.state] || _t("Arquivo indisponível");
     }
@@ -94,12 +95,14 @@ export async function upload(id, attempt) {
     form.append("channel_id", id);
     form.append("file", attempt.file);
     form.append("voice", attempt.voice ? "1" : "0");
+    form.append("note", attempt.videoNote ? "1" : "0");
     form.append("reply_to", attempt.reply_to || "");
     for (const key of ["key", "text", "destination"]) form.append(key, attempt[key]);
     const response = await fetch("/contact-center/media/send", {
         method: "POST", body: form, credentials: "same-origin", redirect: "error",
     });
-    const result = await response.json();
+    const result = response.status === 413 ? { error: _t("O servidor recusou o tamanho do arquivo.") } :
+        await response.json();
     if (!response.ok || !result.ok) {
         const error = new Error(result.error || _t("Envio não confirmado."));
         error.data = { name: response.status === 403 ? "odoo.exceptions.AccessError" : "odoo.exceptions.UserError",
@@ -108,11 +111,35 @@ export async function upload(id, attempt) {
     }
 }
 
+export function checkAttachment(draft, file) {
+    if (!file.size || file.size > 37 * 1024 * 1024) return _t("Envie um arquivo de até 37 MiB.");
+    if ((file.type === "image/webp" || /\.webp$/i.test(file.name)) && file.size > 500 * 1024) return _t("Figurinha acima de 500 KiB.");
+    if (draft.body.length > 1024) return _t("Reduza a legenda para até 1.024 caracteres antes de anexar.");
+}
+
+export function attachFile(draft, file, voice = false) {
+    Object.assign(draft, { file, voice, attempt: null, videoNote: false, more: [] });
+}
+
+// Drop an item only after Odoo accepted it. A lost response keeps the same key for a manual retry.
+export async function uploadFiles(id, draft, nextKey, send = upload) {
+    for (;;) {
+        const attempt = draft.attempt;
+        await send(id, attempt);
+        if (!draft.more?.length) return;
+        const file = draft.more.shift();
+        const next = { file, key: nextKey(), text: "", reply_to: false, destination: attempt.destination };
+        Object.assign(draft, { file, body: "", replyTo: false, videoNote: false, attempt: next });
+    }
+}
+
 export class MediaInput extends Component {
     setup() {
         this.notify = useService("notification");
         this.picker = useRef("picker");
         this.preview = useRef("preview");
+        this.imageDialog = useRef("draftImageDialog");
+        const large = useRef("draftImageLarge");
         this.mic = navigator.mediaDevices?.getUserMedia && window.MediaRecorder;
         onWillDestroy(() => {
             this.gone = true;
@@ -123,25 +150,42 @@ export class MediaInput extends Component {
             if (player && this.props.draft.file) {
                 const url = URL.createObjectURL(this.props.draft.file);
                 player.src = url;
+                if (large.el) large.el.src = url;
                 return () => URL.revokeObjectURL(url);
             }
         }, () => [this.props.draft.file, this.preview.el]);
     }
+    get image() {
+        return ["image/png", "image/jpeg"].includes(this.props.draft.file?.type);
+    }
     get size() { return sizeLabel(this.props.draft.file.size); }
+    get video() { return this.props.draft.file?.type === "video/mp4"; }
+    get names() { return this.props.draft.more.map(f => f.name).join(", "); }
     select(file, voice = false) {
         if (!file) return;
-        if (!file.size || file.size > 5 * 1024 * 1024 || this.props.draft.body.trim().length > 1024) {
-            this.notify.add(_t("Envie até 5 MiB e use no máximo 1.024 caracteres na legenda."), { type: "warning" });
-            return;
-        }
-        Object.assign(this.props.draft, { file, voice, attempt: null });
+        const error = checkAttachment(this.props.draft, file);
+        if (error) return this.notify.add(error, { type: "warning" });
+        attachFile(this.props.draft, file, voice);
     }
     pick(ev) {
-        this.select(ev.target.files[0]);
+        const [file, ...more] = ev.target.files;
         ev.target.value = "";
+        if (this.gone || this.props.busy || !file) return;
+        if (!more.length && ["image/jpeg", "image/png"].includes(file.type)) return this.props.onImage(file);
+        const draft = this.props.draft;
+        if (draft.file || draft.recording) return;
+        for (const item of [file, ...more]) {
+            const problem = checkAttachment(draft, item);
+            if (problem) return this.notify.add(item.name + " · " + problem, { type: "warning" });
+            if (!/\.(jpg|jpeg|png|gif|webp|mp4|m4a|mp3|ogg|opus|pdf|docx?|xlsx?|pptx?|odt|ods|odp|zip|rar|7z|csv|txt)$/i.test(item.name)) {
+                return this.notify.add(_t("Formato não suportado") + " · " + item.name, { type: "warning" });
+            }
+        }
+        attachFile(draft, file);
+        draft.more = more;
     }
     remove() {
-        Object.assign(this.props.draft, { file: null, voice: false, attempt: null });
+        attachFile(this.props.draft, null);
     }
     async record() {
         const draft = this.props.draft;
@@ -192,4 +236,4 @@ export class MediaInput extends Component {
     }
 }
 MediaInput.template = "contact_center_ui.MediaInput";
-MediaInput.props = { draft: Object, busy: Boolean };
+MediaInput.props = { draft: Object, busy: Boolean, onImage: Function };

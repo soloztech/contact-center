@@ -65,7 +65,7 @@
         &.cc_outline { border: 1px solid $line; }
     }
 
-    .cc_start_dialog {
+    .cc_start_dialog, .cc_action_dialog, .cc_group_people {
         width: 420px;
         max-width: 92vw;
         border: 1px solid $line;
@@ -78,6 +78,49 @@
         label { display: grid; gap: 5px; font-weight: 600; }
         input, select { width: 100%; font-size: 15px; font-weight: 400; }
         p[role="alert"] { color: #9b341b; font-size: 13px; }
+    }
+    .cc_group_people {
+        &[open] { display: flex; flex-direction: column; gap: 12px; }
+        width: 490px;
+        max-height: 90vh;
+        ul {
+            list-style: none;
+            overflow: auto;
+            padding: 0;
+            margin: 0;
+            min-height: 5rem;
+        }
+        li {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 10px 2px;
+            border-top: 1px solid $line;
+            small { flex: none; }
+        }
+    }
+    .cc_action_dialog {
+        &[open] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+        blockquote { max-height: 24vh; overflow: auto; white-space: pre-wrap; }
+        textarea { width: 100%; resize: vertical; min-height: 80px; font-size: 16px; font-weight: 400; }
+        .cc_line { justify-content: flex-end; }
+        .cc_warning { color: #9b341b; }
+        .cc_confirm_delete { background: #a22c27; color: white; font-weight: 600; }
+        .cc_confirm_delete:hover { background: #811c18; }
+        .cc_reactors {
+            display: flex;
+            gap: 10px;
+            align-items: baseline;
+            span { font-size: 18px; }
+        }
+        .cc_emoji_picker {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
+            gap: 6px;
+            button { padding: 0; min-height: 44px; font-size: 24px; }
+            button[aria-pressed=true] { border: 1px solid $green; opacity: 1; }
+        }
     }
     .cc_grid {
         flex: 1;
@@ -94,6 +137,7 @@
         background: #f7fafb;
         border-right: 1px solid $line;
     }
+    .cc_agent_filter { width: 100%; text-overflow: ellipsis; }
     .cc_nav {
         width: 100%;
         justify-content: flex-start;
@@ -142,6 +186,53 @@
         gap: 2px;
         button { font-size: 12px; padding: 7px 9px; white-space: nowrap; }
         button[aria-pressed="true"] { background: white; box-shadow: 0 1px 3px rgba(25,49,59,.1); opacity: 1; }
+    }
+    .cc_scope, .cc_back, .cc_scope_links {
+        button { font-size: 12px; font-weight: 600; color: $green; padding: 7px; }
+    }
+    .cc_scope, .cc_back {
+        &.cc_line { margin-top: 5px; }
+    }
+    .cc_back {
+        color: $green;
+        font-size: 12px;
+        background: #e5f5f0;
+        border-radius: 8px;
+        padding: 3px 5px 3px 10px;
+    }
+    .cc_scope_links {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        padding: 7px 12px;
+        border-bottom: 1px solid $line;
+        small { width: 100%; padding: 2px 7px; }
+    }
+    .cc_no_results {
+        min-height: fit-content;
+        .cc_broaden, .cc_archives { border: 1px solid $line; color: $green; font-weight: 600; }
+        .cc_broaden { background: $green; color: white; }
+        small { margin-top: 5px; }
+    }
+    .cc_filters {
+        max-height: 88vh;
+        overflow: auto;
+        .cc_filter_summary {
+            font-size: 13px;
+            border-radius: 8px;
+            color: $green;
+            background: #e5f5f0;
+            padding: 10px 12px;
+        }
+        form { margin: 14px 0; gap: 10px; }
+        .cc_filter_item {
+            border-top: 1px solid $line;
+            padding: 5px 0;
+            margin: 0;
+            font-size: 13px;
+            .cc_filter_apply { display: grid; justify-content: start; gap: 3px; text-align: left; }
+        }
+        .cc_warning { color: #9b341b; }
     }
     .cc_rows { overflow: auto; flex: 1; }
     .cc_list .o_pager {
@@ -249,6 +340,8 @@
         font-size: 11px;
         font-weight: 600;
     }
+    .cc_episode { color: $green; background: #e1f4ed; border-color: #b5d9cf; }
+    .cc_draft_status { color: $sub; font-size: 11px; }
     .cc_message {
         flex: none;
         display: flex;
@@ -299,6 +392,24 @@
         .cc_ticks { font-size: 14px; letter-spacing: -2px; padding-right: 2px; }
         .cc_read { color: #006597; font-weight: 700; }
         .cc_warning { font-weight: 650; color: #9b341b; }
+        .cc_group_receipts, .cc_action_status { clear: both; display: block; padding-top: 5px; }
+        .cc_reactions {
+            clear: both;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 5px;
+            padding-top: 5px;
+            button {
+                padding: 3px 7px;
+                font-size: 15px;
+                gap: 4px;
+                background: #f7fafb;
+                border-radius: 16px;
+                border: 1px solid $line;
+                &:hover { background: #e7eff1; }
+                &.cc_mine { border-color: $green; }
+            }
+        }
         .cc_recovery { clear: both; text-align: right; }
         .cc_recovery button { color: $green; text-decoration: underline; }
     }
@@ -343,20 +454,50 @@
             font-size: 24px;
             canvas { width: 100%; max-height: 60px; object-fit: contain; box-shadow: 0 1px 4px rgba(0,0,0,.14); }
         }
-        .cc_viewer {
-            width: 90vw;
-            max-width: 1100px;
-            padding: 12px;
-            border: 0;
-            border-radius: 12px;
-            color: $ink;
-            &::backdrop { background: rgba(10,29,37,.66); }
-            img, iframe { display: block; margin: 6px auto 0; width: 100%; height: 75vh; object-fit: contain; border: 0; }
-            button { width: 40px; height: 40px; font-size: 18px; }
-        }
+    }
+    .cc_viewer {
+        width: 90vw;
+        max-width: 1100px;
+        padding: 12px;
+        border: 0;
+        border-radius: 12px;
+        color: $ink;
+        &::backdrop { background: rgba(10,29,37,.66); }
+        img, iframe { display: block; margin: 6px auto 0; width: 100%; height: 75vh; object-fit: contain; border: 0; }
+        button { width: 40px; height: 40px; font-size: 18px; }
+    }
+    .cc_replace_image img {
+        width: 100%;
+        max-height: 36vh;
+        object-fit: contain;
+        background: #f2f6f7;
+        border-radius: 8px;
     }
     .cc_upload {
         gap: 4px;
+        min-width: 0;
+        .cc_draft_photo {
+            position: relative;
+            width: 94px;
+            height: 64px;
+            padding: 0;
+            overflow: hidden;
+            cursor: zoom-in;
+            background: #edf2f4;
+            img { width: 100%; height: 100%; object-fit: contain; }
+            i {
+                position: absolute;
+                right: 3px;
+                bottom: 3px;
+                color: white;
+                background: rgba(19,46,59,.75);
+                border-radius: 5px;
+                padding: 4px;
+            }
+        }
+        .cc_remove { margin-left: 4px; }
+        .cc_draft_photo + div { margin-left: 5px; font-size: 13px; }
+        > small { white-space: nowrap; }
         button { min-height: 38px; font-size: 16px; color: $green; }
         &.cc_selected { flex-basis: 100%; button { font-size: 13px; } }
         audio { height: 40px; max-width: 100%; }
@@ -364,6 +505,48 @@
     .cc_list {
         .cc_list_options, .cc_start { flex: none; width: 36px; height: 36px; font-size: 15px; }
         .cc_list_options::after { display: none; }
+    }
+    .cc_quick_toggle {
+        color: $green;
+        min-width: 36px;
+        min-height: 40px;
+        i { font-size: 18px; }
+    }
+    .cc_quick_anchor {
+        position: relative;
+        flex: none;
+        z-index: 3;
+    }
+    .cc_quick_menu {
+        position: absolute;
+        bottom: 4px;
+        left: 10px;
+        right: 10px;
+        max-width: 510px;
+        background: white;
+        border: 1px solid $line;
+        border-radius: 12px;
+        padding: 5px;
+        box-shadow: 0 5px 22px rgba(24,51,62,.15);
+        .cc_line {
+            gap: 4px;
+            padding-left: 8px;
+            font-size: 13px;
+            strong { color: $green; flex: 1; }
+            i { margin-right: 3px; }
+        }
+        [role="listbox"] { max-height: 30vh; overflow: auto; overscroll-behavior: contain; }
+        [role="option"] {
+            display: block;
+            text-align: left;
+            width: 100%;
+            font-size: 14px;
+            span, small { display: block; }
+            b { color: $green; margin-right: 6px; }
+            &[aria-selected="true"] { background: #e2f5ef; box-shadow: inset 3px 0 $green; }
+        }
+        .cc_quick_status { display: block; padding: 8px; }
+        input[type="search"] { margin: 3px 0 5px; font-size: 16px; }
     }
     .cc_composer {
         padding: 8px 16px 13px;
@@ -382,9 +565,96 @@
         .cc_send { min-height: 40px; font-size: 14px; padding: 8px 16px; }
         .cc_entry { gap: 5px; }
     }
+    .cc_gallery {
+        width: 790px;
+        max-width: 94vw;
+        height: 84vh;
+        max-height: 94vh;
+        padding: 0;
+        border: 0;
+        border-radius: 14px;
+        color: $ink;
+        background: white;
+        &[open] { display: flex; flex-direction: column; }
+        &::backdrop { background: rgba(12,36,50,.45); }
+        header, footer, .cc_filters { padding: 12px 18px; }
+        header { padding-bottom: 0; }
+        .cc_filters {
+            align-items: flex-end;
+            label { flex: 1 1 130px; display: grid; gap: 4px; }
+            input, select { width: 100%; min-height: 38px; }
+        }
+        .cc_file_list {
+            overflow: auto;
+            min-height: 9rem;
+            flex: 1;
+            background: #eef4f4;
+            padding: 12px;
+            > p { padding: 24px; text-align: center; color: $sub; }
+            .cc_byline {
+                color: $sub;
+                font-size: 12px;
+                time { margin-left: auto; }
+                strong { color: $green; }
+            }
+            article {
+                background: white;
+                padding: 12px;
+                border-radius: 11px;
+                + article { margin-top: 7px; }
+                p { margin-top: 5px; }
+            }
+            .cc_file_name {
+                margin-top: 5px;
+                font-weight: 600;
+                .fa { color: $green; font-size: 16px; }
+            }
+            .cc_file_controls { gap: 4px; color: $green; margin-top: 8px; }
+            .cc_media { margin-top: 7px; }
+            .cc_show_original { margin-left: auto; }
+        }
+        .cc_file_context article {
+            max-width: 86%;
+            &.cc_out { background: #d4f2e7; margin-left: auto; }
+            &.cc_note { background: #fff0ca; margin-inline: auto; }
+            &.cc_original { max-width: none; border: 2px solid $green; outline: none; }
+            p { white-space: pre-wrap; }
+        }
+        @media (max-width: 640px) {
+            width: 100vw;
+            max-width: 100vw;
+            height: 100%;
+            max-height: 100%;
+            border-radius: 0;
+            header, footer, .cc_filters { padding: 8px; }
+            button { min-height: 40px; padding-inline: 7px; }
+            .cc_filters label { flex-basis: 42%; }
+            .cc_filters label:first-child { flex-basis: 100%; }
+            .cc_file_list { padding: 7px; }
+        }
+    }
     .cc_mobile { display: none; }
+    .cc_personal { gap: 18px; }
+    .cc_star { color: #966100; }
+    .cc_pinned, .cc_chips .cc_has_draft { color: $green; }
+    .cc_pin[aria-pressed="true"] { background: $green; color: white; }
+    .cc_chat_head .cc_pin, .cc_chat_head .cc_open_history, .cc_chat_head .cc_group_access {
+        min-width: 34px;
+        font-size: 15px;
+    }
     @media (max-width: 960px) {
         .cc_thread { padding: 10px; }
+        .cc_list > .cc_panel { max-height: 49%; }
+        .cc_list > .cc_panel label { min-height: 28px; }
+        .cc_list .cc_line + .cc_line { margin-top: 5px; }
+        .cc_list .cc_grow[type="search"] { min-width: 90px; font-size: 16px; }
+        .cc_chat > .cc_chat_head.cc_compact {
+            > .cc_line:first-child > :not(.cc_grow):not(.cc_mobile):not(.cc_pin):not(.cc_open_history):not(.cc_group_access):not(dialog) { display: none; }
+            > .cc_line:nth-child(2) > :not(small):not(.cc_primary):not(dialog), > .cc_line:nth-child(3) { display: none; }
+            > .cc_line:nth-child(2) > small { flex-basis: auto; }
+            > .cc_line:first-child > .cc_grow { min-width: 80px; }
+            h2 { font-size: 15px; }
+        }
         .cc_message {
             max-width: 100%;
             .cc_options { opacity: 1 !important; height: 44px; width: 44px; }
@@ -393,12 +663,15 @@
             .cc_avatar { display: none; }
             > .cc_line { gap: 5px; }
             > .cc_line + .cc_line { margin-top: 4px; }
-            > .cc_line:nth-child(2) small { flex-basis: 100%; }
-            > .cc_line:first-child > .cc_grow { min-width: 58%; }
+            &:not(.cc_compact) > .cc_line:nth-child(2) small { flex-basis: 100%; }
+            &:not(.cc_compact) > .cc_line:first-child > .cc_grow { min-width: 58%; }
             button { padding: 6px 8px; }
         }
         .cc_composer .cc_send { padding: 8px 10px; }
-        .cc_upload button { padding: 7px; }
+        .cc_entry > textarea.cc_grow { flex: 1 0 calc(100% - 86px); }
+        .cc_entry > .cc_upload.cc_selected { width: 100%; flex-wrap: wrap; }
+        .cc_upload button:not(.cc_draft_photo) { padding: 7px; }
+        .cc_upload .cc_draft_photo { width: 72px; height: 52px; }
         .cc_composer textarea { font-size: 16px; }
         .cc_grid { grid-template-columns: 1fr; }
         .cc_mobile { display: inline-flex; }
@@ -408,3 +681,8 @@
         &:not([data-screen="chat"]) .cc_chat { display: none; }
     }
 }
+
+.cc_media .cc_animation { max-width: 100%; width: 240px; max-height: 240px; object-fit: contain; }
+.cc_media .cc_video_note { border-radius: 50%; aspect-ratio: 1; object-fit: cover; }
+.cc_upload .cc_batch { max-width: 100%; width: 290px; white-space: normal; }
+.cc_batch bdi { display: block; }

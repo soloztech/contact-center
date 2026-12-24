@@ -1,0 +1,47 @@
+<odoo>
+    <record id="view_processing" model="ir.ui.view">
+        <field name="name">cc.processing.form</field>
+        <field name="model">cc.processing</field>
+        <field name="arch" type="xml">
+            <form string="Processamento">
+                <p>O perfil vale para novas operações de todas as empresas e caixas do provedor.</p>
+                <group>
+                    <field name="provider"/>
+                    <field name="profile" widget="radio"/>
+                    <field name="preset" invisible="profile != 'custom'"/>
+                </group>
+                <group string="Usar fila para os itens marcados" invisible="not provider">
+                        <field name="show_inbound" invisible="1"/>
+                        <field name="inbound" invisible="not show_inbound" readonly="profile != 'custom'"/>
+                        <field name="show_outbound" invisible="1"/>
+                        <field name="outbound" invisible="not show_outbound" readonly="profile != 'custom'"/>
+                        <field name="show_media" invisible="1"/>
+                        <field name="media" invisible="not show_media" readonly="profile != 'custom'"/>
+                        <field name="show_contacts" invisible="1"/>
+                        <field name="contacts" invisible="not show_contacts" readonly="profile != 'custom'"/>
+                        <field name="show_groups" invisible="1"/>
+                        <field name="groups" invisible="not show_groups" readonly="profile != 'custom'"/>
+                        <field name="show_avatars" invisible="1"/>
+                        <field name="avatars" invisible="not show_avatars" readonly="profile != 'custom'"/>
+                        <field name="show_health" invisible="1"/>
+                        <field name="health" invisible="not show_health" readonly="profile != 'custom'"/>
+                        <field name="show_automations" invisible="1"/>
+                        <field name="automations" invisible="not show_automations" readonly="profile != 'custom'"/>
+                </group>
+                <footer>
+                    <button name="action_save" type="object" string="Salvar" class="btn-primary"/>
+                    <button name="action_restore" type="object" string="Restaurar padrão" invisible="profile != 'custom'"/>
+                    <button string="Cancelar" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="action_processing" model="ir.actions.act_window">
+        <field name="name">Processamento</field>
+        <field name="res_model">cc.processing</field>
+        <field name="view_mode">form</field>
+        <field name="target">new</field>
+    </record>
+    <menuitem id="menu_processing" parent="contact_center.admin_root" sequence="60"
+              action="action_processing" groups="base.group_system"/>
+</odoo>

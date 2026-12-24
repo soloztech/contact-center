@@ -12,8 +12,10 @@ from PIL import Image
 
 from .inbox import CHANNEL
 
-MAX_RECEIVE = 8 * 1024 * 1024
-MAX_SEND = 5 * 1024 * 1024
+# WAHA JSON is limited to 50 MiB including base64. GOWS uses 128 MiB gRPC frames.
+# Leave room for metadata on both transports.
+MAX_SEND = 37 * 1024 * 1024
+MAX_RECEIVE = 127 * 1024 * 1024
 TYPES = {
     "image/jpeg": ("image", "jpg"),
     "image/png": ("image", "png"),
@@ -31,14 +33,46 @@ LABELS = {
     "pdf": "Documento PDF",
     "video": "Vídeo",
     "file": "Arquivo",
+    "sticker": "Figurinha",
+    "gif": "GIF",
+    "ptv": "Nota de vídeo",
 }
 
 
+# Documents are always downloaded. Never render arbitrary user-controlled HTML or SVG.
+DOCUMENTS = {
+    "doc": "application/msword", "xls": "application/vnd.ms-excel",
+    "ppt": "application/vnd.ms-powerpoint", "zip": "application/zip",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "odt": "application/vnd.oasis.opendocument.text",
+    "ods": "application/vnd.oasis.opendocument.spreadsheet",
+    "odp": "application/vnd.oasis.opendocument.presentation",
+    "csv": "text/csv", "txt": "text/plain",
+    "rar": "application/vnd.rar", "7z": "application/x-7z-compressed",
+}
+TYPES.update({mime: ("file", ext) for ext, mime in DOCUMENTS.items()})
+TYPES.update({"image/webp": ("sticker", "webp"), "image/gif": ("gif", "gif")})
+
+
 def _format(raw):
-    if raw.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")):
+    if raw.startswith(b"RIFF") and raw[8:12] == b"WEBP" and len(raw) <= 500 * 1024:
+        # Odoo preloads a restricted set of Pillow plugins. Do not change its global decoders.
+        try:
+            from PIL import _webp
+
+            info = _webp.WebPAnimDecoder(raw).get_info()
+            width, height = info[0] if isinstance(info[0], tuple) else info[:2]
+            if 0 < width <= 512 and 0 < height <= 512:
+                return "image/webp"
+        except (ImportError, AttributeError, OSError, ValueError, RuntimeError):
+            pass
+        return None
+    if raw.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"GIF87a", b"GIF89a")):
         try:
             with Image.open(BytesIO(raw)) as image:
-                if image.width * image.height > 20000000 or image.format not in ("JPEG", "PNG"):
+                if image.width * image.height > 20000000 or image.format not in ("JPEG", "PNG", "GIF"):
                     return None
                 if image.format == "JPEG" and not raw.endswith(b"\xff\xd9"):
                     return None
@@ -71,11 +105,44 @@ def _format(raw):
     return None
 
 
-def prepare_file(raw, name, *, voice=False, expected=None):
+def _document(raw, name):
+    """Recognize common documents without unpacking untrusted archives."""
+    ext = name.lower().rsplit(".", 1)[-1]
+    if ext not in DOCUMENTS:
+        return None
+    if ext in ("txt", "csv"):
+        if b"\0" in raw:
+            return None
+        try:
+            raw[:65536].decode("utf-8", errors="strict")
+        except UnicodeError as exc:
+            if exc.reason != "unexpected end of data" or len(raw) <= 65536:
+                return None
+    elif ext in ("doc", "xls", "ppt"):
+        if not raw.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
+            return None
+    elif ext == "rar":
+        if not raw.startswith(b"Rar!\x1a\x07"):
+            return None
+    elif ext == "7z":
+        if not raw.startswith(b"7z\xbc\xaf\x27\x1c"):
+            return None
+    else:
+        if not raw.startswith((b"PK\x03\x04", b"PK\x05\x06")) or b"PK\x05\x06" not in raw[-65557:]:
+            return None
+        marker = {"docx": b"word/", "xlsx": b"xl/", "pptx": b"ppt/"}.get(ext)
+        if marker and (marker not in raw or b"[Content_Types].xml" not in raw):
+            return None
+        if ext in ("odt", "ods", "odp") and DOCUMENTS[ext].encode() not in raw[:2048]:
+            return None
+    return DOCUMENTS[ext]
+
+
+def prepare_file(raw, name, *, voice=False, expected=None, note=False):
     """Return safe metadata only after inspecting the bytes, not the HTTP MIME."""
     if not isinstance(raw, bytes) or not raw or len(raw) > (MAX_RECEIVE if expected else MAX_SEND):
         raise ValidationError(_("Arquivo vazio ou acima do limite."))
-    mime = _format(raw)
+    mime = _format(raw) or _document(raw, name)
     if mime not in TYPES or (expected and expected != mime):
         raise ValidationError(_("Formato inválido ou não suportado."))
     kind, extension = TYPES[mime]
@@ -87,11 +154,58 @@ def prepare_file(raw, name, *, voice=False, expected=None):
         kind = "voice"
     if not expected and mime == "audio/webm" and not voice:
         raise ValidationError(_("Use o gravador para enviar voz em WebM."))
-    if not expected and kind == "video":
-        raise ValidationError(_("Envio de vídeo ainda não habilitado."))
+    if note:
+        if mime != "video/mp4":
+            raise ValidationError(_("A nota de vídeo precisa ser um MP4."))
+        kind = "ptv"
     base = re.split(r"[\\/]", name or "")[-1].rsplit(".", 1)[0]
     base = re.sub(r"[^\w -]", "_", base).strip("_ ")[:96] or kind
     return dict(kind=kind, name=base + "." + extension, mimetype=mime, raw=raw)
+
+
+DOWNLOAD_MIME = "application/octet-stream"
+
+
+def prepare_download(raw, name, mime):
+    """Received documents only. Never infer an inline type or parse the document."""
+    leaf = re.split(r"[\\/]", name or "")[-1]
+    stem, _, ext = leaf.rpartition(".")
+    ext = ext.lower()
+    if (not raw or len(raw) > MAX_RECEIVE or mime in TYPES
+            or raw.startswith((b"MZ", b"\x7fELF", b"#!"))
+            or ext in {v[1] for v in TYPES.values()}
+            or ext in {"exe", "com", "bat", "cmd", "ps1", "msi", "apk", "scr", "js",
+                       "vbs", "html", "htm", "svg", "lnk", "url", "hta"}):
+        raise ValidationError(_("Documento indisponível."))
+    # Only keep .xml for ordinary XML, including electronic invoices.
+    if ext == "xml" and mime in ("text/xml", "application/xml", DOWNLOAD_MIME):
+        head = raw[:4096].removeprefix(b"\xef\xbb\xbf").lstrip().lower()
+        # Require a root element within the bounded prefix, without a DTD or stylesheet.
+        root = re.match(rb"(?:<\?xml\s[^<>]*\?>\s*)?<([a-z_][\w.:-]*)(?=[\s/>])", head)
+        if (not root or root[1].split(b":")[-1] in (b"html", b"svg", b"script")
+                or any(tag in head for tag in (b"<!doctype", b"<?xml-stylesheet", b"<script"))):
+            raise ValidationError(_("Documento XML inválido."))
+    else:
+        stem, ext = leaf, "bin"
+    base = re.sub(r"[^\w -]", "_", stem).strip("_ ")[:96] or "arquivo"
+    return dict(kind="file", name=base + "." + ext, mimetype=DOWNLOAD_MIME, raw=raw)
+
+
+class Attachment(models.Model):
+    _inherit = "ir.attachment"
+
+    def _compute_mimetype(self, values):
+        # Odoo normally re-detects generic binary types, including active formats.
+        if (self.env.su and self.env.context.get("cc_private_media")
+                and values.get("mimetype") == DOWNLOAD_MIME):
+            return DOWNLOAD_MIME
+        return super()._compute_mimetype(values)
+
+    def _index(self, bin_data, file_type, checksum=None):
+        # A text document can otherwise be duplicated in full into the database.
+        if self.env.su and self.env.context.get("cc_private_media"):
+            return False
+        return super()._index(bin_data, file_type, checksum=checksum)
 
 
 class Message(models.Model):
@@ -112,13 +226,18 @@ class Message(models.Model):
     )
 
     def _cc_preview(self):
-        body = self.body or ""
+        if self.cc_expired:
+            return _("Mensagem expirada")
+        return self._cc_text() or (_("Mídia expirada") if self.cc_media_expired else LABELS.get(self.cc_media_kind, ""))
+
+    def _cc_text(self):
+        body = str(self.body or "")
         # Avoid parsing an HTML tree for a plain single paragraph. Keep Odoo's
         # conversion for entities, markup, line breaks and whitespace handling.
         plain = body[3:-4] if body.startswith("<p>") and body.endswith("</p>") else body
-        if plain and not re.search(r"[<>&\r\n]|  ", plain) and plain.strip():
+        if plain and not re.search(r"[<>&\x00-\x1f\x85\u2028\u2029]|  ", plain) and plain.strip():
             return plain.strip()
-        return html2plaintext(body) or LABELS.get(self.cc_media_kind, "")
+        return html2plaintext(body)
 
     def _cc_file(self):
         self.ensure_one()
@@ -137,30 +256,41 @@ class Message(models.Model):
             return files
         return self.env["ir.attachment"]
 
-    def _cc_media_info(self):
+    def _cc_page_media(self):
+        """Assemble metadata only for media on a single visible history page."""
+        messages = self.filtered(lambda m: m.cc_media_kind)
+        if not messages:
+            return {}
+        pdfs = messages.filtered(lambda m: m.cc_media_kind == "pdf" and m.cc_media_state == "ready")
+        files = pdfs._cc_snapshot_files()
+        return {m.id: m._cc_media_info(files) for m in messages}
+
+    def _cc_media_info(self, files=None):
         if not self.cc_media_kind or self.cc_revoked:
             return False
         result = {"kind": self.cc_media_kind, "state": self.cc_media_state, "id": False}
         if self.cc_media_state == "ready":
-            file = self._cc_file()
+            file = files[self.id] if files is not None and self.id in files else self._cc_file()
             if file:
                 result.update(id=file.id, mime=file.mimetype, name=file.name, size=file.file_size)
             else:
                 result["state"] = "unavailable"
         elif (
             self.cc_media_state == "pending"
-            and self.create_date < fields.Datetime.now() - timedelta(minutes=3)
+            and self.create_date < fields.Datetime.now() - timedelta(minutes=5)
         ):
-            result["state"] = "expired"
+            # A slow or interrupted capture does not prove that the source expired.
+            result["state"] = "unavailable"
         return result
 
     def _cc_attach(self, content):
         self.ensure_one()
-        if not self.env.su or not self.cc_channel_id or self.cc_revoked or self.attachment_ids:
+        if (not self.env.su or not self.cc_channel_id or self.cc_revoked
+                or self.cc_media_expired or self.attachment_ids):
             raise ValidationError(_("Não é possível anexar o arquivo."))
         attachment = (
             self.env["ir.attachment"]
-            .with_context(image_no_postprocess=True)
+            .with_context(image_no_postprocess=True, cc_private_media=True)
             .create(
                 {
                     "res_model": CHANNEL,
@@ -174,8 +304,14 @@ class Message(models.Model):
             )
         )
         attachment.invalidate_recordset(["raw"])
-        if attachment.raw != content["raw"] or attachment.mimetype != content["mimetype"]:
+        raw = content["raw"]
+        if (
+            attachment.file_size != len(raw)
+            or attachment.mimetype != content["mimetype"]
+            or attachment.raw != raw
+        ):
             raise ValidationError(_("Não foi possível conferir o arquivo salvo."))
+        attachment.invalidate_recordset(["raw"])
         self.write(
             {
                 "attachment_ids": [(4, attachment.id)],

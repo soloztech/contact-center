@@ -8,3 +8,8 @@ speaker_private,Observed authors internal,model_cc_waha_speaker,group_waha,0,0,0
 tech_delta,WAHA delta diagnostics,model_cc_waha_delta,base.group_system,1,0,0,0
 tech_group,WAHA group diagnostics,model_cc_waha_group,base.group_system,1,0,0,0
 tech_speaker,WAHA speaker diagnostics,model_cc_waha_speaker,base.group_system,1,0,0,0
+reaction_private,Only signed events and authorized history,model_cc_waha_reaction,group_waha,0,0,0,0
+action_private,Private action receipts,model_cc_waha_action,group_waha,0,0,0,0
+group_receipt_private,Only signed group receipt processing,model_cc_waha_group_receipt,group_waha,0,0,0,0
+group_change_private,Private group changes,model_cc_waha_group_change,group_waha,0,0,0,0
+work_private,Private deferred inputs,model_cc_waha_work,group_waha,0,0,0,0

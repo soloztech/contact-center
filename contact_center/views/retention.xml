@@ -5,11 +5,53 @@
         <field name="model">cc.inbox</field>
         <field name="inherit_id" ref="contact_center.inbox_form"/>
         <field name="arch" type="xml">
-            <sheet position="before">
-                <header>
-                    <button name="action_retention_preview" type="object" string="Simular retenção"
-                            groups="contact_center.group_agent" icon="fa-clock-o"/>
-                </header>
+            <sheet position="inside">
+                <group string="Grupos">
+                    <field name="group_policy" string="Recebimento de grupos"/>
+                    <div class="text-muted" colspan="2" invisible="group_policy != 'none'">
+                        O histórico dos grupos fica disponível para leitura.
+                        As conversas diretas continuam ativas.
+                    </div>
+                    <div class="text-muted" colspan="2" invisible="group_policy != 'selected'">
+                        Em Atendimento → Grupos, escolha “Só receber” ou “Receber e responder”
+                        para cada grupo que a equipe deve acompanhar.
+                    </div>
+                    <div class="text-muted" colspan="2" invisible="group_policy != 'all'">
+                        A equipe receberá mensagens de todos os grupos, inclusive dos bloqueados.
+                        Novos grupos entram em “Só receber”.
+                    </div>
+                    <div class="text-muted" colspan="2" invisible="group_policy != 'except'">
+                        A equipe receberá mensagens de todos os grupos, exceto os bloqueados
+                        em Atendimento → Grupos. Novos grupos entram em “Só receber”.
+                    </div>
+                </group>
+                <group string="Retenção da caixa em dias">
+                    <group string="Conversas diretas">
+                        <field name="retention_direct_days" string="Mensagens após encerrar"/>
+                        <field name="retention_direct_media_days" string="Mídias desde a mensagem"/>
+                    </group>
+                    <group string="Grupos">
+                        <field name="retention_group_days" string="Mensagens desde o envio"/>
+                        <field name="retention_group_media_days" string="Mídias desde a mensagem"/>
+                    </group>
+                    <div class="text-muted" colspan="2">
+                        Zero significa sem prazo próprio. A mídia pode expirar antes do texto,
+                        inclusive durante um atendimento aberto. Quando a mensagem expira, suas
+                        mídias também expiram. Notas internas e documentos originais do ERP ficam preservados.
+                    </div>
+                    <field name="retention_keep_label_id" options="{'no_create': True, 'no_open': True}"/>
+                    <field name="retention_enabled" readonly="1"/>
+                    <div colspan="2" class="d-flex align-items-center flex-wrap gap-2">
+                        <button name="action_retention_preview" type="object" string="Simular retenção"
+                                groups="contact_center.group_agent" icon="fa-clock-o" class="btn-secondary"/>
+                        <button name="action_pause_retention" type="object" string="Pausar expiração"
+                                class="btn-secondary" invisible="not retention_enabled"/>
+                    </div>
+                    <div colspan="2" class="text-muted">
+                        Para ativar, salve e simule os prazos. Alterar prazos ou o marcador
+                        pausa a expiração até nova confirmação. A limpeza inclui o histórico anterior.
+                    </div>
+                </group>
             </sheet>
         </field>
     </record>
@@ -20,29 +62,51 @@
         <field name="arch" type="xml">
             <form>
                 <div class="alert alert-info" role="status">
-                    Apenas simulação. Nenhum prazo será salvo e nenhuma mensagem será apagada.
+                    A simulação não apaga nada. Para ativar, use os mesmos prazos em dias e
+                    o mesmo marcador salvos na caixa. Zero não define vencimento próprio.
                 </div>
                 <group>
-                    <group>
-                        <field name="box_id" string="Caixa" options="{'no_open': True}"/>
-                        <field name="company_id" string="Empresa" options="{'no_open': True}"/>
+                    <field name="box_id" string="Caixa" options="{'no_open': True}"/>
+                    <field name="company_id" string="Empresa" options="{'no_open': True}"/>
+                </group>
+                <group>
+                    <group string="Conversas diretas">
+                        <field name="retention_direct_days" string="Mensagens após encerrar"/>
+                        <field name="retention_direct_media_days" string="Mídias desde a mensagem"/>
                     </group>
-                    <group>
-                        <field name="group_days" string="Grupos · por mensagem"/>
-                        <field name="direct_months" string="Diretas · após resolver"/>
+                    <group string="Grupos">
+                        <field name="retention_group_days" string="Mensagens desde o envio"/>
+                        <field name="retention_group_media_days" string="Mídias desde a mensagem"/>
                     </group>
                 </group>
                 <group>
-                    <field name="keep_label_id" string="Preservar marcador" placeholder="Opcional · manter todas as conversas com este marcador"
+                    <field name="keep_label_id" string="Preservar conversas com marcador"
                            options="{'no_create': True, 'no_open': True}"/>
                 </group>
                 <field name="summary" widget="html" nolabel="1" readonly="1" class="w-100"/>
                 <footer>
-                    <button string="Fechar" special="cancel" class="btn-primary"/>
+                    <button name="action_enable" string="Ativar expiração automática" type="object"
+                            class="btn-primary" confirm="Ativar a limpeza diária nesta caixa? O conteúdo vencido será excluído de forma permanente, inclusive no histórico existente. Os originais do ERP serão preservados."/>
+                    <button string="Fechar" special="cancel" class="btn-secondary"/>
                 </footer>
             </form>
         </field>
     </record>
+
+    <data noupdate="1">
+        <record id="cron_inbox_retention" model="ir.cron">
+            <field name="name">Contact Center · Expirar conteúdo por caixa</field>
+            <field name="user_id" ref="base.user_root"/>
+            <field name="model_id" ref="model_cc_inbox"/>
+            <field name="state">code</field>
+            <field name="code">model._cron_retention()</field>
+            <field name="interval_number">1</field>
+            <field name="interval_type">days</field>
+            <field name="nextcall" eval="(datetime.now() + timedelta(days=1)).strftime('%Y-%m-%d 06:15:00')"/>
+
+        </record>
+    </data>
+
 
     <template id="retention_report">
         <table class="table table-sm">
@@ -53,11 +117,11 @@
             </tr></thead>
             <tbody>
                 <tr class="fw-bold">
-                    <td>Além do prazo simulado</td>
+                    <td>Mensagens a expirar</td>
                     <td class="text-end" t-out="direct.get('candidate', 0)"/>
                     <td class="text-end" t-out="groups.get('candidate', 0)"/>
                 </tr>
-                <tr t-foreach="[('recent', 'Dentro do prazo'), ('protected', 'Preservadas pelo marcador'),
+                <tr t-foreach="[('media', 'Somente mídia a expirar'), ('recent', 'No prazo ou sem limite'), ('protected', 'Preservadas pelo marcador'),
                                 ('undated', 'Sem data ou encerramento confiável'), ('pending', 'Envio ou captura a conferir'),
                                 ('excluded', 'Notas internas e revogadas')]" t-as="row">
                     <td t-out="row[1]"/>
@@ -81,7 +145,7 @@
             · Arquivos exclusivos: <t t-out="disk['exclusive']"/>.
         </p>
         <p class="text-muted">
-            As duas classes são consideradas juntas. Cópias idênticas contam uma vez no disco.
+            As duas classes incluem as cópias privadas dos documentos, sem os originais. Cópias idênticas contam uma vez no disco.
             Referências em outros anexos reduzem a estimativa. O espaço efetivo depende da coleta do Odoo.
         </p>
         <p t-foreach="exceptions" t-as="line" t-out="line"/>

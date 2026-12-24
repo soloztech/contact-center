@@ -2,19 +2,24 @@
 import base64
 import hashlib
 import logging
+import os
 import re
+import threading
 from html import unescape
+
+from psycopg2.errors import SerializationFailure
 
 from odoo import SUPERUSER_ID, _, api, fields, models
 from odoo.addons.contact_center.inbox import CHANNEL, AddressConflict
-from odoo.addons.contact_center.media import MAX_SEND, prepare_file
+from odoo.addons.contact_center.media import DOWNLOAD_MIME, MAX_SEND, prepare_file
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tools import html2plaintext
 
-from .gows import group_key, peer_prefix
+from .gows import peer_prefix
 from .transport import Unconfirmed
 
 _logger = logging.getLogger(__name__)
+_uploads = threading.BoundedSemaphore(1)
 FINAL_STATES = ("delivered", "read", "played", "failed")
 
 
@@ -49,11 +54,36 @@ class Inbox(models.Model):
                 mode = _("Recepção habilitada. Envio bloqueado. Apenas notas internas.")
             box.delivery_notice = f"{label} — {mode}"
 
+    def _waha_review(self):
+        """Read the business state, even when there is no job or its work is complete."""
+        boxes = self.with_context(active_test=True)._authorized()
+        action = self._technical_list(
+            "contact_center_waha.view_tech_pending",
+            [
+                ("cc_channel_id.cc_box_id", "in", boxes.ids),
+                ("cc_revoked", "=", False),
+                "|",
+                "&", ("cc_media_expired", "=", False),
+                ("cc_media_state", "in", (
+                    "pending", "expired", "failed", "unavailable", "too_large", "unsupported",
+                )),
+                "&", ("cc_direction", "=", "out"),
+                "&", ("cc_sender_id", "!=", False),
+                ("cc_state", "in", ("pending", "uncertain", "unknown", "failed")),
+            ],
+        )
+        search = self.env.ref("contact_center_waha.search_tech_pending")
+        action["search_view_id"] = [search.id, search.name]
+        return action
+
     def _contact_phone(self, ch):
         conn = ch.cc_box_id._connections()
         if not conn:
             return super()._contact_phone(ch)
-        keys = conn._addresses(ch)
+        return self._waha_phone(conn, conn._addresses(ch))
+
+    @staticmethod
+    def _waha_phone(conn, keys):
         prefix = peer_prefix(conn.owner) + "pn:"
         numbers = {key[len(prefix) :] for key in keys if key.startswith(prefix)}
         if len(numbers) == 1 and not conn._disputed(keys):
@@ -62,12 +92,65 @@ class Inbox(models.Model):
                 return "+" + number
         return ""
 
+    def _can_send_documents(self, ch):
+        conn = ch.cc_box_id.sudo().waha_connection_ids
+        if not conn:
+            return super()._can_send_documents(ch)
+        return bool(not ch.cc_is_group and conn._can_send())
+
+    def _document_route(self, ch, partner):
+        conn = ch.cc_box_id.sudo().waha_connection_ids
+        if not conn:
+            return super()._document_route(ch, partner)
+        if ch.cc_is_group or not conn._can_send() or not self._can_manage_contact(ch):
+            raise AccessError(_("Confira a permissão de envio desta conversa."))
+        addresses = conn._addresses(ch)
+        phone = self._waha_phone(conn, addresses)
+        if not phone:
+            raise UserError(_("Confirme o telefone e o titular da conversa."))
+
+        # Match the international number exactly. A second holder may be outside
+        # the operator's portfolio. Check existence only, never disclose who.
+        matching = {
+            value for value in (partner.phone, partner.mobile)
+            if value and re.fullmatch(r"\+?[0-9 .()-]+", value)
+            and re.sub(r"\D", "", value) == phone[1:]
+        }
+        if not matching:
+            raise UserError(_("Confira o telefone com DDI e o titular do documento."))
+        values = list(matching | {phone, phone[1:]})
+        numbers = ["|", ("mobile", "in", values), ("phone", "in", values)]
+        if "phone_sanitized" in partner._fields:
+            numbers = ["|", ("phone_sanitized", "=", phone)] + numbers
+        if partner.sudo().search([
+            ("id", "!=", partner.id), ("company_id", "in", [False, self.env.company.id]),
+            ("type", "=", "contact"), ("partner_share", "=", True),
+        ] + numbers, limit=1):
+            raise UserError(_("Telefone ambíguo. Revise o cadastro antes de compartilhar."))
+        destination = addresses[0][len(peer_prefix(conn.owner)):]
+        return destination, phone, f"{conn.id}:{conn.generation}"
+
+    def _document_attempt(self, key):
+        msg = self.env["mail.message"].sudo().search([
+            ("cc_sender_id", "=", self.env.uid), ("cc_send_key", "=", key),
+        ], limit=1)
+        return msg or super()._document_attempt(key)
+
+    def _send_document_file(self, ch, key, destination, filename, raw):
+        if not ch.cc_box_id.sudo().waha_connection_ids:
+            return super()._send_document_file(ch, key, destination, filename, raw)
+        self.sudo(False).perform(ch.id, "send", dict(
+            key=key, destination=destination, text="", upload=dict(raw=raw, name=filename),
+        ))
+        self.env["mail.message"].flush_model(["cc_sender_id", "cc_send_key"])
+        return self._document_attempt(key).ensure_one()
+
     def _connections(self):
         return self.env["cc.waha.connection"].sudo().search([("box_id", "in", self.ids)])
 
     def _delivery_modes(self):
         modes = super()._delivery_modes()
-        for conn in self._connections():
+        for conn in self.sudo().waha_connection_ids:
             modes[conn.box_id.id] = "live" if conn._can_send() else "observe"
         return modes
 
@@ -78,42 +161,22 @@ class Inbox(models.Model):
         if data["focus"]:
             rows[data["focus"]["id"]] = data["focus"]
         live = self.browse([b["id"] for b in data["boxes"] if b["mode"] == "live"])
-        prefixes = {c.box_id.id: peer_prefix(c.owner) for c in live._connections()}
+        linked = self.browse([b["id"] for b in data["boxes"] if b["mode"] != "simulation"])
+        routes = {c.box_id.id: c for c in linked.sudo().waha_connection_ids}
+        prefixes = {bid: peer_prefix(c.owner) for bid, c in routes.items() if bid in live.ids}
         for box in data["boxes"]:
-            if box["mode"] != "simulation":
-                box["service"] = "WhatsApp"
+            if box["id"] not in routes:
+                continue
+            box["service"] = "WhatsApp"
             box["can_start"] = box["id"] in prefixes
+            if box["can_start"]:
+                route = routes[box["id"]]
+                box["communication"] = route._communication_options()
+                box["interactive"] = os.getenv("CC_WAHA_INTERACTIVE_" + route.route_id.upper()) == "1"
         if not rows:
             return data
-        group_rows = {k: r for k, r in rows.items() if r["kind"] == "group"}
-        if group_rows:
-            groups = (
-                self.env["cc.waha.group"]
-                .sudo()
-                .search(
-                    [
-                        (
-                            "connection_id.box_id",
-                            "in",
-                            list({r["box_id"] for r in group_rows.values()}),
-                        )
-                    ]
-                )
-            )
-            policies = {
-                (
-                    g.connection_id.box_id.id,
-                    peer_prefix(g.connection_id.owner) + group_key(g.jid),
-                ): g.mode
-                for g in groups
-            }
-            for r in group_rows.values():
-                r.update(group_mode="off", read_only=True)
-            for a in self.env["cc.alias"].sudo().search([("channel_id", "in", list(group_rows))]):
-                r = group_rows[a.channel_id.id]
-                mode = policies.get((r["box_id"], a.key), "off")
-                r.update(group_mode=mode, read_only=mode != "reply" or r["box_id"] not in prefixes)
         if not live:
+            self._group_tools(rows, routes)
             return data
         blocked = self.env["cc.address.review"]._blocked_keys(live)
         aliases = (
@@ -131,6 +194,7 @@ class Inbox(models.Model):
                 row.setdefault("destination_label", "+" + peer[3:] if peer.startswith("pn:") else peer)
                 if (bid, alias.key) in blocked:
                     row["blocked"] = True
+        self._group_tools(rows, routes)
         return data
 
     @api.model
@@ -212,7 +276,7 @@ class Inbox(models.Model):
         msg = self.env["mail.message"].search(
             [("id", "=", message_id), ("cc_channel_id", "=", source.id)], limit=1
         )
-        if not msg or not msg._cc_controls().get("forwardable"):
+        if not msg or msg.sudo().cc_snapshot_id or not msg._cc_controls().get("forwardable"):
             raise AccessError(_("Mensagem indisponível para encaminhamento."))
         content = html2plaintext(msg.body or "")
         file = msg._cc_file()
@@ -228,7 +292,8 @@ class Inbox(models.Model):
         value = dict(text=content, key=key, destination=target["destination"])
         if file:
             file.check("read")
-            value["upload"] = dict(name=file.name, raw=file.raw, voice=msg.cc_media_kind == "voice")
+            value["upload"] = dict(name=file.name, raw=file.raw, voice=msg.cc_media_kind == "voice",
+                                   note=msg.cc_media_kind == "ptv")
         # Same participant check, address pinning, idempotency and postcommit as Send.
         return self.perform(dest.id, "send", value)
 
@@ -240,20 +305,33 @@ class Inbox(models.Model):
             raise UserError(_("Delivery mode changed or disabled. Refresh the inbox."))
         if ch.cc_is_group and conn._group_for_channel(ch).mode != "reply":
             raise AccessError(_("Este grupo não está autorizado para respostas."))
+        if "link_url" in value:
+            if (value.keys() - {"key", "text", "destination", "link_url", "reply_to"}
+                    or value.get("reply_to")):
+                raise ValidationError(_("Envie a prévia sem citação, anexos ou menções."))
+            return self.send_interactive(ch.id, value.get("destination"), value.get("key"), {
+                "kind": "link", "url": value["link_url"], "text": value.get("text"),
+            })
+        # Public send accepts upload bytes, never a reference to an internal file.
+        if value.keys() - {"text", "key", "mentions", "destination", "reply_to", "upload"}:
+            raise ValidationError(_("Parâmetros de envio inválidos."))
+        mentions = self._mention_selection(ch, value)
         text, key = value.get("text"), value.get("key")
         upload = value.get("upload")
         content = None
         if upload is not None:
             if (
                 not isinstance(upload, dict)
+                or upload.keys() - {"raw", "name", "voice", "note"}
                 or not isinstance(upload.get("raw"), bytes)
                 or not isinstance(upload.get("name"), str)
                 or not isinstance(text, str)
             ):
                 raise ValidationError(_("Arquivo inválido."))
-            content = prepare_file(upload["raw"], upload["name"], voice=upload.get("voice") is True)
-            if len(text) > 1024 or "\x00" in text or (text and content["kind"] == "voice"):
-                raise ValidationError(_("Legenda de até 1.024 caracteres. Voz não admite legenda."))
+            content = prepare_file(upload["raw"], upload["name"], voice=upload.get("voice") is True,
+                                   note=upload.get("note") is True)
+            if len(text) > 1024 or "\x00" in text or (text and content["kind"] in ("voice", "ptv", "sticker")):
+                raise ValidationError(_("Legenda de até 1.024 caracteres. Voz, figurinha e nota de vídeo não admitem legenda."))
         else:
             self._validate_text(text)
         if not isinstance(key, str) or not re.fullmatch("[0-9a-f]{32}", key):
@@ -263,9 +341,15 @@ class Inbox(models.Model):
             [("cc_sender_id", "=", self.env.uid), ("cc_send_key", "=", key)], limit=1
         )
         reply = value.get("reply_to") or False
+        if not previous and self.env["cc.waha.action"].sudo().search(
+            [("user_id", "=", self.env.uid), ("request_key", "=", key)], limit=1
+        ):
+            raise ValidationError(_("Request identifier already used."))
         if previous:
             if (
-                previous.cc_channel_id.id != ch.id
+                previous.cc_snapshot_id
+                or previous.cc_channel_id.id != ch.id
+                or previous.cc_group_mentions != mentions
                 or previous.cc_quote_id.id != reply
                 or previous._plain() != text
                 or previous.cc_media_kind != (content["kind"] if content else False)
@@ -311,6 +395,7 @@ class Inbox(models.Model):
                 "cc_destination": destination,
                 "cc_send_key": key,
                 "cc_generation": conn.generation,
+                "cc_group_mentions": mentions,
                 "cc_quote_id": reply or False,
             }
         )
@@ -334,6 +419,10 @@ class Inbox(models.Model):
         # Return to the normal local reload without scheduling a provider request.
         if check and msg.cc_state in FINAL_STATES:
             return
+        if not check and self.env["cc.waha.work"].sudo().search_count([
+            ("operation", "=", "send"), ("target_id", "=", msg.id),
+        ]):
+            raise UserError(_("Envio já agendado. Confira a fila antes de retomar."))
         msg._after_commit(check=check)
 
     def write(self, vals):
@@ -386,6 +475,50 @@ class Message(models.Model):
     cc_destination = fields.Char(copy=False, groups="base.group_system")
     cc_generation = fields.Char(copy=False, groups="base.group_system")
 
+    cc_review_box_id = fields.Many2one(
+        related="cc_channel_id.cc_box_id", string="Caixa", compute_sudo=False, groups="base.group_system"
+    )
+    cc_review_minutes = fields.Integer(
+        string="Idade (min)", compute="_compute_cc_review", groups="base.group_system",
+        help="Minutos desde o registro local, calculados ao abrir ou atualizar a lista.",
+    )
+    cc_review_hint = fields.Char(
+        string="Próximo passo", compute="_compute_cc_review", groups="base.group_system"
+    )
+
+    cc_retry_capture = fields.Boolean(compute="_compute_cc_review", groups="base.group_system")
+
+    @api.depends("create_date", "cc_state", "cc_media_state", "cc_media_expired", "cc_sender_id", "cc_revoked")
+    @api.depends_context("lang")
+    def _compute_cc_review(self):
+        now = fields.Datetime.now()
+        retries = self.env["cc.waha.work"]._capture_retries(self)
+        for msg in self:
+            msg.cc_retry_capture = msg.id in retries
+            seconds = (now - msg.create_date).total_seconds() if msg.create_date else 0
+            msg.cc_review_minutes = max(0, int(seconds // 60))
+            if msg.cc_sender_id and msg.cc_state in ("uncertain", "unknown"):
+                hint = _("Conciliar pelo ID antes de qualquer novo envio")
+            elif msg.cc_sender_id and msg.cc_state == "pending":
+                hint = _("Conferir agendamento e autorização do autor")
+            elif msg.cc_sender_id and msg.cc_state == "failed":
+                hint = _("Revisar a falha de envio com o autor")
+            elif msg.cc_media_expired:
+                hint = False
+            elif msg.cc_media_state == "pending" and msg.cc_retry_capture:
+                hint = _("Captura sem conclusão. Uma nova tentativa disponível")
+            elif msg.cc_media_state == "pending":
+                hint = _("Conferir captura e prazo do arquivo na origem")
+            elif msg.cc_retry_capture:
+                hint = _("Falha temporária. Uma nova tentativa disponível")
+            elif msg.cc_media_state in ("failed", "expired", "unavailable"):
+                hint = _("Conferir se o arquivo ainda existe na origem")
+            elif msg.cc_media_state in ("too_large", "unsupported"):
+                hint = _("Conferir limite e formato do arquivo")
+            else:
+                hint = False
+            msg.cc_review_hint = hint
+
     def init(self):
         super().init()
         self.env.cr.execute(
@@ -434,11 +567,11 @@ class Message(models.Model):
         )
 
     def _forwardable_media(self):
-        if self.cc_media_state != "ready" or self.cc_media_kind == "video":
+        if self.cc_media_state != "ready" or self.sudo().cc_snapshot_id:
             return False
         file = self._cc_file()
         return (
-            file and file.file_size <= MAX_SEND
+            file and file.file_size <= MAX_SEND and file.mimetype != DOWNLOAD_MIME
             and (self.cc_media_kind == "voice" or file.mimetype != "audio/webm")
         )
 
@@ -492,10 +625,10 @@ class Message(models.Model):
             )
         ):
             return False
-        if ch.cc_is_group and conn._group_for_channel(ch).mode not in (
-            ("receive", "reply") if check else ("reply",)
-        ):
-            return False
+        if ch.cc_is_group:
+            group = conn._group_for_channel(ch)
+            if not group or (not check and group.mode != "reply"):
+                return False
         if check:
             return bool(
                 self.cc_external_id
@@ -514,8 +647,13 @@ class Message(models.Model):
 
     def _after_commit(self, check=False):
         # Never capture an open cursor or run the POST in a retryable ERP transaction.
-        registry, mid = self.env.registry, self.id
-        self.env.cr.postcommit.add(lambda: _dispatch(registry, mid, check))
+        if not check and self.cc_waha_id._defer("send", self.id, actor=self.cc_sender_id.id):
+            return
+        registry, mid, upload = self.env.registry, self.id, bool(self.cc_media_kind)
+        if check:
+            self.env.cr.postcommit.add(lambda: _dispatch(registry, mid, True))
+        else:
+            self.env.cr.postcommit.add(lambda: _send(registry, mid, upload))
 
     def _reserve(self, client, ref, check):
         """This transaction ends before the provider POST."""
@@ -536,6 +674,10 @@ class Message(models.Model):
         chat = number + {"pn": "@c.us", "lid": "@lid", "group": "@g.us"}[kind]
         payload = {"session": conn.session, "chatId": chat, "id": ref}
         if not check:
+            if self.cc_snapshot_id and not self._cc_document_valid(self.cc_sender_id):
+                self.write({"cc_state": "failed"})
+                self.cc_channel_id.cc_box_id._notify_agents()
+                return
             parent = self.cc_quote_id
             if parent:
                 if parent.cc_channel_id != self.cc_channel_id or not parent.cc_external_id:
@@ -566,7 +708,10 @@ class Message(models.Model):
                     payload["convert"] = file.mimetype != "audio/ogg"
                     if not payload["convert"]:
                         payload["file"]["mimetype"] = "audio/ogg; codecs=opus"
-                else:
+                elif self.cc_media_kind != "sticker":
+                    if self.cc_media_kind in ("ptv", "video", "gif"):
+                        payload["asNote"] = self.cc_media_kind == "ptv"
+                        payload["convert"] = file.mimetype == "image/gif"
                     payload["caption"] = self._plain()
             else:
                 payload.update(text=self._plain(), linkPreview=False)
@@ -577,9 +722,28 @@ class Message(models.Model):
         return payload, peers
 
 
+def _send(registry, mid, upload):
+    if upload:
+        # Bound simultaneous base64 and JSON allocations in threaded Odoo.
+        with _uploads:
+            return _dispatch(registry, mid, False)
+    return _dispatch(registry, mid, False)
+
+
 def _dispatch(registry, mid, check):
     def record(cr):
         return api.Environment(cr, SUPERUSER_ID, {})["mail.message"].browse(mid).exists()
+
+    def local_write(operation):
+        # A competing webhook may replace our snapshot. Never repeat a provider call.
+        for attempt in range(3):
+            try:
+                with registry.cursor() as cr:
+                    msg = record(cr)
+                    return operation(msg) if msg else None
+            except SerializationFailure:
+                if attempt == 2:
+                    raise
 
     try:
         with registry.cursor() as cr:
@@ -591,18 +755,18 @@ def _dispatch(registry, mid, check):
         client.verify()
         if not check:
             ref = client.new_id()
-        with registry.cursor() as cr:
-            msg = record(cr)
-            reserved = msg and msg._reserve(client, ref, check)
+        reserved = local_write(lambda msg: msg._reserve(client, ref, check))
         if not reserved:
             return
         payload, peers = reserved
         state = client.deliver(payload, peers, check)
-        with registry.cursor() as cr:
-            msg = record(cr)
-            if msg and msg.cc_external_id == ref:
+
+        def confirm(msg):
+            if msg.cc_external_id == ref:
                 msg.cc_channel_id._cc_lock(change=True)
                 msg._cc_progress(state)
+
+        local_write(confirm)
     except (Unconfirmed, ValueError, TypeError, AttributeError):
         _logger.warning("Delivery not confirmed for local message %s", mid)
     except Exception as error:

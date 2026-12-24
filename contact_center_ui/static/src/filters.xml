@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="contact_center_ui.PersonalFilters" owl="1">
+        <t t-set="s" t-value="state"/>
+        <dialog class="cc_start_dialog cc_filters" t-ref="dialog" aria-labelledby="cc_filters_title"
+                t-on-cancel.prevent="props.close">
+            <div class="cc_line cc_spaced">
+                <h2 id="cc_filters_title">Meus filtros</h2>
+                <button type="button" aria-label="Fechar filtros" t-on-click="props.close"><i class="fa fa-times"/></button>
+            </div>
+            <small>Seus filtros nesta empresa. A busca digitada não é salva.</small>
+            <form t-on-submit.prevent="save">
+                <div class="cc_filter_summary">
+                    <strong>Filtros atuais</strong>
+                    <div t-esc="summary(props.filter)"/>
+                </div>
+                <div class="cc_line">
+                    <input class="cc_grow" aria-label="Nome do filtro" placeholder="Nome do filtro"
+                           maxlength="60" t-model="s.name" t-att-disabled="s.busy" required="required"/>
+                    <button class="cc_primary" type="submit" t-att-disabled="!canSave">Salvar</button>
+                </div>
+            </form>
+            <p t-if="s.error" class="cc_warning" role="alert" t-esc="s.error"/>
+            <h3>Filtros salvos</h3>
+            <div t-if="s.busy" role="status">Atualizando…</div>
+            <small t-elif="!s.rows.length and !s.error">Você ainda não salvou filtros.</small>
+            <div t-foreach="rows" t-as="item" t-key="item.id" class="cc_line cc_filter_item">
+                <t t-if="s.removing === item.id">
+                    <span class="cc_grow">Excluir “<t t-esc="item.name"/>”?</span>
+                    <button t-on-click="() => s.removing = 0">Cancelar</button>
+                    <button class="cc_outline cc_warning" t-on-click="() => this.run('delete_filter', [item.id])">Excluir</button>
+                </t>
+                <t t-else="">
+                    <button class="cc_grow cc_filter_apply" t-att-disabled="s.busy or !item.enabled"
+                            t-on-click="() => props.apply(item.criteria)">
+                        <strong t-esc="item.name"/>
+                        <small t-if="item.enabled" t-esc="summary(item.criteria)"/>
+                        <small t-else="">Indisponível · confira a caixa, o atendente e os marcadores</small>
+                    </button>
+                    <button t-attf-aria-label="Excluir filtro {{item.name}}" title="Excluir filtro"
+                            t-att-disabled="s.busy" t-on-click="() => s.removing = item.id">
+                        <i class="fa fa-trash-o" aria-hidden="true"/>
+                    </button>
+                </t>
+            </div>
+        </dialog>
+    </t>
+</templates>

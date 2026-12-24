@@ -1,13 +1,13 @@
-# Contact Center para Odoo · 0.8.1 Alpha
+# Contact Center para Odoo · 0.29.0 Alpha
 
 Projeto iniciado em 27/10/2026. Reescrita gradual e independente do legado.
 Use a branch da sua série, `16.0` ou `18.0`. **Em homologação. Não instale
 por cima de uma base com os módulos antigos de mesmo nome.**
 O projeto não depende do repositório anterior em tempo de execução.
 
-**Alpha:** contrato e recursos em desenvolvimento. O prefixo do manifesto identifica o
-Odoo: `16.0.0.8.1` ou `18.0.0.8.1` para o mesmo produto `0.8.1`. A indicação de
-maturidade não desativa os envios de uma caixa real.
+O núcleo e a WAHA usam `0.29.0`. O diagnóstico usa `0.27.0` e a interface `0.26.0`.
+Gestor, CRM, Vendas e Faturamento continuam em `0.17.0`. **Uma caixa real envia mensagens reais**,
+inclusive durante a homologação.
 
 ### Transição da numeração anterior
 
@@ -27,9 +27,303 @@ repitam na futura 1.0. Não há conversão automática do legado.
 |---|---|
 | `contact_center` | Caixas, participação em canais nativos, episódios, permissões, aliases e histórico em Mail. |
 | `contact_center_ui` | Painel OWL, filtros, convites, transferências, notas, marcadores e arquivo pessoal. |
-| `contact_center_waha` | Conector opcional de texto e mídia em conversas diretas e grupos autorizados GOWS: entrada, saída, citação, edição e revogação recebidas, recibos e conciliação por ID. |
+| `contact_center_waha` | Conector opcional de texto e mídia em conversas diretas e grupos autorizados GOWS: entrada, saída, citação, reações, edição, revogação, recibos e conciliação por ID. |
 | `contact_center_waha_manager` | Extensão opcional: provisionamento de sessão, pareamento delegado e verificação do titular. |
 | `contact_center_debug` | Monitor opcional de webhooks para desenvolvimento. Requer o conector WAHA, não o gestor. Desativado por conexão inicialmente. |
+| `contact_center_queue_job` | Perfis opcionais por provedor e execução via OCA. |
+| `contact_center_crm` | Oportunidades e suas conversas. Depende de `crm` e da interface. |
+| `contact_center_sale` | Cotações, pedidos e PDF. Depende de `sale` e da interface. |
+| `contact_center_account` | Faturas de cliente, PDF e boleto já emitido quando compatível. Depende de `account` e da interface. |
+
+## 0.29.0 · interrupção da captura de mídia
+
+Em modo direto, o módulo WAHA grava uma referência privada na transação
+de admissão da mensagem. Ao concluir a captura, remove a referência.
+Uma queda antes do download não dispara uma segunda transferência.
+Se a captura permanecer pendente por mais de cinco minutos, o painel
+indica arquivo indisponível. O responsável pode verificar a ação em
+**Técnico → WhatsApp → Envios e mídias a verificar**.
+
+**Recuperar mídia** permite uma tentativa manual por até 24 horas da
+admissão direta, enquanto a identidade, a rota e os acessos continuam
+válidos. Uma tentativa consumida não é renovada. O arquivo ainda precisa
+existir na origem. A rotina de limpeza do Odoo remove referências vencidas.
+A janela de recuperação é conferida mesmo antes da limpeza. Uma expiração
+confirmada pelo provedor ou o fim da janela local pode encerrar a captura.
+O recurso não cria referências retroativas para registros anteriores.
+
+Consulte o [ensaio de migração](ops/migration.md) antes de combinar módulos
+com o legado. Os testes de carga usam bancos e serviços descartáveis.
+
+## 0.28.0 · busca do painel
+
+Na busca por texto, o painel encontra as conversas autorizadas antes de
+ordenar e contar participantes e marcadores. Totais e filtros usam o mesmo
+escopo da lista. A busca também reconhece a prévia de conteúdo expirado
+quando o corpo é nulo. Não recupera texto removido.
+
+O diagnóstico é opcional. Os [ensaios de desempenho](ops/bench/README.md)
+incluem instalação sem o módulo.
+
+## 0.27.0 · recibos e recuperação
+
+Um recibo direto de uma saída já aceita reaproveita a consulta restrita à
+caixa e ao endereço. Mantém as regras de retenção e o aviso de mudança
+de estado. No Odoo 18 a consulta da conexão usa `search_fetch`.
+
+Em **Diagnóstico**, filtre a caixa e o HTTP 400. A referência `retry-`
+identifica tentativas com os mesmos bytes autenticados na mesma conexão
+e com a mesma chave. Uma nova serialização pode gerar outra referência.
+A rejeição só guarda metadados e uma causa limitada. O modo **Erros**
+mantém falhas e reversões e dispensa a leitura da mensagem nos sucessos.
+
+Em **Conferir intervalo**, refaça a prévia após a atualização. A comparação
+considera os vínculos atuais entre endereços e conversas. Se o conteúdo
+divergir para a mesma conversa, direção e ID, a importação para.
+Quando um segundo já contém 100 itens, a leitura pode estar incompleta.
+Confira a origem antes de concluir a recuperação.
+
+## 0.26.0 · listas, links e documentos recebidos
+
+- Em **Mais opções de envio**, uma lista oferece um menu de escolha individual.
+  A resposta entra na conversa. Enquetes permitem contar votos por opção.
+  Listas, convites e links passam a aparecer a partir da confirmação e do ID
+  real do envio, inclusive se o recibo chegou antes. A conciliação local não
+  repete o envio nem importa conteúdo temporário do aparelho.
+- Em uma conversa ativa com interativos, cole um endereço HTTPS isolado ou
+  acompanhado de texto. A prévia simples usa o domínio e um ícone local.
+  Remova com **×** para enviar só o texto. Para título e imagem próprios,
+  use **Link com prévia personalizada**. Não há consulta à página colada.
+- Documentos recebidos sem visualizador podem ser baixados como anexos
+  privados após conferência de tamanho e SHA-256. XML reconhecível conserva a
+  extensão. Outros formatos elegíveis usam `.bin`. Executáveis conhecidos,
+  assinaturas inválidas e arquivos acima do limite continuam bloqueados.
+  O recurso não permite encaminhar arquivos genéricos nem habilita envio
+  desses formatos. Não abra documentos de origem desconhecida.
+- Atualize a política da ponte junto dos módulos. A consulta individual de
+  documento próprio exige sessão habilitada para envio, destino direto e
+  conferência dos metadados antes e depois. O assistente de histórico
+  continua limitado a entradas elegíveis.
+
+## 0.25.0 · recuperação de mídia e diagnóstico de recibos
+
+O [assistente](#conferir-intervalo-e-recuperar-mensagens) recupera textos e
+pode solicitar a captura de uma mídia direta recebida por confirmação.
+O diagnóstico de recibos lê somente os campos necessários da mensagem e
+o nome do canal. Mantém a proteção dos itens expirados e as notificações
+nativas de mudança de estado. Para comparar o custo, siga o
+[roteiro de bancada](ops/bench/README.md).
+
+Em instalações com a ponte de homologação, valide a política em
+`ops/relay_policy.py` com `python3 -B -m unittest discover -s ops -p test_relay_policy.py`
+e instale a revisão compatível. A ponte aceita o GET de uma mensagem direta
+recebida com conversa e ID coincidentes. A consulta de um intervalo continua
+sem baixar os arquivos. Atualize os módulos instalados em conjunto.
+
+## 0.24.0 · organização do atendimento e recuperação
+
+Em uma conversa, use **Ações** no celular para expandir o cabeçalho.
+**Movimentações** reúne as entradas, saídas, convites, transferências,
+resoluções, reaberturas, retornos de clientes e mudanças de prioridade
+registrados a partir desta versão. A consulta é sob demanda, em páginas
+de 50 registros, com acesso pela equipe autorizada da caixa. As ações
+pessoais e o conteúdo das mensagens ficam fora dessa lista.
+
+Quem participa do atendimento pode usar dois controles.
+
+- **Prioridade** vale para a equipe até a resolução. Escolha Normal,
+  Alta ou Urgente. Uma transferência mantém essa escolha. Ao resolver,
+  a próxima interação volta ao normal.
+- **Adiar** retira a conversa da sua lista principal até o horário escolhido,
+  uma nova demanda do cliente ou uma nova atribuição. Para antecipar a volta,
+  abra **Adiadas → Adiamento → Voltar à lista agora**. Sair, transferir,
+  arquivar ou resolver encerra o adiamento. **Lembrar** continua sendo um
+  aviso independente. O painel consulta o relógio do servidor ao listar e
+  agenda o próximo retorno, sem consulta periódica ou mensagem externa.
+
+A expiração ativa grava um [diário privado de decisões](ops/retention.md)
+no diretório persistente de dados. Proteja esse diário fora da cópia do
+banco. Antes de reabrir uma restauração antiga, reaplique as decisões
+em isolamento. A política continua sendo definida por caixa.
+
+Para atualizar, inclua núcleo e interface com os demais módulos instalados
+na mesma operação e reabra as abas. Os cenários de concorrência e
+recuperação estão no [roteiro de bancada](ops/bench/README.md).
+
+## 0.23.0 · grupos no Atendimento
+
+As [permissões individuais](#grupos-por-caixa) ficam em `cc.group` no núcleo,
+com chave por caixa e endereço de conversa. A interface usa `cc.inbox` para
+consultar e alterar a configuração. O conector fornece o diretório sob demanda,
+valida o destino e mantém as referências técnicas dos autores e recibos.
+Ao atualizar, inclua na mesma operação o núcleo, a interface e os conectores
+instalados. A migração da WAHA preserva as escolhas e os cortes de entrada.
+
+## 0.22.0 · recebimento de grupos por caixa
+
+[Recebimento de grupos e retenção por caixa](#recebimento-de-grupos-e-retenção-por-caixa).
+
+## 0.20.0 · conversas por atendente
+
+Na barra lateral, escolha **Minhas** ou selecione uma pessoa em **Atendente**.
+No celular, abra **Filtros** e depois toque em **Ver lista**. Selecione **Todas**
+para sair dessa visão. As demais condições da busca continuam valendo.
+
+Uma conversa compartilhada aparece para cada participante atual. Quem saiu
+ou apenas atendeu anteriormente fica de fora. As arquivadas e resolvidas
+continuam em suas próprias visões. O filtro preserva as permissões, a leitura,
+os lembretes e as fixações de quem está consultando.
+
+**Meus filtros** salva o atendente com os demais critérios. Se a pessoa
+deixar a equipe da caixa escolhida, a opção salva fica indisponível.
+Na atualização de 0.19.0, atualize juntos os módulos
+`-u contact_center,contact_center_ui` e reabra as abas.
+
+## 0.19.0 · organização pessoal e navegação
+
+Para passar de 0.18.0 a 0.19.0, faça backup da base e do filestore e atualize
+`-u contact_center,contact_center_ui` em conjunto. Reabra as abas. O núcleo
+e a interface funcionam sem conector e sem aplicativos comerciais.
+
+- **Fixar para mim** põe a conversa antes das demais no filtro atual. Dentro
+  de cada conjunto vale a atividade mais recente. A ordem é pessoal.
+- Em **⋯ → Favoritar mensagem**, guarde uma referência privada. Na lupa da
+  mesma conversa, abra **Favoritos** para localizar o trecho ou tirar a estrela.
+  O acesso é conferido novamente e só aparecem mensagens disponíveis.
+- Combine **Rascunhos** e **Lembretes** com os filtros pessoais. O texto do
+  rascunho fica fora da lista e da pesquisa.
+- Abra o sino para receber convites, transferências e retornos preferenciais.
+  Ajuste o som e os avisos visuais por conta e navegador. O som começa desligado.
+  Só a aba em foco anuncia novidades. Ao trocar de conta, recarregue as abas.
+- Use **Alt+B** para buscar na lista, **Alt+H** para o histórico,
+  **Alt+M** para escrever e **Alt+L** para o sino. No celular, toque em
+  **Ações** para expandir o cabeçalho.
+
+## 0.18.0 · continuidade do atendimento
+
+A lupa pesquisa o histórico da conversa e abre o contexto de cada resultado.
+Na nota interna, escolha um colega da caixa para mencioná-lo. Use **Lembrar**
+para programar um aviso pessoal. A próxima entrada do cliente, a saída de quem
+agendou ou a resolução encerram o lembrete. Em **Resolvidas**, use **Reabrir**
+para criar outro atendimento no mesmo histórico.
+
+Aguarde **Texto salvo** antes de sair. A restauração traz o texto e o tipo de
+composição. Confira citações, menções e anexos antes de publicar. Se outra aba
+salvou uma versão diferente, preserve seu texto antes de carregar o salvo.
+
+## 0.17.0 · documentos e conversas
+
+Instale explicitamente as integrações dos aplicativos desejados. Cada uma
+estende `cc.inbox._document_types()` e acrescenta uma ação no formulário.
+Nenhuma requer o conector. O núcleo valida o vínculo, a empresa, as regras
+de acesso e a versão. A caixa determina a rota e o envio pelo conector.
+O transporte usa a tentativa e a reserva da mensagem já existente.
+
+Em uma conversa individual vinculada, abra **Gerenciar contato** para
+consultar os documentos da pessoa e de sua entidade comercial na empresa
+atual. A consulta preserva o rascunho. No formulário do contato, oportunidade,
+cotação, pedido ou fatura, use **Ações → Contact Center · Conversas**.
+Só aparecem conversas individuais autorizadas e vinculadas ao contato
+ou, no caso da empresa, a uma de suas pessoas.
+
+Para **Preparar PDF**, participe da conversa do titular exato, com permissão
+de escrita no documento e de envio pela caixa. Confira documento, valor,
+telefone com DDI e caixa antes de confirmar. A confirmação registra a
+tentativa. Confira o resultado na conversa, inclusive se houver queda de rede.
+Alterações de titular, versão, acesso ou rota podem impedir a entrega.
+Cotações vencidas, pedidos cancelados e faturas não publicadas ou com pagamento
+total ou parcial ficam bloqueados. **Boleto Pix** usa o PDF privado já
+emitido pelo financeiro quando há campos compatíveis. O painel não emite
+cobranças. A versão privada exige acesso à conversa, ao documento e, para o
+boleto, ao arquivo original. Não permite encaminhamento pelo painel.
+
+### Troca da Alpha 0.16.0
+
+Faça backup da base e do filestore e confira operações em andamento.
+Se a integração anterior estiver instalada, confira dependentes e desinstale
+`contact_center_commercial` com a árvore 0.16.0 ainda ativa. Ela fornecia a
+consulta através da interface. Atualize juntos os módulos instalados da
+reescrita e instale as pontes pertinentes na nova árvore. Recarregue as abas.
+Preserve ou migre as versões privadas antes de remover o núcleo. Os nomes
+`contact_center_ui`, `contact_center_crm` e `contact_center_sale` também
+existem no legado Industrial. Mantenha bancos e caminhos de addons separados.
+
+
+Antes de instalar aplicativos de negócio em uma base existente, registre os
+grupos de usuários e do modelo de novos usuários. Confira os acessos depois
+da instalação. Versões do Odoo podem propagar os novos grupos do modelo a
+usuários internos já existentes. O acesso ao Contact Center por si só não
+deve conceder permissões comerciais.
+
+Em **Técnico → WhatsApp → Envios e mídias a verificar**, administradores
+com acesso à caixa podem filtrar pendências, incertezas e falhas de captura.
+A idade em minutos é calculada a partir do cadastro local ao atualizar a lista.
+Confirme o identificador remoto antes de decidir sobre um envio incerto.
+Conflitos de serialização na reserva ou na gravação do resultado admitem até
+três tentativas locais por etapa. As chamadas ao provedor ficam fora do laço.
+
+Em uma falha transitória ou interrupção da captura direta, **Recuperar mídia** admite uma
+tentativa manual por até 24 horas. Apenas um administrador que atende a
+caixa pode solicitar a leitura. O arquivo pode já ter expirado no provedor.
+A operação não reenvia a mensagem.
+
+A listagem reutiliza as agregações de membros e etiquetas na consulta.
+O painel confere o acesso às últimas mensagens, inclusive no foco fora da
+página. No 16, a busca em grandes conjuntos autoriza os IDs em lote antes
+de carregar os campos de prévia. Teste com um operador de acesso limitado
+e confira a busca após remover o acesso a uma caixa.
+
+Para medir o painel com volumes sintéticos, consulte os ensaios de
+[escala](ops/bench/panel_scale.py) e [amostragem](ops/bench/sample.py).
+Use apenas bancos isolados e descartáveis, sem conexões externas.
+
+O [ensaio de carga comercial](ops/bench/erp.py) exige base descartável
+`cc_bench_erp*`, rede interna, transporte simulado, proxy de laboratório e
+executor OCA. Veja os pré-requisitos no arquivo. O ensaio grava documentos
+e mensagens fictícias. Nunca o execute em ambiente de uso humano.
+
+Para medir o tempo até a tela em processamento direto, simular uma
+interrupção ou testar a retenção em cópias, siga o [roteiro dos ensaios
+isolados](ops/bench/README.md).
+
+## Processamento opcional
+
+O núcleo e a WAHA funcionam diretamente. Instalar só a `queue_job` da OCA
+mantém esse comportamento. Para usar filas, disponibilize a [OCA/queue](https://github.com/OCA/queue)
+da mesma série, instale `contact_center_queue_job` e valide o executor antes
+de ativar um perfil com fila. O canal é `root.contact_center`. Na bancada
+usamos dois workers, `--load=base,web,queue_job` e a variável
+`ODOO_QUEUE_JOB_CHANNELS=root:2,root.contact_center:1`.
+
+Administradores escolhem o provedor em **Configurações → Processamento**.
+A política vale para as caixas de todas as empresas daquele provedor.
+
+| Perfil | Entrada validada | Saídas de mensagens e ações | Captura de mídia |
+|---|---|---|---|
+| Síncrono (inicial) | Direta | Após o commit | Após o commit |
+| Equilibrado | Direta | Fila | Fila prioritária |
+| Assíncrono | Fila | Fila | Fila prioritária |
+| Personalizado | Selecionável | Selecionável | Selecionável |
+
+A WAHA oferece os três recursos acima. As ações incluem votos, alterações
+de mensagens e administração de grupos. As consultas interativas, a presença,
+a leitura explícita e os marcadores continuam na chamada da tela. A escolha
+de um perfil não inicia sincronizações. Uma operação agendada mantém sua rota.
+Cada nova captura usa a política vigente quando a mensagem local é criada.
+
+A assinatura, a sessão e os limites são verificados no recebimento. O job
+leva IDs internos e a categoria. A referência privada do conector guarda os
+dados normalizados necessários, sem salvar o webhook bruto. A execução confere
+caixa, geração e autor. Os dados temporários são removidos ao concluir e
+expiram em 24 horas. Mantenha o autovacuum do Odoo ativo para removê-los.
+Em ambientes que usam somente a manutenção externa de `contact_center_debug`,
+a rotina de limpeza também remove essas referências expiradas.
+
+Monitore falhas e pendências no painel da OCA. Confira o estado da própria
+mensagem mesmo quando o job terminou. Uma tentativa incerta requer conciliação
+pelo ID. Trocar de perfil não a repete. Antes de remover a extensão, resolva
+os trabalhos em aberto. Revise as permissões e a capacidade do canal antes
+de usar contas reais.
 
 ## Navegação e permissões
 
@@ -60,22 +354,80 @@ família, inclusive o gestor e o diagnóstico se presentes. Não instalar
 os opcionais só para obter os menus. Os IDs de atendimento, configuração,
 pareamento e webhooks existentes são preservados.
 
-### Simular retenção
+### Recebimento de grupos e retenção por caixa
 
-Em **Configuração → Caixas**, abra a caixa e clique em **Simular retenção**.
-É necessário ter configuração e acesso de agente na caixa ativa da empresa atual.
-O histórico dos grupos é avaliado por data da mensagem (7, 30 ou 90 dias);
-nas diretas vale o encerramento do atendimento a que a mensagem pertence
-(12 ou 24 meses). Um marcador opcional preserva a conversa inteira no cenário.
-Notas internas, revogações, envios a conferir e datas sem comprovação ficam de fora.
-Quando disponível ao usuário técnico, a contagem de edições sem mensagem original
-aparece separadamente.
+Abra **Contact Center → Configuração → Caixas** e escolha **Recebimento de grupos**.
+Ao atualizar, caixas com a opção antiga desligada passam a **Nenhum**.
+As demais passam a **Apenas selecionados**, padrão de novas caixas.
+As escolhas dos grupos ficam salvas na caixa.
 
-A soma lógica considera anexos privados do canal ligados apenas àquela mensagem.
-A estimativa do filestore conta cada arquivo uma vez entre as duas classes, se
-todos os registros de anexo com o mesmo caminho estiverem no conjunto. Não prevê
-o espaço recuperável na base, em backups ou armazenamento externo. A simulação
-não grava prazos, não altera o histórico e não executa exclusões.
+| Opção | Mensagens recebidas pela equipe |
+|---|---|
+| Nenhum | Nenhuma de grupos. Preserva o histórico em leitura. |
+| Todos | Todos os grupos, inclusive aqueles com bloqueio salvo. |
+| Apenas selecionados | Só os marcados explicitamente para receber ou responder. |
+| Todos, exceto selecionados | Todos, salvo os marcados **Bloquear grupo** no Atendimento. |
+
+Para mudar a política geral, tenha acesso à configuração da caixa.
+Em caixas com diretório, é preciso também ser atendente da equipe ativa
+na empresa atual e ter a permissão **Contact Center / Gerenciar grupos**.
+Abra o [Atendimento](#grupos-por-caixa) para as escolhas individuais.
+Em **Todos**, os bloqueios ficam suspensos. Ao
+voltar a **Todos, exceto selecionados**, eles voltam a valer. Desativar
+um grupo em **Apenas selecionados** também o deixa bloqueado no modo
+com exceções. A troca de política não concede permissão de resposta.
+
+Em modos automáticos, o primeiro evento válido registra o grupo localmente,
+sem consultar o provedor. O nome inicial usa o identificador do grupo, pois
+o nome presente na mensagem é do participante. Para autorizar respostas,
+escolha **Receber e responder** no Atendimento e confirme. Um grupo automático não
+entra na seleção manual por ter histórico. **Nenhum** invalida operações
+pendentes ainda sem reserva. Grupos reativados recebem eventos a partir
+do novo horário de corte. Conversas diretas continuam funcionando.
+
+Mensagens temporárias e de visualização única identificadas no evento continuam
+fora do fluxo. O webhook não informa todos os atributos da listagem de grupos.
+A política controla o ERP. O provedor pode ter recebido ou armazenado o arquivo
+antes de enviar o evento.
+
+Configure os quatro prazos em dias inteiros. O padrão é zero, sem prazo
+próprio. As caixas começam com a expiração desligada.
+
+| Conteúdo | Início da contagem |
+|---|---|
+| Mensagens diretas | Encerramento de cada atendimento |
+| Mensagens de grupos | Data de cada mensagem |
+| Mídias diretas | Data da mensagem, mesmo durante o atendimento |
+| Mídias de grupos | Data da mensagem |
+
+Se a mídia vencer primeiro, a legenda fica disponível. Uma mensagem vencida
+perde também sua cópia de mídia, mesmo se o prazo próprio da mídia for
+maior ou zero. Para preservar toda uma conversa, selecione o marcador de
+proteção e aplique esse marcador à conversa. Notas internas, pendências,
+originais comerciais e referências compartilhadas ficam protegidos.
+
+Salve e use **Simular retenção**. A prévia exige participação na equipe
+da caixa ativa e permissões de configuração e de agente na empresa atual.
+A simulação aceita outros prazos sem gravar. Para confirmar **Ativar
+expiração automática**, os valores devem coincidir com os salvos. A
+exclusão é permanente, inclusive para itens antigos. **Pausar expiração**
+mantém os prazos. Editar prazos ou o marcador pela configuração pausa
+a limpeza até nova confirmação.
+
+A prévia separa mensagens de itens em que só a mídia expira. A estimativa
+de espaço soma os arquivos privados exclusivos no filestore uma vez.
+O coletor do Odoo libera os bytes quando já não existem referências.
+A limpeza usa o agendamento diário do Odoo, em transações de até 100 itens,
+e mantém as chaves de deduplicação. Em instalações sem cron, executar
+`env["cc.inbox"].sudo()._cron_retention()` em manutenção isolada e manter
+a coleta do filestore. O diagnóstico opcional restringe novas capturas
+a metadados durante a vigência da política. O prazo dos diagnósticos
+anteriores continua separado.
+
+A política é local. Não apaga conteúdo no provedor, nos aparelhos ou em
+backups antigos. Antes de reabrir um backup, mantenha a base isolada,
+restabeleça as políticas e reaplique as supressões. Mantenha o registro
+dessas supressões fora do backup que estiver restaurando.
 
 ## Experimentar em uma base isolada
 
@@ -106,14 +458,15 @@ lida não alteram o WhatsApp. Links públicos em anexos da conversa são bloquea
 ## Buscar e organizar o atendimento
 
 Aplique filtros em todas as conversas autorizadas da empresa atual. O painel
-mostra 50 por página, por último movimento e ID, com as conversas vazias no
-fim. **Por caixa** agrupa os resultados da mesma página. A paginação não
+mostra 50 por página. Primeiro vêm as fixadas, depois as urgentes, as de
+prioridade alta e as normais. Dentro de cada conjunto, valem a data da
+última mensagem e o ID. **Por caixa** agrupa os resultados da mesma página. A paginação não
 congela uma cópia: novas mensagens podem mudar a posição das conversas.
 
 - A busca ignora maiúsculas e acentos. Procura no nome da conversa, no
   contato e empresa que você pode ver e na prévia da última mensagem (até
   130 caracteres), não no histórico inteiro. Não há consulta ao provedor.
-- **Todas** exclui suas arquivadas. **Minhas** exige participação ativa.
+- **Todas** exclui suas arquivadas e adiadas. **Minhas** exige participação ativa.
   **Na fila** mostra abertas sem participante elegível. **Resolvidas** não
   têm atendimento aberto. **Arquivadas** é uma escolha pessoal.
 - **Não lidas** conta conversas para você, não mensagens. **Sem resposta**
@@ -125,6 +478,85 @@ congela uma cópia: novas mensagens podem mudar a posição das conversas.
   as contagens. O acesso e a participação voltam a ser verificados.
 - Ao atualizar, recarregue o navegador. Chamadas antigas sem filtros mantêm a
   janela de até 500 itens; a interface nova envia filtros mesmo quando vazios.
+
+### Ferramentas WhatsApp · 0.15.0 Alpha
+
+- A seleção de arquivos aceita um lote. O envio é sequencial, com uma mensagem
+  por item. A legenda e a citação acompanham o primeiro. Uma interrupção mantém
+  o arquivo atual e os seguintes no rascunho com a chave da tentativa.
+- Em conexões GOWS, configure cada recurso por rota no processo Odoo. Use
+  o mesmo sufixo de 32 caracteres em maiúsculas da chave da conexão.
+  Para ativar uma opção booleana, atribua `1`. As opções começam desligadas.
+
+| Variável | Recurso |
+|---|---|
+| `CC_WAHA_MENTIONS_<ROTA>` | Botão @ com participantes verificados. Até 32 menções por texto em grupo autorizado. |
+| `CC_WAHA_PHOTOS_<ROTA>` | Foto do contato, do grupo ou de um participante sob demanda. |
+| `CC_WAHA_GROUP_ADMIN_<ROTA>` | Criar grupo com um contato, editar nome e descrição e gerenciar participantes. Exige gestor e confirmação. Nos existentes, também exige modo de resposta e administrador no provedor. |
+| `CC_WAHA_INTERACTIVE_<ROTA>` | Enquete, voto, localização, contato, lista, convite e link com miniatura local. |
+| `CC_WAHA_ACTIONS_<ROTA>` | Reação, edição e pedido de exclusão. |
+
+Para `CC_WAHA_COMMUNICATION_<ROTA>`, combine valores separados por vírgula.
+`presence` consulta a disponibilidade individual. `signal` sinaliza digitação,
+gravação e pausa por iniciativa do operador. `seen` solicita leitura de uma
+mensagem recebida identificada. Marcar como lida no Odoo continua local.
+`labels` permite consultar e importar etiquetas compatíveis. `labels_add`
+permite adicionar uma etiqueta com confirmação quando `labels` também está
+ativo. A API substitui o conjunto. Existe conferência antes e depois da
+operação, mas uma edição simultânea no celular pode conflitar.
+
+Listas, convites e links precisam de uma mensagem anterior na conversa.
+O aceite remoto e a entrada no histórico são independentes. A confirmação
+da entrega depende dos eventos da sessão. Para votos, confira `poll.vote`
+e `poll.vote.failed`. A ativação local não muda inscrições existentes.
+Para convites, confira `event.response` e `event.response.failed`. O resumo
+mostra respostas e acompanhantes, sem listar votantes. Uma falha preserva a
+última resposta conhecida e sinaliza a falta de confirmação. Votos e respostas
+que chegam antes do original podem aguardar até 24 horas. A aplicação exige
+a conversa e o autor corretos. Em grupos, cada participante responde por si.
+A edição ou revogação do original invalida o resumo.
+
+Os arquivos em `ops/` são para instalações com a ponte de desenvolvimento
+compatível. Aplique os dois patches em uma cópia do relay de origem,
+confira o resultado e instale `relay_policy.py` ao lado dele. Preserve as
+credenciais separadas do código. As permissões adicionais por sessão ficam
+em `features` e incluem `media_extra`, `participants`, `mentions`, `photos`,
+`group_admin`, `actions`, `interactive`, `presence`, `signal`, `seen`, `labels`
+e `labels_add`. Teste a política com
+`python3 -B -m unittest discover -s ops -p test_relay_policy.py`.
+
+### Ampliar a busca e salvar filtros · 0.13.0 Alpha
+
+Ao digitar, confira os critérios ao lado de **Meus filtros**. Se a conversa
+que você procura não aparecer, use **Buscar na lista principal** para retirar
+os filtros e consultar todas as caixas autorizadas da empresa atual. Para
+pesquisar nas outras visões, use **Buscar nas arquivadas** ou
+**Buscar nas adiadas**. Cada opção
+aparece quando muda o alcance da busca.
+
+**Voltar aos filtros** reaplica os critérios anteriores com o texto atual.
+Apagar o texto durante a busca ampliada também restaura os filtros. Mudar
+um critério manualmente ou aplicar um filtro salvo inicia uma nova seleção.
+**Limpar** retira os filtros e o texto. Nenhuma dessas ações abre uma
+conversa ou envia uma resposta.
+
+1. Escolha, por exemplo, **Minhas**, uma caixa e **Sem resposta**.
+2. Abra **Meus filtros**, dê um nome à combinação e use **Salvar**.
+3. Na próxima vez, abra **Meus filtros** e selecione o nome. A seleção
+   usa as conversas atuais. Para remover o atalho, use a lixeira e confirme.
+   Isso não exclui as conversas.
+
+O filtro é pessoal e vale na empresa em que foi criado. Ele guarda visão,
+caixa, marcadores, tipo, período, leitura e pendência. As datas são fixas.
+O texto da busca, os resultados e os rascunhos ficam fora do cadastro.
+Um nome já usado não sobrescreve o filtro anterior. Se uma caixa ou um
+marcador deixar de estar disponível, o filtro fica indisponível até a
+referência voltar a ser válida. Ainda é possível excluí-lo.
+
+A lista de filtros é carregada apenas ao abrir **Meus filtros**. A busca
+continua usando a página autorizada do painel, sem contagens para cada
+filtro salvo. Para atualizar da 0.12.0, atualize os módulos instalados em
+conjunto e recarregue as abas.
 
 ## Ações da conversa e das mensagens
 
@@ -146,7 +578,7 @@ o operador participa e tem permissão para enviar. Confira o destino e a caixa
 antes de confirmar. Não é um encaminhamento nativo do provedor: não envia a
 autoria ou a citação original nem vincula o arquivo ao canal de origem. Uma
 revogação posterior não desfaz o envio já confirmado. Sem notas internas,
-vídeos, anexos indisponíveis ou arquivos acima do limite normal de envio.
+anexos indisponíveis ou arquivos acima do limite normal de envio.
 Usa as mesmas verificações, reserva e conciliação do envio comum.
 
 Imagens são reduzidas pelo Odoo e carregadas quando entram na tela. Para PDFs
@@ -154,6 +586,104 @@ de até 1 MiB, a prévia usa a primeira página com o PDF.js incluído no Odoo.
 Para documentos maiores ou quando a miniatura falhar, use o cartão do arquivo.
 Clique para abrir a foto ou o PDF. As prévias usam a mesma autorização da
 mensagem, sem URL pública, serviço externo ou nova cópia no filestore.
+
+### Colar uma imagem · 0.12.0 Alpha
+
+Entre na conversa de uma caixa com envio habilitado e coloque o cursor no
+campo de resposta. Cole uma imagem com **Ctrl+V**, **⌘V** ou o comando
+**Colar** de um navegador que forneça o arquivo. Para uma captura de tela,
+não é necessário salvar um arquivo antes. Quando o navegador entrega só um
+link, ele continua sendo texto. O painel não baixa a imagem pelo link.
+
+- Uma imagem PNG ou JPEG de até 37 MiB e 20 milhões de pixels por vez.
+  A captura recebe o nome `imagem-colada.png` ou `imagem-colada.jpg`.
+  Ao usar **Anexar** a prévia mantém o nome escolhido.
+- Confira a miniatura ou toque para ampliar. A legenda usa o rascunho
+  existente e mantém a citação. Acima de 1.024 caracteres, reduza o
+  texto e cole novamente. A colagem não corta a legenda.
+- Se já houver arquivo, confira a nova prévia e escolha **Substituir**
+  ou **Manter atual**. Esc preserva o anexo anterior. **Remover** retira o
+  arquivo do rascunho e mantém o texto.
+- A prévia local não cria anexos no servidor. Somente **Enviar** inicia o
+  upload, com as validações da conversa e do arquivo. Nota interna, Treino,
+  voz e caixas de observação não aceitam colagem de imagem.
+
+A atualização a partir da versão 0.11.0 exige atualizar os módulos instalados
+em conjunto e recarregar as abas. Sem novos parâmetros no provedor.
+
+
+### Respostas rápidas · 0.11.0 Alpha
+
+Em **Configuração → Respostas rápidas**, escolha uma caixa ativa da sua equipe,
+um atalho sem a barra, o título e o texto. Para cadastrar ou arquivar, o operador
+precisa dos perfis **Configuration** e **Agent** na empresa atual. Cada caixa
+tem seu próprio catálogo. O atalho aceita de 1 a 40 letras, números, hífens
+ou sublinhados e é salvo em minúsculas. Para reutilizar um atalho arquivado,
+filtre por **Arquivadas**, reative e edite a resposta. Para outra caixa, crie
+um registro separado.
+
+Entre na conversa e digite `/` no início ou depois de um espaço. Acrescente
+letras para filtrar pelo início do atalho. O botão de raio também permite
+pesquisar sem mudar o rascunho. A lista mostra até oito opções com prévia.
+Use ↑ ou ↓ e Enter, ou toque na opção. Esc fecha a lista. O texto entra no
+cursor, no lugar do atalho. Revise e use a ação de envio ou **Anotar**.
+Nenhuma macro, substituição de variáveis, consulta ao provedor ou envio
+ocorre na seleção. O limite da mensagem ou legenda continua valendo.
+
+Na atualização a partir da 0.10.1, atualize juntos os módulos instalados,
+incluindo núcleo e interface, e recarregue as abas. O catálogo começa vazio.
+Não importa textos globais de Mail. A leitura das respostas segue a caixa
+e a empresa atual. O painel confere também a participação ao buscar e ao
+inserir. Uma prévia pode ter mudado ou ter sido arquivada nesse intervalo.
+
+### Reações, edição e exclusão · Alpha
+
+No menu **⋯** da mensagem, **Reagir** oferece 12 emojis. Escolher outro
+substitui a reação da conta. **Remover reação** retira a da conta, não a de
+outro participante. Toque nos emojis sob a mensagem para ver os autores.
+**Esta conta** é o número conectado, não uma identificação do operador.
+Uma reação assinada pode chegar antes do alvo; não abre atendimento nem
+conta como resposta. A remoção prevalece em empate de horário. Não se exibe
+reação sobre mensagem revogada. Não há recuperação por consulta de textos.
+
+**Editar** altera texto sem mídia por até 15 minutos. **Apagar para todos**
+pede a revogação após confirmação por até 48 horas. São limites locais desde
+a criação; o provedor pode recusar antes. Ambos exigem uma saída do próprio
+operador pelo painel no atendimento atual. Notas, respostas simuladas e
+envios incertos não admitem essas ações. Reagir requer participação ativa
+e envio autorizado, inclusive a política de resposta do grupo.
+
+Para habilitar a **saída** das três operações por rota, valide primeiro o motor
+GOWS, o recebimento assinado dos eventos de mensagem e as permissões do proxy e da
+credencial. Libere somente `PUT /api/reaction` e `PUT` e `DELETE` em
+`/api/{session}/chats/{chatId}/messages/{messageId}` da conta correspondente.
+Defina `CC_WAHA_ACTIONS_<ROTA>=1` no processo Odoo (mesmo sufixo em
+maiúsculas do HMAC). Ausente ou diferente de 1 não permite essas saídas;
+isso não desliga a recepção nem altera o envio comum.
+
+A confirmação grava uma intenção privada com chave por tentativa e resumos
+do conteúdo, sem copiar o texto. A reserva após commit revalida destino,
+autor e geração da conexão. O painel só altera o histórico pelo evento assinado.
+O aceite HTTP não comprova alteração no aparelho. Se a confirmação não chegar,
+o estado passa a incerto na próxima leitura após dois minutos. Enquanto aguarda,
+o servidor impede nova tentativa da mesma família (reação ou alteração do
+conteúdo) nesse intervalo, inclusive por outro atendente. Confira no
+aparelho antes de iniciar outra ação. Não existe repetição automática nem
+limpeza automática dos recibos e das marcas de remoção.
+
+### Arquivos da conversa
+
+Clique em **Arquivos** para consultar a conversa sem carregar o histórico inteiro.
+As páginas têm até 24 mídias disponíveis, em ordem da mais recente para a mais
+antiga. Filtre por tipo e por datas inclusivas no seu fuso horário. **Prévia**
+abre o arquivo sob demanda. **Ir à mensagem** situa o envio entre até dez mensagens
+anteriores e dez posteriores. **Voltar aos arquivos** mantém o recorte.
+A consulta não marca a conversa como lida nem substitui o rascunho.
+
+A lista usa o mesmo anexo privado da mensagem. Não há cópia, importação,
+sincronização de agenda, busca na API externa ou prazo adicional de retenção.
+Atualize o núcleo com os demais módulos para criar o índice parcial de arquivos
+disponíveis. Os testes de referência estão em [test_gallery.py](contact_center/tests/test_gallery.py).
 
 ## Gerenciar contato
 
@@ -249,7 +779,10 @@ Após definir ou trocar as variáveis, reinicie os processos que as consomem.
   sessão. O cliente recusa redirecionamentos e exige certificado válido.
 
 Configure [eventos WAHA](https://waha.devlike.pro/docs/how-to/events/) apenas para
-`message.any`, `message.ack`, `message.edited` e `message.revoked`. Fixe o banco
+`message.any`, `message.ack`, `message.edited`, `message.revoked`, `message.reaction` e `message.ack.group`.
+O gestor aceita sessões anteriores com os quatro ou cinco primeiros eventos, sem alterar a
+assinatura remota. Para receber as novidades, configure os eventos correspondentes
+no provedor, preservando os demais consumidores. Fixe o banco
 no proxy e no Odoo, limite o corpo a 1 MiB, preserve o JSON bruto assinado com
 HMAC SHA-512 e restrinja a origem de rede. Proteja os logs HTTP (não registrar
 corpos, segredos ou cabeçalhos). **Receber eventos** deixa a caixa em observação:
@@ -266,16 +799,23 @@ Não ligar a uma conta operacional sem validar o tratamento de dados e retençã
 
 ### Grupos por caixa
 
-Em **Contact Center → Configuração → Conexões**, abra a conexão e clique
-em **Grupos do WhatsApp**. É preciso administrar WAHA e ser atendente ativo
-da caixa na empresa atual. **Configurados** usa apenas o Odoo.
-**Buscar na WAHA** verifica o titular e consulta uma página de até 100 grupos
-sem os participantes. A lista é validada ao confirmar a inclusão ou reativação.
-A busca não importa grupos, membros nem histórico.
+Em **Contact Center → Atendimento**, abra o grupo e use **⋮** no cabeçalho.
+Confira o nome e a caixa em **Informações do grupo**, escolha a permissão
+e confirme. Ler a configuração ou bloquear um grupo já cadastrado funciona
+localmente. O histórico permanece. Para grupos sem conversa, abra **Grupos**
+na barra lateral e selecione a caixa. A busca e os filtros se aplicam à página
+atual, com até 100 grupos. Autorizados inclui as permissões explícitas.
+Grupos automáticos sem decisão individual aparecem em Não configurados.
+
+A gestão exige **Contact Center / Gerenciar grupos** e participação como
+atendente ativo da caixa na empresa atual. A configuração da WAHA inclui
+essa permissão por compatibilidade. O conector verifica titular e destino
+ao habilitar grupos novos. Listar não importa participantes nem histórico.
+A configuração técnica da conexão mantém as ações específicas do provedor.
 
 | Modo | Funcionamento |
 |---|---|
-| Desativado (padrão) | Ignora eventos novos, bloqueia respostas e mantém o histórico anterior. |
+| Bloquear grupo | Mantém o histórico e bloqueia respostas. Só o modo Todos permite a entrada nesse caso. |
 | Só receber | Registra novas mensagens, inclusive saídas feitas por outro dispositivo. Permite notas internas, não respostas pelo painel. |
 | Receber e responder | Além de receber, permite respostas reais ao grupo se a conexão permitir envio e o operador participar do atendimento. |
 
@@ -295,65 +835,100 @@ A operação anterior
 de vincular apenas a conversa continua válida; nenhum cadastro é alterado
 durante a atualização.
 
+### Recibos e participantes do WhatsApp
+
+Nos grupos autorizados, o evento assinado `message.ack.group` permite mostrar
+nas saídas as **quantidades mínimas conhecidas** por etapa. Leitura também conta
+como entrega. Reprodução aparece em áudio e voz. O primeiro recibo não marca a
+mensagem inteira como lida. Contabilizamos separadamente as identidades PN e
+LID e usamos o maior dos dois totais, não a soma: sem prova de vínculo,
+as duas formas podem representar a mesma pessoa. Uma prova posterior pode
+unificar estados. Não se infere o público anterior pelos integrantes atuais.
+
+A evidência individual fica em tabela privada por grupo e referência da saída,
+com identificadores derivados por mensagem e sem o nome do leitor. Isso não
+anonimiza o dado. Não há expurgo automático, inclusive para recibos antes do eco.
+O resumo não cria convidados nem abre atendimentos.
+
+**Participantes do WhatsApp** é uma consulta pontual da equipe da caixa, não um
+convite a atendentes. Requer acesso de leitura à rota
+`GET /api/{session}/groups/{id}/participants/v2` e verificação do titular.
+Nomes já observados no grupo ou identificadores mascarados e papéis são
+reutilizados por 15 minutos. Falhas suspendem a consulta por um minuto.
+O prazo indica validade, não expurgo: a projeção é substituída na próxima
+consulta e invalidada por alteração de política. Buscar na lista é local.
+Não há importação de agenda, remoção nem inclusão de integrantes.
+
 ### Mídia no painel
 
-- **Recepção:** foto JPEG/PNG, documento PDF, voz, áudio e vídeo MP4 de até
-  8 MiB. O evento assinado precisa identificar o arquivo da sessão e conter o
-  SHA-256 original. A legenda é opcional. Mídia temporária ou de visualização
-  única identificada não entra no histórico.
-- **Envio:** entre na conversa de uma conexão com envio habilitado, escolha
-  **Anexar** (JPEG, PNG, PDF, áudio OGG, MP3 ou M4A) ou **Gravar voz** (HTTPS,
-  navegador compatível e permissão de microfone). Um arquivo por mensagem,
-  até 5 MiB. Legenda opcional de até 1.024 caracteres, exceto em voz.
-  Pare e ouça a gravação antes de enviar; limite de 2 minutos. Não há envio de
-  vídeo, upload em nota interna ou envio real pelo simulador.
+- A captura admite até 127 MiB por arquivo. O evento assinado deve identificar
+  o arquivo da sessão e trazer o SHA-256. A mensagem e a legenda continuam
+  acessíveis quando o tamanho, o tipo ou a disponibilidade impedem a captura.
+  Mídia temporária ou de visualização única identificada fica fora do histórico.
+- O botão **Anexar** admite até 37 MiB por arquivo. Tipos aceitos incluem
+  JPEG, PNG, PDF, OGG, MP3, M4A, MP4, GIF, figurinha WebP de até 512 × 512 e
+  500 KiB, TXT, CSV, Office, OpenDocument, ZIP, RAR e 7z. Documentos de escritório
+  e compactados são baixados sem descompactação no servidor. A verificação
+  de formato não substitui antivírus. Uma nota de vídeo usa um MP4.
+- A legenda aceita até 1.024 caracteres, exceto em voz, nota de vídeo e
+  figurinha. **Gravar voz** requer HTTPS e permissão do microfone. Pare e ouça
+  antes de enviar. O gravador para após dois minutos.
 - **Armazenamento:** anexo privado do canal, não do usuário ou da fatura.
   A abertura revalida o acesso à caixa. A revogação remove o anexo da mensagem,
   sem apagar originais comerciais. O filestore nativo pode compartilhar os
   bytes idênticos na mesma base. Não há expurgo automático de conversas.
 - **Transporte GOWS:** habilite GET de `/api/files/<sessão>/<ID>.<ext>` e
-  POST de `/api/sendImage`, `/api/sendFile` e `/api/sendVoice` na origem
+  POST de `/api/sendImage`, `/api/sendFile`, `/api/sendVoice`, `/api/sendVideo`
+  e `/api/sendSticker` na origem
   já autorizada. Nunca se usa o host da URL recebida. Configure o proxy para
-  multipart de 5 MiB mais cabeçalhos na entrada e JSON de até 7 MiB na saída.
+  multipart de 38 MiB apenas em `/contact-center/media/send` e JSON de até
+  50 MiB na saída. Os tetos de arquivo deixam margem para Base64 e metadados
+  nas chamadas JSON e no gRPC de 128 MiB. Cada provedor e tipo de mídia pode
+  impor limites menores. Confira também memória, timeouts e espaço livre.
   O motor deve preservar o ID reservado e aceitar a conversão de voz quando
   necessária. Confira esses pontos no motor de destino antes do uso real.
 - **Ciclo:** uma tentativa de captura após confirmar a mensagem, sem manter o
-  bloqueio da conversa durante o HTTP. Sem fila ou coleta periódica: o worker
+  bloqueio da conversa durante o HTTP. No modo direto, o worker
   ainda atende a requisição durante a captura. Em falha, o histórico indica a
-  indisponibilidade. Uma interrupção sem finalização aparece como expiração
-  na próxima leitura após três minutos. A conferência de textos não recupera
+  indisponibilidade. Uma captura interrompida aparece como indisponível
+  na próxima leitura após cinco minutos. A conferência de textos não recupera
   anexos, nem tenta baixar arquivos antigos.
 
-### Conferir intervalo e recuperar textos
-
-Em uma base de homologação com a revisão anterior desta reescrita, atualize os
-addons com `-u contact_center,contact_center_waha` antes de abrir o assistente.
+### Conferir intervalo e recuperar mensagens
 
 Em **Contact Center → Configuração → Conexões**, abra a conexão e clique em
-**Conferir intervalo**. Requer **WAHA configuration** e operador ativo na caixa
-da empresa atual. A conexão precisa receber eventos, com origem HTTPS e credencial
-de leitura da sessão configuradas; não precisa de permissão de envio ou do gestor.
+**Conferir intervalo**. O operador precisa de **WAHA configuration** e acesso
+à caixa ativa da empresa atual. A conexão deve estar habilitada e ter
+credencial de leitura da sessão. A permissão de envio é independente.
 
-1. Selecione um intervalo passado (padrão: últimos 30 minutos; máximo: uma hora).
-   **Conferir** lê o histórico da conta sem baixar mídia e compara os textos
-   diretos pelo canal da caixa, direção e ID nativo. Não grava mensagens.
-2. **Só na WAHA** sinaliza candidatos, não prova perda. **Só no Odoo** pode ser
-   diferença de horário ou retenção do provedor. Nenhum item local é apagado.
-   Se o retorno atingir 100 registros brutos, divida o intervalo. Horários nos
-   limites são inclusivos; uma sobreposição é segura.
-3. **Recuperar textos** consulta o mesmo recorte outra vez. Mudança de rota ou
-   resultado exige nova conferência. Eventos válidos usam o mesmo processamento
-   da entrada, incluindo vínculos, proteção de destino e recibos. Apenas perguntas
-   sem resposta podem voltar à fila. Mesmo com sobreposição, não há reenvio.
-   Um erro não tratado reverte a janela. Conflitos de endereço ficam em revisão;
-   tombstones ou ecos sem prova podem ficar retidos.
+1. Selecione um intervalo passado de até uma hora. O padrão é de 30 minutos.
+   **Conferir** consulta o histórico sem baixar arquivos ou gravar mensagens.
+   Se a consulta atingir 100 registros brutos, reduza o intervalo. Os limites
+   incluem as duas extremidades e permitem sobreposição.
+2. Confira as diferenças. **Só na WAHA** indica candidatos à recuperação.
+   **Só no Odoo** conta textos locais ausentes do histórico retornado.
+   Diferenças de relógio ou de retenção também podem explicar ausências.
+3. **Recuperar mensagens** consulta o intervalo novamente. Mudança de rota,
+   resultado ou seleção de mídia exige outra prévia. A ação aplica textos
+   e confirmações e solicita até uma captura de mídia direta recebida em
+   falta. Confira o resultado na conversa. Se houver outros arquivos, faça
+   nova conferência. Conflitos de endereço vão para revisão. Perguntas sem
+   resposta podem voltar à fila. Nenhuma mensagem é enviada ao cliente.
+4. O download de mídia exige tamanho e resumo SHA-256 válidos. A captura
+   verifica a identidade do operador, a sessão, o remetente, a data, o ID
+   e os bytes. Reutiliza o mecanismo privado de captura após a confirmação
+   do banco ou pela fila configurada. Falha na captura fica visível na
+   mensagem. A presença do registro não garante que o arquivo está disponível.
+   Erros transitórios na consulta individual ou no download podem habilitar
+   uma tentativa manual do administrador em até 24 horas. O acesso original
+   precisa continuar válido. A mídia no provedor pode expirar antes.
 
-O assistente é manual: não cria cron, não envia mensagens, não marca leituras
-no provedor nem guarda o conteúdo do intervalo para a segunda etapa. Cada etapa
-consulta a sessão antes e depois de um único GET de histórico. Não inclui grupos,
-arquivos, mensagens temporárias ou de visualização única e não reconstitui uma
-sequência perdida de edições, revogações ou confirmações. Depende do histórico
-disponível no GOWS. Uma consulta após indisponibilidade não prova que o provedor reteve todos os fatos.
+Somente conversas diretas. Ficam de fora arquivos enviados, mensagens
+temporárias e de visualização única. A captura respeita o prazo ativo de
+mídia direta mesmo em conversa com marcador de proteção. Preserva revogações
+e exclusões locais. A recuperação depende do histórico disponível no GOWS.
+Um texto ausente das duas origens não pode ser reconstruído. Não há cron
+adicional, leitura marcada no provedor ou reenvio automático.
 
 ### Gestão opcional
 
@@ -365,7 +940,7 @@ Instalar o gestor, por si só, **não cria nem conecta sessões**. As ações de
 - `CC_WAHA_CALLBACK_ORIGIN`: origem HTTPS do Odoo receptor, sem caminho.
 
 Crie a conexão desativada e salve-a antes de definir as variáveis. No formulário,
-**Provisionar** cria a sessão parada com o marcador de rota, os quatro eventos
+**Provisionar** cria a sessão parada com o marcador de rota, os seis eventos
 e HMAC. Se a resposta falhar, o gestor confere o estado por GET. Não adota uma
 sessão de mesmo nome sem o marcador e o webhook esperados. **Iniciar para
 parear** inicia uma sessão gerida parada. Não há exclusão ou desconexão
@@ -447,7 +1022,7 @@ disparam envio. A tela diferencia simulação, observação e envio ativo.
 2. Após o commit, confira sessão WORKING e titular, gere o ID nativo em
    `GET /api/{session}/new-message-id` e revalide participação, conta, episódio e
    destino. A reserva fica confirmada antes do POST de texto ou mídia.
-3. **Pendente** ainda não fez POST e permite retomada validada pelo autor.
+3. **Pendente** ainda não fez POST e permite retomada validada pelo autor quando não há agendamento ativo.
    **Envio incerto** já reservou ID: não repetir; **Verificar envio** consulta
    somente o ID e exige correspondência de conversa e direção. Ausência no
    provedor não prova que o cliente não recebeu. O autor que continua autorizado
@@ -459,8 +1034,7 @@ disparam envio. A tela diferencia simulação, observação e envio ativo.
    é resposta humana atribuída a um operador por suposição.
 
 O contrato de referência é GOWS 2026.11.1, não uma garantia sobre outros motores.
-O envio é pós-commit síncrono: o HTTP pode ocupar o worker, mas não mantém a
-transação de negócio aberta. Não há reenvio automático nem dependência da OCA.
+No modo direto a saída ocorre após o commit. A transação de negócio já foi encerrada quando o worker inicia a chamada HTTP. Não há reenvio automático nem dependência da OCA.
 
 ### Diagnóstico opcional em desenvolvimento
 
@@ -530,7 +1104,53 @@ sujeitos às regras nativas do Mail.
   não são descartados por um erro de validação recuperável. Uma perda de
   acesso continua invalidando o painel e os dados em memória.
 
+### Ao atualizar para 0.10.1
+
+Atualize juntos o núcleo, a interface e os conectores instalados e recarregue
+as abas abertas. Um navegador antigo não entende o novo aviso de recibo.
+A mudança não requer novo evento WAHA, cron, fila ou índice.
+
+Em um recibo positivo de saída direta já aceita e sem pendências, o bus emite
+apenas `cc.receipt` sem dados. O painel consulta os estados das saídas
+carregadas ainda elegíveis, em blocos de até 500 IDs, sob as permissões atuais.
+Sem mensagens elegíveis não há consulta. O aviso geral `cc.refresh` prevalece
+se houver texto, mudança do atendimento, filtro, reconexão ou alteração de
+acesso. Se o alvo sumir ou mudar de escopo, o painel descarta o resultado
+parcial e revalida a conversa. Falhas de permissão limpam o painel.
+
+## Mapa de manutenção
+
+| Alteração | Onde começar | Regressão importante |
+|---|---|---|
+| Fixação e indicadores pessoais | [panel.py](contact_center/panel.py) e [inbox.py](contact_center/inbox.py) | [Paginação e privacidade](contact_center/tests/test_personal.py) e [regras de acesso](contact_center/tests/test_panel_perf.py) |
+| Histórico e favoritos | [history_search.py](contact_center/history_search.py) e [history_search.js](contact_center_ui/static/src/history_search.js) | [Leitura e revogação](contact_center/tests/test_favorites.py) e [concorrência na interface](contact_center_ui/static/tests/history_search_tests.js) |
+| Retomada e avisos | [drafts.py](contact_center/drafts.py), [followup.py](contact_center/followup.py) e [updates.js](contact_center_ui/static/src/updates.js) | [Alertas pessoais](contact_center/tests/test_followup.py) e [atualizações e atalhos](contact_center_ui/static/tests/updates_tests.js) |
+| Busca e filtros pessoais | [panel.py](contact_center/panel.py), [saved_filter.py](contact_center/saved_filter.py) e [filters.js](contact_center_ui/static/src/filters.js) | [Isolamento e perda de acesso](contact_center/tests/test_saved_filter.py), [ampliação e retorno](contact_center_ui/static/tests/filters_tests.js) |
+| Colagem e prévia | [image_paste.js](contact_center_ui/static/src/image_paste.js), [media.js](contact_center_ui/static/src/media.js) | [Colagem, troca e cancelamento](contact_center_ui/static/tests/image_paste_tests.js) e [envio com legenda e citação](contact_center_waha/tests/test_media.py) |
+| Respostas rápidas | [quick_reply.py](contact_center/quick_reply.py), [quick_replies.js](contact_center_ui/static/src/quick_replies.js) | [Escopo, participação e arquivamento](contact_center/tests/test_quick_reply.py) |
+| Arquivos e contexto | [gallery.py](contact_center/gallery.py), [files.js](contact_center_ui/static/src/files.js), [files.xml](contact_center_ui/static/src/files.xml) | [Cursor, fuso, revogação, empresa e leitura](contact_center/tests/test_gallery.py) |
+| Texto e mídia privada | [media.py](contact_center/media.py) e [controllers.py](contact_center/controllers.py) | [Anexo não confere autorização ao canal](contact_center_waha/tests/test_media.py) |
+| Evento novo | [gows.py](contact_center_waha/gows.py) normaliza, [events.py](contact_center_waha/events.py) aplica | [Autoria, ordem e endereço](contact_center_waha/tests/test_waha.py) |
+| Alterar mensagem | [actions.py](contact_center_waha/actions.py) e [reactions.py](contact_center_waha/reactions.py) | [Reserva e autorização](contact_center_waha/tests/test_actions.py) e [reações antes do original](contact_center_waha/tests/test_reactions.py) |
+| Grupo | [receipts.py](contact_center_waha/receipts.py) para o passado; [participants.py](contact_center_waha/participants.py) para a lista atual | [Recibo individual](contact_center_waha/tests/test_groups.py) e [consulta pontual](contact_center_waha/tests/test_participants.py) |
+
+A caixa determina quem lê; o episódio determina quem pode responder. O bus
+avisa, mas não autoriza. A lista de arquivos não consulta o provedor. O ACK
+direto positivo de uma saída já aceita só atualiza a mensagem quando não há
+delta pendente para conciliar. Outras transições podem afetar a fila e
+precisam da resolução completa. O recibo de grupo não promove o estado coletivo.
+
 ## Testes
+
+Com a extensão instalada, inclua a tag `/contact_center_queue_job`. Para
+medir a lista, use [panel.py](ops/bench/panel.py) somente numa base vazia
+e descartável de nome `cc_bench_*` com os addons do roteiro abaixo. O script
+confirma os dados sintéticos no banco para que quatro leitores possam
+conferir as mesmas conversas. Descarte a base depois da medição.
+
+```sh
+odoo-bin shell -d cc_bench_panel --no-http --max-cron-threads=0 < ops/bench/panel.py
+```
 
 Em base descartável, com agendamentos e comunicações externas isolados:
 
@@ -545,12 +1165,24 @@ de instalação e `/contact_center_waha_manager` às tags. Para incluir o diagn�
 `contact_center_debug` e `/contact_center_debug`, respectivamente. Os testes usam respostas
 simuladas; não exigem uma conta WhatsApp.
 
-`account` habilita o teste de separação de faturas, não é uma dependência de
-operação. [Testes do núcleo](contact_center/tests/test_inbox.py) e
+Com os testes do Odoo habilitados em uma base de desenvolvimento, abra
+`/web/tests?filter=Contact%20Center%20clipboard` no 16 ou
+`/web/tests/legacy?filter=Contact%20Center%20clipboard` no 18 para testar
+a colagem no QUnit. O teste de transporte pode ser selecionado com
+`--test-tags /contact_center_waha:TestMediaFlow.test_png_caption_limit_and_quoted_delivery`.
+
+Para conferir a busca ampliada e o retorno no QUnit, use o filtro
+`Contact%20Center%20filters` no mesmo executor. Os testes de persistência
+estão em `/contact_center:TestSavedFilter`.
+
+Para testar a navegação nos dois sentidos e o envio simulado, instale as
+três pontes e inclua a seleção `/contact_center:TestCommercialDocuments`
+e `/contact_center_waha:TestDocumentSend`. O filtro QUnit é
+`Contact%20Center%20documents`. O núcleo funciona sem aplicativos comerciais. [Testes do núcleo](contact_center/tests/test_inbox.py) e
 [exemplos sintéticos WAHA](contact_center_waha/tests/test_waha.py).
 O histórico abre em blocos de 50. A atualização em segundo plano revalida
-também o histórico aberto, sem pular para o fim durante a leitura. Não há migração do legado, retenção automática do histórico, recibos
-individuais em grupos ou integração comercial nesta versão. A validação com serviço simulado
+também o histórico aberto, sem pular para o fim durante a leitura. Não há migração do legado
+ou criação de cobranças no painel. A validação com serviço simulado
 não substitui homologação do motor, da conta e dos addons do ERP de destino.
 
 Licença: [AGPL-3.0](LICENSE).

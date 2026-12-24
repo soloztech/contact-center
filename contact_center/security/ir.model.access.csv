@@ -8,3 +8,9 @@ access_preference,cc.preference,model_cc_preference,group_agent,1,0,0,0
 access_cc_alias,cc.alias technical,model_cc_alias,base.group_system,1,0,0,0
 access_review,cc.address.review,model_cc_address_review,group_manager,1,0,0,0
 access_retention_preview,cc.retention.preview,model_cc_retention_preview,group_manager,1,0,1,0
+access_quick_reply,cc.quick.reply,model_cc_quick_reply,group_agent,1,0,0,0
+access_quick_reply_admin,cc.quick.reply admin,model_cc_quick_reply,group_manager,1,1,1,0
+access_saved_filter_private,cc.saved.filter private,model_cc_saved_filter,group_agent,0,0,0,0
+access_cc_document_private,Private document versions,model_cc_document_snapshot,group_agent,0,0,0,0
+access_cc_group_private,Private inbox group access,model_cc_group,group_manage_groups,0,0,0,0
+access_cc_movement_private,Private team activity,model_cc_movement,group_agent,0,0,0,0

@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="utf-8"?>
+<templates xml:space="preserve">
+    <t t-name="contact_center_ui.Alerts" owl="1">
+        <button type="button" t-on-click="follow.open" class="cc_alert_button"
+                t-att-disabled="state.busy or state.error" title="Alertas pessoais" aria-label="Alertas pessoais">
+            <i class="fa fa-bell-o" aria-hidden="true"/>
+            <strong t-if="follow.count()" t-esc="follow.count()"/>
+        </button>
+        <dialog t-ref="alertList" class="cc_action_dialog cc_alerts" aria-label="Alertas pessoais"
+                t-on-close="() => follow.s.open = false">
+            <div class="cc_line">
+                <h2 class="cc_grow">Alertas pessoais</h2>
+                <button type="button" autofocus="autofocus" aria-label="Fechar alertas"
+                        t-on-click="ev => ev.currentTarget.closest('dialog').close()">
+                    <i class="fa fa-times" aria-hidden="true"/>
+                </button>
+            </div>
+            <div class="cc_line cc_alert_settings">
+                <label><input type="checkbox" t-att-checked="follow.prefs.visual"
+                    t-on-change="ev => follow.setPreference('visual', ev.target.checked)"/> Avisos visuais</label>
+                <label><input type="checkbox" t-att-checked="follow.prefs.sound"
+                    t-on-change="ev => follow.setPreference('sound', ev.target.checked)"/> Som</label>
+            </div>
+            <small>Preferências neste navegador. Só a aba em foco emite avisos.</small>
+            <p t-if="follow.s.audioBlocked and follow.prefs.sound" role="alert">Confira a permissão de áudio no navegador.</p>
+            <p t-if="follow.s.error" role="alert">Confira seu acesso e abra os alertas novamente.</p>
+            <p t-elif="!follow.s.rows.length">Nenhum alerta pessoal.</p>
+            <div t-foreach="follow.s.rows" t-as="alert" t-key="alert.id" class="cc_alert_item">
+                <div><strong t-esc="alert.name"/> · <small t-esc="state.boxes.find(b => b.id === alert.box)?.name"/></div>
+                <div t-if="alert.assignment" class="cc_line">
+                    <button class="cc_outline cc_grow" t-att-disabled="follow.s.busy or state.busy"
+                            t-on-click="() => follow.visit(alert)">
+                        <t t-if="alert.assignment.kind === 'invite'">Abrir convite</t>
+                        <t t-elif="alert.assignment.kind === 'transfer'">Abrir transferência</t>
+                        <t t-else="">Abrir retorno</t>
+                    </button>
+                    <button t-att-disabled="follow.s.busy or state.busy"
+                            t-on-click="() => follow.dismissAssignment(alert)">Dispensar aviso</button>
+                </div>
+                <div t-if="alert.mention" class="cc_line">
+                    <button class="cc_outline cc_grow" t-att-disabled="follow.s.busy or state.busy"
+                            t-on-click="() => follow.visit(alert, true)">Ver menção</button>
+                    <button t-att-disabled="follow.s.busy or state.busy"
+                            t-on-click="() => follow.dismiss(alert)">Dispensar</button>
+                </div>
+                <div t-if="alert.when" class="cc_line">
+                    <button class="cc_outline cc_grow" t-att-disabled="follow.s.busy or state.busy"
+                            t-on-click="() => follow.visit(alert)">
+                        <span><strong t-if="alert.delay &lt;= 0">Retorno pendente · </strong><t t-esc="follow.local(alert.when)"/></span>
+                    </button>
+                    <button t-att-disabled="follow.s.busy or state.busy"
+                            t-on-click="() => follow.cancel(alert)">Cancelar lembrete</button>
+                </div>
+            </div>
+        </dialog>
+    </t>
+
+    <t t-name="contact_center_ui.QueueStatus" owl="1">
+        <span t-if="row.priority and row.priority !== 'normal'" t-attf-class="cc_chip cc_priority_{{row.priority}}">
+            <i class="fa fa-flag" aria-hidden="true"/> <t t-esc="follow.priorities[row.priority]"/>
+        </span>
+        <span t-if="row.wake" class="cc_chip cc_wake">
+            <i class="fa fa-hourglass-half" aria-hidden="true"/> Adiada até <t t-esc="row.wake"/>
+        </span>
+    </t>
+
+    <t t-name="contact_center_ui.Movements" owl="1">
+        <dialog class="cc_group_people cc_movements_dialog" t-ref="dialog"
+                aria-labelledby="cc_movements_title" t-on-cancel.prevent="props.close">
+            <div class="cc_line">
+                <div class="cc_grow">
+                    <h2 id="cc_movements_title">Movimentações</h2>
+                    <small t-esc="props.name"/>
+                </div>
+                <button type="button" class="cc_outline" autofocus="autofocus" t-on-click="props.close">Fechar</button>
+            </div>
+            <p t-if="s.error" role="alert">Confira seu acesso à caixa e tente novamente.</p>
+            <ul t-elif="s.rows.length" tabindex="0" aria-label="Movimentações mais recentes primeiro">
+                <li t-foreach="s.rows" t-as="move" t-key="move.id">
+                    <div>
+                        <strong t-if="move.actor" t-esc="move.actor"/>
+                        <div>
+                            <t t-esc="actions[move.action]"/>
+                            <bdi t-if="move.target" t-esc="move.target"/>
+                            <t t-if="move.priority"> · <t t-esc="props.priorities[move.priority]"/></t>
+                        </div>
+                    </div>
+                    <small t-esc="move.stamp"/>
+                </li>
+            </ul>
+            <p t-elif="!s.busy">Nenhuma movimentação registrada.</p>
+            <small t-if="s.busy" role="status">Consultando movimentações…</small>
+            <button t-if="s.more or s.error" class="cc_outline" t-att-disabled="s.busy" t-on-click="load">
+                <t t-if="s.error">Tentar novamente</t><t t-else="">Mais antigas</t>
+            </button>
+        </dialog>
+    </t>
+
+    <t t-name="contact_center_ui.Remind" owl="1">
+        <button type="button" class="cc_outline" t-att-disabled="state.busy or follow.s.busy"
+                t-on-click="() => follow.remind(c)">
+            <i class="fa fa-clock-o" aria-hidden="true"/> Lembrar
+        </button>
+        <button t-if="!c.archived" type="button" class="cc_outline cc_snooze" aria-haspopup="dialog"
+                t-att-disabled="state.busy or follow.s.busy or (draft and draft.recording)"
+                t-on-click="() => follow.remind(c, true)">
+            <i class="fa fa-hourglass-half" aria-hidden="true"/>
+            <t t-if="c.snoozed_until">Adiamento</t><t t-else="">Adiar</t>
+        </button>
+        <t t-set="snooze" t-value="follow.s.target?.snooze"/>
+        <dialog t-ref="reminderForm" class="cc_action_dialog cc_reminder" aria-labelledby="cc_remind_title"
+                t-on-close="() => follow.s.target = null">
+            <h2 id="cc_remind_title"><t t-if="snooze">Adiar para mim</t><t t-else="">Lembrete pessoal</t></h2>
+            <p t-if="snooze">A conversa vai para Adiadas só para você. Ela volta na hora escolhida ou antes, se o cliente escrever ou você receber uma nova atribuição.</p>
+            <p t-else="">O painel avisa você na data escolhida ou quando voltar. Se o cliente escrever, você sair ou a equipe resolver o atendimento, o lembrete será cancelado.</p>
+            <label>Retornar em <input type="datetime-local" t-model="follow.s.date" aria-label="Data e hora do retorno"/></label>
+            <div class="cc_line">
+                <button type="button" t-on-click="ev => ev.currentTarget.closest('dialog').close()">Voltar</button>
+                <button t-if="snooze and follow.s.target.old" class="cc_unsnooze cc_outline"
+                        t-att-disabled="follow.s.busy or state.busy" t-on-click="() => follow.save(true)">Voltar à lista agora</button>
+                <button class="cc_primary" t-att-disabled="follow.s.busy or state.busy" t-on-click="() => follow.save()">
+                    <t t-if="follow.s.target?.old">Reagendar</t>
+                    <t t-elif="snooze">Adiar</t>
+                    <t t-else="">Agendar</t>
+                </button>
+            </div>
+        </dialog>
+    </t>
+
+    <t t-name="contact_center_ui.NoteMention" owl="1">
+        <div class="cc_line cc_note_mentions">
+            <select aria-label="Mencionar colega na nota" t-att-disabled="state.busy or draft.noteUsers?.length >= 8"
+                    t-on-change="ev => follow.pick(draft, ev.target)">
+                <option value="">@ Mencionar colega</option>
+                <option t-foreach="follow.available(c, draft)" t-as="u" t-key="u.id" t-att-value="u.id" t-esc="u.name"/>
+            </select>
+            <small t-if="draft.noteUsers?.length">Ao recarregar, selecione os colegas novamente.</small>
+            <button t-foreach="draft.noteUsers || []" t-as="uid" t-key="uid" t-att-disabled="state.busy"
+                    title="Retirar menção" t-on-click="() => follow.select(draft, uid)">
+                @<t t-esc="follow.colleague(c, uid)"/> <i class="fa fa-times" aria-hidden="true"/>
+            </button>
+            <button t-foreach="follow.suggestions(c, draft)" t-as="person" t-key="person.id"
+                    t-att-disabled="state.busy or draft.noteUsers?.length >= 8"
+                    t-on-click="() => follow.select(draft, person.id)" class="cc_outline">
+                @<t t-esc="person.name"/>
+            </button>
+        </div>
+    </t>
+</templates>

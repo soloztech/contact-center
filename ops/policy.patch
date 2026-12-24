@@ -1,0 +1,63 @@
+--- a/relay.py
++++ b/relay.py
+@@ -14,2 +14,3 @@
+ import requests
++import relay_policy as policy
+
+@@ -55,5 +56,5 @@
+
+-def remote(name, path, body=None):
++def remote(name, path, body=None, *, method=None, status_only=False):
+     res = requests.request(
+-        "GET" if body is None else "POST",
++        method or ("GET" if body is None else "POST"),
+         base + path,
+@@ -66,3 +67,3 @@
+         raise RuntimeError()
+-    return res.json()
++    return True if status_only else res.json()
+
+@@ -172,7 +173,6 @@
+     req = {"session": name, "chatId": chat, "id": ref}
+-    if path == "/api/sendText":
+-        text = data["text"]
+-        require(isinstance(text, str) and 0 < len(text.strip()) <= 8000)
+-        req.update(text=text, linkPreview=False)
++    if path in policy.RESERVED:
++        req.update(policy.reserved(routes[name], path, data))
+     else:
++        policy.media(routes[name], path, data)
+         require(path in file_api)
+@@ -261,4 +261,8 @@
+             require(name)
++            require(not self.headers.get("Transfer-Encoding"))
++            require(len(self.headers.get_all("Content-Length", [])) <= 1)
+             media = self.path in file_api or self.path.startswith("/api/files/")
+             if media:
++                require((self.command == "POST" and self.path in file_api)
++                        or (self.command == "GET" and self.path.startswith("/api/files/" + name + "/")))
+                 if not media_slots.acquire(blocking=False):
+@@ -275,8 +279,11 @@
+                     media_slots.release()
+-            if self.command == "POST":
+-                size = int(self.headers.get("Content-Length", 0))
+-                require(0 < size <= 100000)
+-                data = send(name, self.path, json.loads(self.rfile.read(size)))
++            size = int(self.headers.get("Content-Length", 0))
++            body = None
++            if self.command in ("POST", "PUT"):
++                require(0 < size <= (500000 if self.path == policy.PREVIEW else 100000))
++                body = json.loads(self.rfile.read(size))
+             else:
+-                data = query(name, self.path)
++                require(size == 0)
++            data = policy.dispatch(name, routes[name], self.command, self.path, body,
++                                   session, query, send, remote, requests.get)
+             self.respond(200, data)
+@@ -287,5 +294,5 @@
+
+-    do_GET = do_POST = dispatch
++    do_GET = do_POST = do_PUT = do_DELETE = dispatch
+
+
+ if __name__ == "__main__":

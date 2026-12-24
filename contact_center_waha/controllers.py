@@ -22,10 +22,12 @@ class Webhook(http.Controller):
             return Response(status=415)
         if not req.content_length or req.content_length > 1024 * 1024:
             return Response(status=413)
-        conn = (
-            request.env["cc.waha.connection"]
-            .sudo()
-            .search([("route_id", "=", route_id), ("enabled", "=", True)], limit=1)
+        routes = request.env["cc.waha.connection"].sudo()
+        # Fetch the usual ORM prefetch group, including any installed extensions.
+        conn = routes.search_fetch(
+            [("route_id", "=", route_id), ("enabled", "=", True)],
+            [name for name, field in routes._fields.items() if field.prefetch is True],
+            limit=1,
         )
         if not conn:
             return Response(status=403)

@@ -1,12 +1,33 @@
 # License AGPL-3.0-or-later
 from odoo import _, api, fields, models, release
 from odoo.exceptions import AccessError, UserError, ValidationError
-from odoo.tools import html2plaintext
 
 CHANNEL = "mail.channel" if release.version_info[0] == 16 else "discuss.channel"
 MEMBER = CHANNEL + ".member"
 BATCH_REFRESH = object()
+PREVIEW_FIELDS = ["body", "cc_media_kind", "cc_expired", "cc_media_expired"]
 ANSWERS = ("accepted", "sent", "delivered", "read", "played", "simulated")
+
+
+def _relative(anchor, op):
+    return ["|", ("date", op, anchor.date), "&", ("date", "=", anchor.date), ("id", op, anchor.id)]
+
+
+def _message_row(m, media):
+    return dict(
+        id=m.id,
+        author=m.author_id.name or m.author_guest_id.name or "",
+        author_key=f"p{m.author_id.id}" if m.author_id else (
+            f"g{m.author_guest_id.id}" if m.author_guest_id else False
+        ),
+        date=fields.Datetime.to_string(m.date),
+        body=m._cc_text(),
+        media=media.get(m.id, False),
+        direction=m.cc_direction,
+        revoked=m.cc_revoked,
+        expired=m.cc_expired,
+        edited=bool(m.cc_edited_at),
+    )
 
 
 class AddressConflict(ValidationError):
@@ -53,17 +74,27 @@ class Inbox(models.Model):
                 sub = self.env[MEMBER].sudo().search([("channel_id.cc_box_id", "=", box.id)])
                 authorized = box.user_ids.partner_id if box.active else self.env["res.partner"]
                 sub.filtered(lambda m, team=authorized: m.partner_id not in team).unlink()
+                box._clear_team_alerts()
             self._notify_agents(old_team | self.sudo().user_ids)
         return result
 
-    def _notify_agents(self, users=None):
+    def _notify_agents(self, users=None, *, receipt=False, list_only=False):
         # A recovery window signals once after processing, not once per row.
         if self.env.context.get("cc_refresh") is BATCH_REFRESH:
             return
         # Invalidate, never deliver conversation data via bus.
         team = self.sudo().user_ids if users is None else users
-        for partner in team.partner_id:
-            self.env["bus.bus"].sudo()._sendone(partner, "cc.refresh", {})
+        event = "cc.receipt" if receipt else "cc.refresh"
+        bus = self.env["bus.bus"].sudo()
+        payload = {"list_only": True} if list_only else {}
+        recipients = team.partner_id
+        if len(recipients) > 1 and hasattr(bus, "_sendmany"):
+            # Odoo 16: a single insert and a single post-commit NOTIFY.
+            bus._sendmany([(partner, event, payload) for partner in recipients])
+        else:
+            # Odoo 18 already batches _sendone calls at commit.
+            for partner in recipients:
+                bus._sendone(partner, event, payload)
 
     def _technical_list(self, view_ref, domain=None):
         """Read-only technical shortcuts. Never elevate the underlying records."""
@@ -86,8 +117,21 @@ class Inbox(models.Model):
             [("user_ids", "in", [self.env.uid]), ("company_id", "=", self.env.company.id)]
         )
 
+    def _lock_team_access(self, target=False):
+        """Reject a stale snapshot if the box, assignment or user changed."""
+        self.ensure_one()
+        users = (self.env.uid, target) if target else (self.env.uid,)
+        self.env.cr.execute("""
+            SELECT u.id FROM cc_inbox b
+            JOIN cc_inbox_res_users_rel m ON m.cc_inbox_id=b.id
+            JOIN res_users u ON u.id=m.res_users_id
+            WHERE b.id=%s AND b.active AND u.id IN %s AND u.active FOR SHARE
+        """, [self.id, users])
+        if self.env.cr.rowcount != len(users):
+            raise AccessError(_("Caixa indisponível."))
+
     def _checked(self, channel_id):
-        boxes = self._authorized()
+        boxes = self.with_context(active_test=True)._authorized()
         ch = self.env[CHANNEL].search(
             [
                 ("id", "=", int(channel_id)),
@@ -99,6 +143,19 @@ class Inbox(models.Model):
         if not ch:
             raise AccessError(_("Conversation not available."))
         return ch
+
+    @api.model
+    def _cc_processing_providers(self):
+        return {}
+
+    def _cc_uses_queue(self, provider, family):
+        return False
+
+    def _cc_enqueue(self, provider, family, record_id):
+        return False
+
+    def _cc_execute(self, provider, family, record_id):
+        raise UserError(_("Unknown Contact Center provider."))
 
     def _eligible(self):
         self.ensure_one()
@@ -188,6 +245,7 @@ class Inbox(models.Model):
         if (
             not self.env.su
             or not self.active
+            or (group and self.group_policy == "none")
             or not remote
             or not native_id
             or direction not in ("in", "out")
@@ -265,6 +323,10 @@ class Inbox(models.Model):
                     else False,
                 }
             )
+            if prev:
+                ch._cc_move("return", target=ch.cc_episode_id.preferred_id.id)
+            if ch.cc_episode_id.preferred_id:
+                self._notify_assignment(ch, ch.cc_episode_id.preferred_id.id, "return")
         msg = ch._cc_add(text, direction, **metadata)
         if not late:
             ch.write({"cc_due": inbound, "cc_latest_id": msg.id})
@@ -279,9 +341,12 @@ class Inbox(models.Model):
                 # Leave the newer preview intact but mark a missed question unread.
                 values["read_through"] = 0
             else:
-                domain.append(("archived", "=", True))
+                domain += ["|", "|", ("archived", "=", True), ("remind_at", "!=", False),
+                           ("snoozed_until", "!=", False)]
+            values.update(remind_at=False, remind_episode_id=False, snoozed_until=False)
             self.env["cc.preference"].search(domain).write(values)
-        self._notify_agents()
+        # Late arrivals can change the history without replacing the preview.
+        self._notify_agents(list_only=not late and not learned)
         return msg
 
     def _delivery_modes(self):
@@ -303,6 +368,32 @@ class Inbox(models.Model):
     def _delivery_action(self, ch, action, message_id):
         raise UserError(_("This operation requires an active connector."))
 
+    def _personal_pref(self, ch, create=False):
+        """Use only after checking visibility of the channel for this operator."""
+        pref = self.env["cc.preference"].sudo().with_context({}).search(
+            [("user_id", "=", self.env.uid), ("channel_id", "=", ch.id)], limit=1
+        )
+        if create and not pref:
+            # Serialize first use across tabs before the unique insert.
+            ch._cc_lock(change=True)
+            pref = pref.create({"user_id": self.env.uid, "channel_id": ch.id})
+        return pref
+
+    def _page_preferences(self, channels):
+        if not channels:
+            return {}
+        self.env["cc.preference"].flush_model()
+        # Only annotations for the authorized page and focus, never the draft text.
+        self.env.cr.execute("""
+            SELECT channel_id, pinned, snoozed_until,
+                   CASE WHEN draft_data->>'body' IS NOT NULL THEN (draft_data->>'episode')::int END,
+                   CASE WHEN remind_at IS NOT NULL THEN remind_episode_id END
+              FROM cc_preference
+             WHERE user_id = %s AND channel_id IN %s
+        """, [self.env.uid, tuple(channels.ids)])
+        return {cid: (bool(pin), until, draft, reminder)
+                for cid, pin, until, draft, reminder in self.env.cr.fetchall()}
+
     @api.model
     def get_panel(self, focus_id=False, filters=None, offset=0, draft_ids=None):
         self = self.with_context(active_test=True)
@@ -315,32 +406,50 @@ class Inbox(models.Model):
             .browse(list({u.id for group in pool.values() for u in group}))
         )
         labels = self.env["cc.label"].search([("company_id", "=", self.env.company.id)])
-        channels, page = self._panel_page(
-            boxes, pool, labels, filters, offset, [] if draft_ids is None else draft_ids
+        now = fields.Datetime.now()
+        channels, flags, page = self._panel_page(
+            boxes, pool, labels, filters, offset, [] if draft_ids is None else draft_ids, now
         )
         # Never let the open chat displace a match or change a counter.
         separate = False
         if focus_id and int(focus_id) not in channels.ids:
             focus = self._checked(focus_id)
+            # The focused conversation may be outside the filtered domain.
+            pref = self.env["cc.preference"].search(
+                [("user_id", "=", self.env.uid), ("channel_id", "=", focus.id)], limit=1
+            )
+            flags[focus.id] = (
+                bool(pref and pref.archived),
+                bool(focus.cc_latest_id and (not pref or pref.read_through < focus.cc_latest_id.id)),
+            )
             if filters is None:  # Previous clients expect focus in their 500-row window.
                 channels = focus | channels[:499]
             else:
                 channels |= focus
                 separate = True
-        prefs = {
-            p.channel_id.id: p
-            for p in self.env["cc.preference"].search(
-                [("user_id", "=", self.env.uid), ("channel_id", "in", channels.ids)]
-            )
-        }
+        personal = self._page_preferences(channels)
         contacts = self._linked_contacts(channels)
+        # A name match or a separately focused conversation does not grant
+        # permission to expose its last message. Check the whole page once.
+        Message = self.env["mail.message"]
+        latest_ids = channels.cc_latest_id.ids
+        visible = set(Message.search_fetch(
+            [("id", "in", latest_ids)], ["date", *PREVIEW_FIELDS], order="id"
+        ).ids) if latest_ids else set()
         rows = []
         for ch in channels:
             partner = contacts.get(ch.id)
             ep = ch.cc_episode_id
             members = ch._cc_active(pool[ch.cc_box_id.id])
-            pref = prefs.get(ch.id)
-            latest = ch.cc_latest_id
+            archived, unread = flags[ch.id]
+            pinned, until, draft, reminder = personal.get(ch.id, (False, None, None, None))
+            participating = bool(ep and self.env.user in members)
+            if not (participating and not archived and until and until > now):
+                until = False
+            if separate and ch.id == focus.id and until:
+                delay = int((until - now).total_seconds())
+                page["next_wake"] = min(delay, page["next_wake"] or delay)
+            latest = ch.cc_latest_id if ch.cc_latest_id.id in visible else Message
             rows.append(
                 dict(
                     id=ch.id,
@@ -351,22 +460,34 @@ class Inbox(models.Model):
                     member_ids=members.ids,
                     team=members.mapped("name"),
                     tag_ids=ch.cc_tag_ids.ids,
+                    episode_id=ep.id or False,
                     resolved=not ep,
                     preferred=bool(ep and not members and ep.preferred_id.id == self.env.uid),
-                    archived=bool(pref and pref.archived),
+                    archived=archived,
+                    pinned=pinned,
+                    priority=ch.cc_priority or "normal",
+                    snoozed_until=fields.Datetime.to_string(until) if until else False,
+                    has_draft=participating and draft == ep.id,
+                    has_reminder=participating and reminder == ep.id,
                     due=ch.cc_due,
-                    unread=bool(latest and (not pref or pref.read_through < latest.id)),
+                    unread=unread,
                     latest_id=latest.id or 0,
                     preview=latest._cc_preview()[:130] if latest else "",
                     date=fields.Datetime.to_string(latest.date or ch.create_date),
                 )
             )
+        boxes._group_panel(rows, modes)
+        group_boxes = (
+            boxes._group_sources() if self.env.user.has_group("contact_center.group_manage_groups") else {}
+        )
         return dict(
             me=self.env.uid,
             focus=rows.pop() if separate else False,
             **page,
             boxes=[
-                dict(id=b.id, name=b.name, mode=modes[b.id], user_ids=pool[b.id].ids) for b in boxes
+                dict(id=b.id, name=b.name, mode=modes[b.id], user_ids=pool[b.id].ids,
+                     can_manage_groups=b.id in group_boxes and self.env.user in pool[b.id])
+                for b in boxes
             ],
             agents=[dict(id=u.id, name=u.name) for u in users],
             labels=[dict(id=t.id, name=t.name, color=t.color) for t in labels],
@@ -381,34 +502,19 @@ class Inbox(models.Model):
             cursor = self.env["mail.message"].search(domain + [("id", "=", int(before))], limit=1)
             if not cursor:
                 raise AccessError(_("Unavailable history."))
-            domain.extend(
-                [
-                    "|",
-                    ("date", "<", cursor.date),
-                    "&",
-                    ("date", "=", cursor.date),
-                    ("id", "<", cursor.id),
-                ]
-            )
+            domain += _relative(cursor, "<")
         if type(limit) is not int or not 1 <= limit <= 500:
             raise ValidationError(_("Invalid history window."))
         msgs = self.env["mail.message"].search(domain, order="date desc,id desc", limit=limit)
+        media = msgs._cc_page_media()
+        favorites = self._favorite_ids(ch, msgs)
         return [
             dict(
-                id=m.id,
-                author=m.author_id.name or m.author_guest_id.name or "",
-                # Don't merge the labels of two different authors with the same name.
-                author_key=f"p{m.author_id.id}" if m.author_id else (
-                    f"g{m.author_guest_id.id}" if m.author_guest_id else False
-                ),
+                **_message_row(m, media),
+                favorite=m.id in favorites,
+                episode_id=m.cc_episode_id.id or False,
                 external_source=m.cc_external_source,
-                date=fields.Datetime.to_string(m.date),
-                body=html2plaintext(m.body or ""),
-                media=m._cc_media_info(),
-                direction=m.cc_direction,
                 state=m.cc_state,
-                revoked=m.cc_revoked,
-                edited=bool(m.cc_edited_at),
                 quote=(
                     m.cc_quote_id._cc_preview()[:150]
                     if m.cc_quote_id and not m.cc_quote_id.cc_revoked
@@ -422,8 +528,8 @@ class Inbox(models.Model):
         ]
 
     @api.model
-    def perform(self, channel_id, action, value=False):
-        self = self.with_context({}, allowed_company_ids=self.env.companies.ids)
+    def perform(self, channel_id, action, value=False, episode_id=None, draft_revision=None):
+        self = self.with_context({}, allowed_company_ids=[self.env.company.id])
         ch = self._checked(channel_id)
         box = ch.cc_box_id
         allowed = box._eligible()
@@ -434,21 +540,24 @@ class Inbox(models.Model):
             raise UserError(
                 _("Chegou uma nova mensagem. Confira a conversa antes de marcar como lida.")
             )
-        if action in ("read", "unread", "archive", "unarchive"):
-            Pref = self.env["cc.preference"].sudo()
-            pref = Pref.search([("user_id", "=", uid), ("channel_id", "=", ch.id)], limit=1)
-            if not pref:
-                # Concurrent first use in two tabs: serialize before the unique
-                # insert so Odoo can retry with a fresh snapshot.
-                ch._cc_lock(change=True)
-                pref = Pref.create({"user_id": uid, "channel_id": ch.id})
+        if action in ("read", "unread", "archive", "unarchive", "pin", "unpin"):
+            pref = self._personal_pref(ch, create=True)
             if action in ("read", "unread"):
                 pref.read_through = (ch.cc_latest_id.id or 0) if action == "read" else 0
+            elif action in ("pin", "unpin"):
+                pref.pinned = action == "pin"
             else:
-                pref.archived = action == "archive"
+                pref.write({"archived": action == "archive", "snoozed_until": False})
             # Refresh only this operator's other tabs, never the customer's chat.
-            box._notify_agents(self.env.user)
+            box._notify_agents(self.env.user, list_only=action in ("pin", "unpin"))
             return True
+        if action in ("invite", "transfer"):
+            target = value
+            if type(target) is not int or target == uid or target not in allowed.ids:
+                raise AccessError(_("Invalid agent for this inbox."))
+            box._lock_team_access(target)
+        elif action in ("join", "leave", "resolve", "reopen"):
+            box._lock_team_access()
         ch._cc_lock(change=True)
         box._notify_agents(allowed.filtered(lambda u: u.id != uid))
         if action == "tag":
@@ -463,32 +572,53 @@ class Inbox(models.Model):
             box._delivery_action(ch, action, int(value))
             return True
         ep = ch.cc_episode_id
+        if action == "reopen":
+            if ep or type(value) is not int or not value or value != ch.cc_latest_id.id:
+                raise UserError(_("O atendimento mudou. Atualize antes de reabrir."))
+            if not self.env["mail.message"].search([("id", "=", value)], limit=1):
+                raise AccessError(_("Conversa indisponível."))
+            # Same channel, new interaction. Reopening does not invent a customer request.
+            ch.sudo().cc_episode_id = self.env["cc.episode"].sudo().create({"channel_id": ch.id})
+            ch._cc_join(uid, "reopen")
+            return True
         if not ep:
             raise UserError(_("This interaction has ended."))
+        if episode_id is not None and (type(episode_id) is not int or episode_id != ep.id):
+            raise UserError(_("O atendimento mudou. Atualize antes de continuar."))
         if action == "join":
             ch._cc_join(uid)
             return True
-        if uid not in ch._cc_active(allowed).ids:
+        participants = ch._cc_active(allowed).ids
+        if uid not in participants:
             raise AccessError(_("Join the conversation first."))
+        if action in ("note", "send") and draft_revision is not None:
+            # Consume the text atomically with the message, even if the RPC response is lost.
+            pref = self._draft_for_update(ch, episode_id, draft_revision)
+            self._write_draft(ch, pref, {"episode": episode_id, "revision": draft_revision + 1})
         if action in ("invite", "transfer"):
-            target = int(value)
-            if target == uid or target not in allowed.ids:
-                raise AccessError(_("Invalid agent for this inbox."))
-            ch._cc_join(target)
+            ch._cc_join(target, action)
+            if action == "transfer" or target not in participants:
+                box._notify_assignment(ch, target, action)
         if action in ("transfer", "leave"):
+            if action == "leave":
+                ch._cc_move(action, uid)
             ch._cc_leave(uid)
+            ch._cancel_reminders(uid)
+            self._discard_drafts(ch, uid)
         elif action == "resolve":
             if value is not False and value != (ch.cc_latest_id.id or 0):
                 raise UserError(
                     _("Chegou uma nova mensagem. Confira a conversa antes de resolver.")
                 )
+            ch._cc_move("resolve", uid)
             ep.sudo().closed_at = fields.Datetime.now()
             # Release the partial unique index before a same-transaction reopen.
             ep.sudo().flush_recordset(["closed_at"])
-            ch.sudo().write({"cc_episode_id": False, "cc_due": False})
+            ch.sudo().write({"cc_episode_id": False, "cc_due": False, "cc_priority": False})
+            ch._cancel_reminders()
+            self._discard_drafts(ch)
         elif action == "note":
-            box._validate_text(value)
-            ch.sudo().cc_latest_id = ch.sudo()._cc_add(value, "note", self.env.user.partner_id.id)
+            box._add_internal_note(ch, value, allowed)
         elif action == "send":
             box._send_text(ch, value)
         elif action == "resume":

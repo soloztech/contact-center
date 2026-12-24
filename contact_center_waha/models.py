@@ -249,6 +249,6 @@ class Connection(models.Model):
             raise PermissionError
         secret = os.getenv(self.secret_ref, "").encode()
         values = decode(raw, headers, secret, self.session, self.owner)
-        if values:
+        if values and not self._defer("event", params=values):
             return self._apply_event(values)
         return False

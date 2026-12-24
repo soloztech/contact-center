@@ -1,0 +1,35 @@
+/** @odoo-module **/
+
+import { mergeRefresh, shortcut, unchangedThread } from "@contact_center_ui/updates";
+
+QUnit.module("Contact Center updates", () => {
+    QUnit.test("strongest refresh wins even if a page or receipt got there first", assert => {
+        for (const a of ["full", "list", "receipt"]) {
+            assert.strictEqual(mergeRefresh(null, a), a);
+            assert.strictEqual(mergeRefresh(a), a);
+            for (const b of ["full", "list", "receipt"]) {
+                assert.strictEqual(mergeRefresh(a, b), a === b ? a : "full");
+            }
+        }
+    });
+
+    QUnit.test("reuse history only for the same visible and authorized focus", assert => {
+        const old = { id: 1, latest_id: 3, episode_id: 9, preview: "Text", member: true, mode: "live" };
+        const rows = [{ id: 3 }];
+        assert.ok(unchangedThread(old, { ...old, pinned: true }, rows));
+        for (const patch of [{ id: 2 }, { member: false }, { episode_id: 10 }, { mode: "observe" },
+            { preview: "Edited" }, { latest_id: 4 }, { blocked: true }]) {
+            assert.notOk(unchangedThread(old, { ...old, ...patch }, rows));
+        }
+        assert.notOk(unchangedThread(old, old, []));
+    });
+
+    QUnit.test("navigation never sends, or captures AltGr or composition", assert => {
+        const press = { altKey: true, key: "b" };
+        assert.strictEqual(shortcut(press), "list");
+        for (const change of [{ ctrlKey: true }, { shiftKey: true }, { key: "Enter" },
+            { isComposing: true }, { defaultPrevented: true }]) {
+            assert.notOk(shortcut({ ...press, ...change }));
+        }
+    });
+});

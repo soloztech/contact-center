@@ -46,7 +46,7 @@ class Media(http.Controller):
             stream.public = False
             response = stream.get_response(
                 as_attachment=bool(download)
-                or msg.cc_media_kind not in ("voice", "audio", "image", "video", "pdf"),
+                or msg.cc_media_kind not in ("voice", "audio", "image", "video", "pdf", "gif", "ptv", "sticker"),
                 max_age=0,
             )
             response.headers.update(
@@ -61,13 +61,13 @@ class Media(http.Controller):
         except (AccessError, MissingError, FileNotFoundError):
             return request.not_found()
 
-    @http.route("/contact-center/media/send", type="http", auth="user", methods=["POST"], csrf=True)
+    @http.route("/contact-center/media/send", type="http", auth="user", methods=["POST"], csrf=True, max_content_length=MAX_SEND + 65536)
     def upload(self, **kwargs):
         req = request.httprequest
         files = req.files.getlist("file")
         if len(files) != 1 or not req.content_length or req.content_length > MAX_SEND + 65536:
             return request.make_json_response(
-                {"error": "Envie um arquivo de até 5 MiB."}, status=413
+                {"error": "Envie um arquivo de até 37 MiB."}, status=413
             )
         form = req.form
         try:
@@ -77,6 +77,7 @@ class Media(http.Controller):
                 panel._checked(cid)
                 content = {
                     "raw": files[0].read(MAX_SEND + 1),
+                    "note": form.get("note") == "1",
                     "name": files[0].filename,
                     "voice": form.get("voice") == "1",
                 }

@@ -30,8 +30,11 @@ def _store(registry, values, level, rollback=False):
         if level == "errors" and values["result"] not in ("error", "rollback"):
             return
         with registry.cursor() as cr:
-            cr.execute("SET LOCAL lock_timeout = '300ms'")
-            cr.execute("SET LOCAL statement_timeout = '2s'")
+            # One round trip. Both settings stay local to this diagnostic transaction.
+            cr.execute("""
+                SELECT set_config('lock_timeout', '300ms', true),
+                       set_config('statement_timeout', '2s', true)
+            """)
             if values.get("archive"):
                 cr.execute("SELECT pg_total_relation_size('cc_debug_event')")
                 if cr.fetchone()[0] >= MAX_TABLE_BYTES:
@@ -110,14 +113,17 @@ class DebugEvent(models.Model):
     def _schedule(self, values, level):
         # Close over primitives only; the HTTP transaction may be gone by then.
         callback = partial(_store, self.env.registry, values, level)
-        self.env.cr.postcommit.add(callback)
+        if level != "errors" or values["result"] == "error":
+            self.env.cr.postcommit.add(callback)
         self.env.cr.postrollback.add(partial(callback, rollback=True))
 
     @api.model
     def _purge(self):
-        """One table, indexed by insertion time. No change to messages or their attachments."""
+        """Delete expired diagnostics and temporary inputs. Never touch message history."""
         if not self.env.su:
             raise PermissionError()
+        # Some DEVs run only this maintenance method, without Odoo cron.
+        self.env["cc.waha.work"]._expire_inputs()
         self.flush_model()
         cutoff = fields.Datetime.now() - timedelta(days=30)
         self.env.cr.execute("DELETE FROM cc_debug_event WHERE create_date < %s", [cutoff])

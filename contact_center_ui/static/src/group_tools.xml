@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="utf-8"?>
+<templates xml:space="preserve">
+    <t t-name="contact_center_ui.PeopleDialog" owl="1">
+        <button t-if="props.draft" type="button" t-ref="toggle" class="cc_mention"
+                aria-label="Mencionar participante" title="Mencionar participante"
+                t-att-disabled="props.busy" t-on-click="open">@</button>
+        <button t-else="" type="button" t-ref="toggle" aria-label="Ver foto de perfil"
+                title="Ver foto de perfil" t-att-disabled="props.busy" t-on-click="open">
+            <i class="fa fa-user-circle-o" aria-hidden="true"/>
+        </button>
+        <dialog class="cc_group_people cc_people_dialog" t-ref="dialog"
+                aria-label="Perfil e participantes" t-on-cancel.prevent="close">
+            <div class="cc_line">
+                <strong class="cc_grow cc_cut" t-if="props.draft">Mencionar participante</strong>
+                <strong class="cc_grow cc_cut" t-else="" t-esc="props.name"/>
+                <button type="button" t-on-click="close" autofocus="autofocus">Fechar</button>
+            </div>
+            <p t-if="s.loading" role="status">Consultando o WhatsApp…</p>
+            <p t-if="s.error" role="alert" t-esc="s.error"/>
+            <t t-if="s.rows">
+                <small t-if="props.draft">Somente participantes com número confirmado. Apague a marcação para cancelar a menção.</small>
+                <input type="search" aria-label="Buscar participante" placeholder="Buscar participante"
+                       t-model="s.query" t-on-input="() => s.limit = 40"/>
+                <t t-set="rows" t-value="filtered"/>
+                <p t-if="!rows.length" role="status">Nenhum participante disponível.</p>
+                <ul t-else="">
+                    <li t-foreach="rows.slice(0, s.limit)" t-as="row" t-key="row.key">
+                        <button type="button" t-on-click="() => this.choose(row)">
+                            <bdi t-esc="row.name"/>
+                            <small t-if="props.draft" t-esc="row.tag"/>
+                            <small t-else="">Ver foto</small>
+                        </button>
+                    </li>
+                    <li t-if="rows.length > s.limit">
+                        <button type="button" t-on-click="() => s.limit += 40">Mostrar mais</button>
+                    </li>
+                </ul>
+            </t>
+            <img t-elif="s.photo" t-att-src="'data:image/jpeg;base64,' + s.photo" alt="Foto de perfil"/>
+            <p t-elif="!s.loading and !s.error and !props.draft">Foto indisponível.</p>
+            <button t-if="props.group and !s.rows and !s.loading" type="button" class="cc_outline"
+                    t-on-click="() => this.load(true)">Fotos dos participantes</button>
+        </dialog>
+    </t>
+    <t t-name="contact_center_ui.GroupDirectory" owl="1">
+        <t t-set="page" t-value="s.page"/>
+        <t t-set="review" t-value="s.pending"/>
+        <dialog class="cc_start_dialog cc_directory" t-ref="dialog" aria-labelledby="cc_directory_title"
+                t-att-class="{cc_directory_single: props.channelId}" t-on-cancel.prevent="cancel">
+            <div class="cc_line cc_spaced">
+                <h2 id="cc_directory_title">
+                    <t t-if="props.channelId">Informações do grupo</t><t t-else="">Grupos</t>
+                </h2>
+                <button class="cc_outline" t-att-disabled="s.busy and review" t-on-click="props.close">Fechar</button>
+            </div>
+            <t t-if="review">
+                <strong t-esc="review.mode.label"/>
+                <p><bdi t-esc="review.row.name"/> · <t t-esc="page.box"/></p>
+                <p t-if="review.mode.id === 'reply'">As respostas da equipe poderão chegar a todos os participantes do grupo.</p>
+                <p t-elif="review.mode.id === 'receive'">A equipe receberá novas mensagens do grupo e não poderá responder.</p>
+                <p t-else="">A equipe não receberá nem enviará mensagens neste grupo. O histórico será preservado.</p>
+                <small t-if="review.mode.id !== 'off' and review.row.configured === 'off'">O bloqueio deste grupo será removido.</small>
+                <small t-if="review.mode.id !== 'off' and review.row.configured === 'auto' and page.policy !== 'selected'">
+                    Este grupo também ficará autorizado em “Apenas selecionados”.
+                </small>
+                <div class="cc_line">
+                    <button t-att-disabled="s.busy" t-on-click="cancel">Cancelar</button>
+                    <button class="cc_confirm_group cc_primary" t-att-disabled="s.busy" t-on-click="save">Confirmar</button>
+                </div>
+            </t>
+            <t t-else="">
+                <label t-if="!props.channelId">Caixa
+                    <select class="cc_group_box" t-att-disabled="s.busy" t-on-change="ev => this.load(+ev.target.value)">
+                        <option value="0" disabled="disabled" t-att-selected="!s.boxId">Escolha uma caixa</option>
+                        <option t-foreach="props.boxes" t-as="box" t-key="box.id" t-att-value="box.id"
+                                t-att-selected="box.id === s.boxId" t-esc="box.name"/>
+                    </select>
+                </label>
+                <p t-if="s.busy" role="status">Consultando grupos…</p>
+                <t t-elif="s.error">
+                    <p role="alert" t-esc="s.error"/>
+                    <button class="cc_outline" t-on-click="() => this.load(s.boxId, s.offset)">Atualizar</button>
+                </t>
+                <t t-elif="page">
+                    <div>
+                        <strong t-if="props.channelId"><t t-esc="page.box"/> · </strong>
+                        Recebimento · <t t-esc="policies[page.policy]"/>
+                        <small t-if="page.policy === 'none'" class="d-block">Para receber grupos, altere a política em Configuração → Caixas.</small>
+                        <small t-if="page.policy === 'all'" class="d-block">Bloqueios suspensos. Para bloquear um grupo, escolha “Todos, exceto selecionados” na caixa.</small>
+                    </div>
+                    <div t-if="!props.channelId and page.policy !== 'none'" class="cc_line cc_group_filters">
+                        <select class="cc_group_filter" aria-label="Filtrar por configuração" t-model="s.filter">
+                            <option value="all">Todos</option>
+                            <option value="allowed">Autorizados</option>
+                            <option value="off">Bloqueados</option>
+                            <option value="auto">Não configurados</option>
+                        </select>
+                        <input class="cc_group_search" type="search" aria-label="Buscar nesta página" placeholder="Buscar nesta página" t-model="s.query"/>
+                    </div>
+                    <small t-if="s.saved" role="status">Acesso atualizado · <bdi t-esc="s.saved"/></small>
+                    <t t-set="items" t-value="rows"/>
+                    <p t-if="!items.length and page.policy !== 'none'" role="status">Nenhum grupo nesta seleção.</p>
+                    <ul t-if="items.length">
+                        <li class="cc_group_row" t-foreach="items" t-as="row" t-key="row.key">
+                            <div class="cc_group_info">
+                                <strong><bdi t-esc="row.name"/></strong>
+                                <small t-if="page.policy === 'none'">Somente histórico</small>
+                                <small t-elif="row.configured === 'off' and page.policy === 'all'">Bloqueio suspenso · só receber</small>
+                                <small t-elif="row.configured === 'off'">Bloqueado</small>
+                                <small t-elif="row.configured === 'auto' and row.mode === 'off'">Não configurado</small>
+                                <small t-elif="row.configured === 'auto'">Recebimento automático</small>
+                                <small t-elif="row.mode === 'reply' and !page.can_reply">Resposta indisponível nesta caixa</small>
+                                <small t-elif="row.mode === 'reply'">Receber e responder</small>
+                                <small t-else="">Só receber</small>
+                            </div>
+                            <div t-if="page.policy !== 'none'" class="cc_line" role="group" t-att-aria-label="row.name">
+                                <t t-foreach="modes" t-as="m" t-key="m.id">
+                                    <button t-if="m.id !== 'off' or page.policy !== 'all'" class="cc_outline"
+                                            t-att-data-mode="m.id" t-att-aria-pressed="m.id === row.configured ? 'true' : 'false'"
+                                            t-att-disabled="m.id === row.configured or (m.id === 'reply' and !page.can_reply)"
+                                            t-att-title="m.id === 'reply' and !page.can_reply ? 'Resposta indisponível nesta caixa' : ''"
+                                            t-on-click="() => s.pending = {row, mode: m}" t-esc="m.label"/>
+                                </t>
+                            </div>
+                        </li>
+                    </ul>
+                    <div class="cc_line cc_spaced" t-if="!props.channelId and (page.more or s.offset)">
+                        <button class="cc_group_prev cc_outline" t-att-disabled="!s.offset"
+                                t-on-click="() => this.load(s.boxId, s.offset - 100)">Anterior</button>
+                        <small role="status">Página <t t-esc="s.offset / 100 + 1"/></small>
+                        <button class="cc_group_next cc_outline" t-att-disabled="!page.more"
+                                t-on-click="() => this.load(s.boxId, s.offset + 100)">Próxima</button>
+                    </div>
+                </t>
+            </t>
+        </dialog>
+    </t>
+</templates>

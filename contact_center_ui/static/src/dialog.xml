@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<templates xml:space="preserve">
+    <t t-name="contact_center_ui.DocumentDialog" owl="1">
+        <Dialog title="props.data.title" size="'md'">
+            <div class="o_cc_document">
+                <t t-if="s.review">
+                    <t t-set="f" t-value="s.review.file"/>
+                    <h5 t-if="s.review.bank">Enviar boleto Pix</h5>
+                    <h5 t-else="">Enviar PDF</h5>
+                    <p t-if="s.review.bank">Será usado o boleto cadastrado no financeiro.</p>
+                    <p class="text-break"><strong t-esc="f.customer"/> · <t t-esc="f.phone"/><br/>
+                        Caixa <t t-esc="f.box"/></p>
+                    <div class="p-3 rounded bg-light text-break">
+                        <strong t-esc="f.name"/> · <t t-esc="f.total"/><br/>
+                        <small>Versão <t t-esc="f.stamp.slice(0, 10)"/></small>
+                    </div>
+                    <p class="mt-3 mb-0">Este é um envio real. Confira o documento e o destinatário.</p>
+                </t>
+                <t t-else="">
+                    <p t-if="!props.data.choices.length" class="mb-0">Nenhuma conversa vinculada disponível nas suas caixas.</p>
+                    <div t-foreach="props.data.choices" t-as="c" t-key="c.id"
+                         class="d-flex align-items-center gap-2 flex-wrap border-bottom py-2">
+                        <div class="me-auto text-break">
+                            <strong t-esc="c.name"/> · <t t-esc="c.label"/><br/>
+                            <small>Caixa <t t-esc="c.box"/></small>
+                        </div>
+                        <button class="btn btn-secondary" t-att-disabled="s.busy"
+                            t-on-click="() => this.run(c, 'open')">Abrir conversa</button>
+                        <button t-if="c.pdf" class="btn btn-outline-primary" t-att-disabled="s.busy"
+                            t-on-click="() => this.run(c, 'review')">Preparar PDF</button>
+                        <button t-if="c.pdf and props.data.bank" class="btn btn-outline-secondary" t-att-disabled="s.busy"
+                            t-on-click="() => this.run(c, 'bank')">Boleto Pix</button>
+                    </div>
+                </t>
+                <p t-if="s.error" role="alert" class="text-danger mt-3 mb-0" t-esc="s.error"/>
+            </div>
+            <t t-set-slot="footer">
+                <button t-if="s.review" class="btn btn-primary" t-att-disabled="s.busy"
+                    t-on-click="() => this.run(s.review.row, 'confirm')">Confirmar envio</button>
+                <button class="btn btn-secondary" t-att-disabled="s.busy" t-on-click="props.close">Cancelar</button>
+            </t>
+        </Dialog>
+    </t>
+</templates>

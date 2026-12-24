@@ -4,11 +4,23 @@
         <t t-set="m" t-value="props.media"/>
         <div class="cc_media" t-ref="card">
             <span t-if="!url" class="cc_meta"><t t-esc="label"/> · <t t-esc="status"/></span>
-            <span t-elif="s.failed" role="status">Prévia indisponível. Use ⋯ para baixar.</span>
+            <span t-elif="s.failed" role="status">Prévia indisponível. Use a opção Baixar.</span>
             <audio t-elif="m.kind === 'voice' or m.kind === 'audio'" controls="controls" preload="none"
                    t-att-src="url" t-att-aria-label="label" t-on-error="() => s.failed = true"/>
-            <video t-elif="m.kind === 'video'" controls="controls" preload="none"
+            <video t-elif="m.kind === 'video' or m.kind === 'ptv' or (m.kind === 'gif' and m.mime === 'video/mp4')"
+                   t-att-class="{cc_video_note: m.kind === 'ptv'}" controls="controls" preload="none"
                    t-att-src="url" t-att-aria-label="label" t-on-error="() => s.failed = true"/>
+            <img t-elif="m.kind === 'sticker' or m.kind === 'gif'" class="cc_animation" loading="lazy"
+                 decoding="async" t-att-src="url" t-att-alt="label" t-on-error="() => s.failed = true"/>
+            <a t-elif="m.kind === 'file'" class="cc_line cc_download" t-att-href="url + '?download=1'"
+               t-att-download="m.name" t-att-title="m.name" referrerpolicy="no-referrer">
+                <i class="fa fa-download" aria-hidden="true"/>
+                <span class="cc_grow"><bdi class="cc_cut" t-esc="m.name"/>
+                    <span class="cc_meta">Baixar · <t t-esc="size"/>
+                        <t t-if="m.mime === 'application/octet-stream'"> · Sem prévia</t>
+                    </span>
+                </span>
+            </a>
             <button t-elif="m.kind === 'image'" class="cc_photo" aria-label="Ampliar imagem" t-on-click="open">
                 <img t-if="s.visible" t-att-src="url + '?thumbnail=1'" t-att-alt="m.name"
                      loading="lazy" decoding="async" t-on-error="() => s.failed = true"/>
@@ -47,14 +59,42 @@
             </t>
             <t t-elif="d.file">
                 <audio t-if="d.voice" controls="controls" t-ref="preview" aria-label="Ouvir gravação"/>
+                <t t-elif="image">
+                    <button type="button" class="cc_draft_photo" aria-label="Ampliar imagem antes de enviar"
+                            title="Ampliar imagem" t-on-click="() => this.imageDialog.el.showModal()">
+                        <img t-ref="preview" alt="Prévia da imagem"/>
+                        <i class="fa fa-search-plus" aria-hidden="true"/>
+                    </button>
+                    <div class="cc_grow" role="status">
+                        <bdi class="cc_cut" dir="auto" t-esc="d.file.name"/>
+                        <small>Pronta para enviar</small>
+                    </div>
+                    <dialog class="cc_viewer" t-ref="draftImageDialog" aria-label="Prévia antes do envio">
+                        <div class="cc_line">
+                            <bdi class="cc_grow cc_cut" dir="auto" t-esc="d.file.name"/>
+                            <button type="button" aria-label="Fechar prévia" t-on-click="() => this.imageDialog.el.close()">
+                                <i class="fa fa-times" aria-hidden="true"/>
+                            </button>
+                        </div>
+                        <img t-ref="draftImageLarge" t-att-alt="d.file.name"/>
+                    </dialog>
+                </t>
                 <span t-else="" class="cc_cut cc_grow" t-esc="d.file.name"/>
                 <small t-esc="size"/>
-                <button class="cc_outline" t-on-click="remove" t-att-disabled="props.busy">Remover arquivo</button>
+                <label t-if="video" class="cc_line">
+                    <input type="checkbox" t-model="d.videoNote" t-att-disabled="props.busy"/> Nota de vídeo
+                </label>
+                <small t-if="d.more?.length" role="status" class="cc_batch">
+                    Mais <t t-esc="d.more.length"/> · legenda e citação no primeiro
+                    <bdi class="cc_cut" dir="auto" t-esc="names" t-att-title="names"/>
+                </small>
+                <button class="cc_outline cc_remove" type="button" t-on-click="remove" t-att-disabled="props.busy"
+                        aria-label="Remover arquivo"><i class="fa fa-times" aria-hidden="true"/> Remover</button>
             </t>
             <t t-else="">
-                <input type="file" t-ref="picker" class="d-none" t-on-change="pick"
-                       accept="application/pdf,image/jpeg,image/png,audio/ogg,audio/mpeg,audio/mp4,.opus"/>
-                <button aria-label="Anexar" title="Anexar PDF, foto ou áudio · até 5 MiB" t-on-click="() => this.picker.el.click()" t-att-disabled="props.busy">
+                <input type="file" multiple="multiple" t-ref="picker" class="d-none" t-on-change="pick"
+                       accept="application/pdf,image/jpeg,image/png,audio/ogg,audio/mpeg,audio/mp4,.opus,.m4a,.mp4,.gif,.webp,.txt,.csv,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.zip,.rar,.7z"/>
+                <button aria-label="Anexar" title="Fotos, áudio, MP4, GIF, figurinha WebP ou documentos. Até 37 MiB por arquivo. Cole PNG ou JPEG no campo de mensagem." t-on-click="() => this.picker.el.click()" t-att-disabled="props.busy">
                     <i class="fa fa-paperclip" aria-hidden="true"/>
                 </button>
                 <button t-if="mic" aria-label="Gravar voz" title="Gravar voz" t-on-click="record" t-att-disabled="props.busy || !!d.body.trim()">

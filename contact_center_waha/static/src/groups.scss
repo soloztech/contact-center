@@ -8,5 +8,16 @@
     .cc_name, .cc_confirm span, input.form-control { flex: 1 1 210px; min-width: 0; overflow-wrap: anywhere; }
     .cc_confirm { width: 100%; padding: 12px; background: #fff2d6; border-radius: 8px; }
     .btn[aria-pressed="true"] { background: #00685b; border-color: #00685b; color: white; opacity: 1; }
+    .cc_edit_group {
+        width: 480px;
+        max-width: 94vw;
+        border: 1px solid #dce5e9;
+        border-radius: 12px;
+        padding: 20px;
+        overflow-wrap: anywhere;
+        &::backdrop { background: rgba(12,36,50,.45); }
+        form, label { display: grid; gap: 12px; grid-template-columns: minmax(0,1fr); }
+        label { gap: 5px; }
+    }
     @media (max-width: 600px) { padding: 10px; .cc_group { padding: 12px; } .cc_group .cc_tools { width: 100%; } }
 }

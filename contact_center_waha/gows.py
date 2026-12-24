@@ -21,7 +21,9 @@ def jid(raw):
 
 
 ACK = {-1: "failed", 0: "accepted", 1: "sent", 2: "delivered", 3: "read", 4: "played"}
-EVENTS = ("message.any", "message.ack", "message.edited", "message.revoked")
+BASE_EVENTS = ("message.any", "message.ack", "message.edited", "message.revoked")
+REACTION_EVENTS = BASE_EVENTS + ("message.reaction",)
+EVENTS = REACTION_EVENTS + ("message.ack.group",)
 
 
 def native(value):
@@ -80,6 +82,8 @@ def _media(data, session, ref):
         "audioMessage": "audio",
         "documentMessage": "file",
         "videoMessage": "video",
+        "ptvMessage": "ptv",
+        "stickerMessage": "sticker",
     }
     matches = [(kind, message[k]) for k, kind in types.items() if isinstance(message.get(k), dict)]
     if len(matches) != 1:
@@ -91,21 +95,35 @@ def _media(data, session, ref):
         kind = "voice"
     if kind == "file" and mime == "application/pdf":
         kind = "pdf"
+    if kind == "image" and mime == "image/gif":
+        kind = "gif"
+    if kind == "video" and node.get("gifPlayback"):
+        kind = "gif"
     result = dict(kind=kind, mime=mime)
-    if mime not in TYPES or TYPES[mime][0] != ("audio" if kind == "voice" else kind):
+    expected_kind = {"ptv": "video", "voice": "audio"}.get(kind, kind)
+    if kind == "gif" and mime == "video/mp4":
+        expected_kind = "video"
+    if kind == "file" and mime not in TYPES:
+        result["download_only"] = True
+    elif mime not in TYPES or TYPES[mime][0] != expected_kind:
         return dict(result, error="unsupported")
     try:
         size = int(node.get("fileLength") or 0)
-        if size > MAX_RECEIVE:
+        if size < 0 or size > MAX_RECEIVE:
             return dict(result, error="too_large")
-        path = urlsplit(media.get("url") or "").path
-        stem, _, ext = path.rpartition(".")
-        if (
-            not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", ref)
-            or stem != "/api/files/" + session + "/" + ref
-            or not re.fullmatch(r"[a-zA-Z0-9]{1,8}", ext)
-        ):
+        if result.get("download_only") and (not size or not mime):
             return dict(result, error="unavailable")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", ref):
+            return dict(result, error="unavailable")
+        # History previews explicitly disable downloads. Ignore even a cached URL.
+        if session is not None:
+            stem, _, ext = urlsplit(media.get("url") or "").path.rpartition(".")
+            if (stem != "/api/files/" + session + "/" + ref
+                    or not re.fullmatch(r"[a-zA-Z0-9]{1,8}", ext)):
+                return dict(result, error="unavailable")
+            if result.get("download_only") and ext.lower() in ("exe", "bat", "cmd", "js", "msi"):
+                return dict(result, error="unsupported")
+            result["ext"] = ext
         digest = base64.b64decode(
             node.get("fileSHA256") or node.get("fileSha256") or "", validate=True
         )
@@ -114,7 +132,6 @@ def _media(data, session, ref):
         filename = node.get("fileName") or media.get("filename") or ""
         return dict(
             result,
-            ext=ext,
             size=size,
             digest=digest.hex(),
             name=filename[:180] if isinstance(filename, str) else "",
@@ -123,9 +140,51 @@ def _media(data, session, ref):
         return dict(result, error="unavailable")
 
 
+def _group_receipt(data, info, own, envelope_ms, remote, ref):
+    # The serialized suffix identifies the author of the original, not the reader.
+    if jid(data["id"].rsplit("_", 1)[1]) not in own:
+        return None
+    if info.get("MessageSender") and jid(info["MessageSender"]) not in own:
+        return None
+    reader = jid(info["Sender"])
+    if jid(data["participant"]) != reader or (data.get("to") and jid(data["to"]) != reader):
+        return None
+    readers = {reader}
+    alt = info.get("SenderAlt")
+    if alt and not alt.startswith("0@"):
+        readers.add(jid(alt))
+    if own & readers or any(k.endswith(":0") for k in readers):
+        return None
+    if len({k.split(":")[0] for k in readers}) != len(readers):
+        return None
+    level = data.get("ack")
+    if type(level) is not int or level not in (2, 3, 4):
+        return None
+    received = datetime.fromtimestamp(int(envelope_ms) / 1000, timezone.utc)
+    # GOWS doesn't supply payload.timestamp for individual group receipts.
+    when = datetime.fromisoformat(info["Timestamp"].replace("Z", "+00:00"))
+    if not when.tzinfo or (when - received).total_seconds() > 300:
+        return None
+    return dict(
+        action="message.ack.group",
+        remote=remote,
+        native_id=ref,
+        direction="out",
+        group_jid=info["Chat"],
+        readers=sorted(readers),
+        level=level,
+        occurred_at=when.astimezone(timezone.utc).replace(tzinfo=None),
+    )
+
+
 def _normalize(event, owner):
+    from .interactive import incoming_card, incoming_vote
+
     action = event["event"]
-    if action not in EVENTS:
+    if action in ("poll.vote", "poll.vote.failed"):
+        return incoming_vote(event, owner)
+    response = action in ("event.response", "event.response.failed")
+    if not response and action not in EVENTS:
         return None
     me = event["me"]
     if jid(me["id"]) != jid(owner):
@@ -134,10 +193,12 @@ def _normalize(event, owner):
     prefix = peer_prefix(owner)
     p = event["payload"]
     data = p["after"] if action == "message.revoked" else p
-    receipt = action == "message.ack"
+    receipt = action in ("message.ack", "message.ack.group")
     if receipt and data.get("fromMe") is False:
         return None
     info = data["_data"] if receipt else data["_data"]["Info"]
+    if action == "message.ack.group" and "Info" in info:
+        return None  # A mislabeled message echo is not an individual receipt.
     group = info["Chat"].endswith("@g.us")
     if (
         info["IsGroup"] is not group
@@ -145,9 +206,9 @@ def _normalize(event, owner):
         or info["Chat"].endswith(("@broadcast", "@newsletter"))
     ):
         return None
-    if group and receipt:
+    if receipt and group != (action == "message.ack.group"):
         return None
-    if action in ("message.any", "message.edited"):
+    if response or action in ("message.any", "message.edited", "message.reaction"):
         raw = data["_data"]
         message = raw.get("Message") or {}
         if (
@@ -174,18 +235,23 @@ def _normalize(event, owner):
     address = group_key if group else jid
     remote = address(info["Chat"])
     out = data["fromMe"]
-    if not isinstance(out, bool) or address(data["from"]) != remote or remote in own:
+    if not isinstance(out, bool):
+        raise ValueError("Inconsistent direction")
+    if address(data["from"]) != remote:
         raise ValueError("Inconsistent peer")
+    if remote in own:
+        raise ValueError("Own address")
     if receipt:
         peer, ref = sent_id(data["id"])
         # GOWS reverses the sender flag, and emits one webhook per item in the batch.
-        if (
-            peer != remote
-            or info["IsFromMe"] is not False
-            or not isinstance(info["MessageIDs"], list)
-            or ref not in info["MessageIDs"]
-        ):
-            raise ValueError("Inconsistent receipt")
+        if peer != remote:
+            raise ValueError("Receipt peer mismatch")
+        if info["IsFromMe"] is not False:
+            raise ValueError("Receipt direction mismatch")
+        if not isinstance(info["MessageIDs"], list) or ref not in info["MessageIDs"]:
+            raise ValueError("Receipt ID mismatch")
+        if group:
+            return _group_receipt(data, info, own, event["timestamp"], prefix + remote, ref)
         return dict(
             action=action,
             remote=prefix + remote,
@@ -261,8 +327,20 @@ def _normalize(event, owner):
             values["direction"] = "out" if target_out else "in"
         values["group_jid"] = info["Chat"]
         values["speakers"] = sorted(actors) if values["direction"] == "in" else []
+    if response:
+        from .interactive import incoming_response
+
+        return incoming_response(event, values, keys, own, actors if group else set())
+    if action == "message.reaction":
+        if out and jid(info["Sender"]) not in own:
+            raise ValueError("Unverified reaction author")
+        return _reaction(values, data, keys, own, actors if group else set(), stamp)
     if action == "message.revoked":
         return values
+    if (data["_data"].get("Message") or {}).get("reactionMessage"):
+        return None  # A reaction is never a new conversation message.
+    if (data["_data"].get("Message") or {}).get("encEventResponseMessage"):
+        return None
     body = data.get("body")
     if data.get("hasMedia"):
         if action != "message.any":
@@ -272,6 +350,9 @@ def _normalize(event, owner):
             return None
         values["media"] = media
         body = body if isinstance(body, str) else ""
+    elif action == "message.any" and (card := incoming_card(data)):
+        values["interactive"] = card
+        body = card["text"]
     elif not isinstance(body, str) or not body.strip():
         return None
     if len(body) > 65536 or "\x00" in body:
@@ -316,11 +397,103 @@ def _normalize(event, owner):
     return values
 
 
+# Single emoji sequence, including flags, keycaps, modifiers, ZWJ and tag flags.
+# Refuse text, bidi overrides and arbitrary combinations in the reaction chip.
+_SYMBOL = (
+    r"[\u00a9\u00ae\u203c\u2049\u2122\u2139\u2194-\u21ff\u2300-\u23ff"
+    r"\u24c2\u25aa-\u27bf\u2934\u2935\u2b00-\u2bff\u3030\u303d\u3297\u3299"
+    r"\U0001f000-\U0001faff]\ufe0f?[\U0001f3fb-\U0001f3ff]?"
+)
+_EMOJI = re.compile(
+    rf"(?:{_SYMBOL})(?:\u200d{_SYMBOL})*"
+    r"|[\U0001f1e6-\U0001f1ff]{2}|[0-9#*]\ufe0f?\u20e3"
+    r"|\U0001f3f4[\U000e0020-\U000e007e]+\U000e007f"
+)
+
+
+def _reaction(values, data, peers, own, actors, stamp):
+    """GOWS serializes the original protocol key from the reactor's perspective."""
+    raw = data["_data"]["Message"]["reactionMessage"]
+    key = raw["key"]
+    reaction = data["reaction"]
+    emoji = reaction["text"]
+    if (
+        not isinstance(emoji, str)
+        or emoji != raw.get("text", "")
+        or len(emoji) > 32
+        or (emoji and not _EMOJI.fullmatch(emoji))
+    ):
+        raise ValueError("Invalid reaction")
+    group = bool(values.get("group_jid"))
+    out = values["direction"] == "out"
+    ref = native(key["ID"])
+    same = key["fromMe"]
+    if type(same) is not bool:
+        raise ValueError("Missing target perspective")
+    address = group_key if group else jid
+    peer = address(key["remoteJID"])
+    if peer not in peers and not (not group and not out and peer in own):
+        raise ValueError("Unrelated reaction target")
+    # Check both serialized IDs without splitting underscores in native IDs.
+    for serialized, mine, chats, expected, senders in (
+        (data["id"], out, peers, values["native_id"], own if out else actors),
+        (
+            reaction["messageId"],
+            same,
+            {peer},
+            ref,
+            own if same else {jid(key["participant"])} if group else set(),
+        ),
+    ):
+        flag, chat, rest = serialized.split("_", 2)
+        if group:
+            rest, actor = rest.rsplit("_", 1)
+            if jid(actor) not in senders:
+                raise ValueError("Inconsistent participant")
+        if flag != str(mine).lower() or address(chat) not in chats or rest != expected:
+            raise ValueError("Inconsistent reaction ID")
+
+    target = ""
+    if group:
+        if same:
+            target = "" if out else sorted(actors)[0]
+        else:
+            who = jid(key["participant"])
+            if who in (own if out else actors) or who.endswith(":0"):
+                raise ValueError("Inconsistent target author")
+            target = "" if who in own else who
+        target_out = not target
+    else:
+        target_out = out == same
+        if key.get("participant") and jid(key["participant"]) not in (own if target_out else peers):
+            raise ValueError("Inconsistent target author")
+    ms = int(raw.get("senderTimestampMS") or stamp * 1000)
+    if abs(ms - stamp * 1000) > 300000:
+        ms = stamp * 1000
+    name = data["_data"]["Info"].get("PushName")
+    values.update(
+        operation=values["native_id"],
+        native_id=ref,
+        reactor_out=out,
+        reactor_name=name.strip()[:120] if isinstance(name, str) else "",
+        direction="out" if target_out else "in",
+        target=target,
+        emoji=emoji,
+        stamp_ms=ms,
+    )
+    return values
+
+
 def history_text(data, me, owner):
+    if not data.get("hasMedia"):
+        return history_item(data, me, owner)
+
+
+def history_item(data, me, owner, session=None):
     """Normalize an authenticated REST result, not a client-supplied webhook."""
     raw = data.get("_data") or {}
     info = raw.get("Info") or {}
-    if raw.get("IsReal") is not True or data.get("hasMedia") or data.get("isGroupStatus"):
+    if raw.get("IsReal") is not True or data.get("isGroupStatus"):
         return None
     if any(
         raw.get(k)
@@ -330,11 +503,10 @@ def history_text(data, me, owner):
     message = raw.get("Message") or {}
     extended = message.get("extendedTextMessage") or {}
     text = message.get("conversation") or extended.get("text")
-    if (
-        not text
-        or text != data.get("body")
-        or (extended.get("contextInfo") or {}).get("expiration")
-    ):
+    if data.get("hasMedia"):
+        if data["hasMedia"] is not True or data.get("fromMe") is not False:
+            return None
+    elif not text or text != data.get("body") or (extended.get("contextInfo") or {}).get("expiration"):
         return None
     if info.get("IsGroup") is not False or info.get("Chat", "").endswith(
         ("@broadcast", "@newsletter", "@g.us")
@@ -349,7 +521,16 @@ def history_text(data, me, owner):
         or ref != info["ID"]
     ):
         raise ValueError("History identity mismatch")
-    return _normalize(
-        {"event": "message.any", "timestamp": data["timestamp"] * 1000, "me": me, "payload": data},
+    item = _normalize(
+        {"event": "message.any", "timestamp": data["timestamp"] * 1000,
+         "me": me, "payload": data, "session": session},
         owner,
     )
+    if item and "media" in item:
+        media = item["media"]
+        if media.get("error") or not media["size"]:
+            return None
+        kind, number = jid(peer).split(":")
+        chat = number + ("@lid" if kind == "lid" else "@c.us")
+        media["history"] = {"chat": chat, "timestamp": data["timestamp"]}
+    return item

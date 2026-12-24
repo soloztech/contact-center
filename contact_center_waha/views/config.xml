@@ -79,8 +79,10 @@
         <field name="arch" type="xml">
             <form string="Conferir intervalo">
                 <div role="alert" class="alert alert-info">
-                    Até uma hora de histórico da conta. Somente textos diretos disponíveis.
-                    Não recupera grupos, mídia ou a sequência de exclusões. Sem envio ao cliente.
+                    Até uma hora de conversas individuais. A conferência lê apenas o histórico.
+                    Cada aplicação recupera textos e solicita até uma mídia recebida em falta,
+                    da mais recente para a mais antiga. O arquivo pode ter expirado na origem.
+                    Grupos e a sequência de exclusões ficam de fora. Sem envio ao cliente.
                 </div>
                 <group>
                     <field name="connection_id" string="Conexão" force_save="1" options="{'no_open': True}"/>
@@ -91,9 +93,9 @@
                 <field name="summary" nolabel="1"/>
                 <footer>
                     <button name="action_preview" type="object" string="Conferir" class="btn-primary"/>
-                    <button name="action_apply" type="object" string="Recuperar textos"
+                    <button name="action_apply" type="object" string="Recuperar mensagens"
                         invisible="not fingerprint"
-                        confirm="Aplicar os textos e confirmações disponíveis? Perguntas sem resposta podem voltar à fila."/>
+                        confirm="Aplicar os textos e confirmações e solicitar até uma mídia disponível? Perguntas sem resposta podem voltar à fila."/>
                     <button string="Fechar" class="btn-secondary" special="cancel"/>
                 </footer>
             </form>

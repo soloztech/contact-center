@@ -1,0 +1,47 @@
+.o_cc_inbox {
+    .cc_priority_high { color: #794300; background: #ffebbd; }
+    .cc_priority_urgent { color: #98272a; background: #ffdfdf; }
+    .cc_wake { color: #275c95; background: #deeaf9; }
+    .cc_chat_head .cc_priority { padding: 6px; font-size: 12px; }
+    .cc_movements_dialog li { align-items: flex-start; flex-wrap: wrap; gap: 2px 12px; }
+    .cc_movements_dialog li > div { flex: 1 1 160px; min-width: 0; }
+    .cc_alert_button {
+        position: relative;
+        flex: none;
+        font-size: 17px;
+        strong {
+            position: absolute;
+            top: -4px;
+            right: -4px;
+            border-radius: 12px;
+            padding: 1px 5px;
+            font-size: 11px;
+            background: #ab4314;
+            color: white;
+        }
+    }
+    .cc_alert_settings {
+        margin: 10px 0 4px;
+        gap: 16px;
+        label { display: inline-flex; align-items: center; gap: 6px; margin: 0; cursor: pointer; }
+        input[type="checkbox"] { margin: 0; width: 16px; height: 16px; }
+    }
+    .cc_alerts .cc_alert_item {
+        padding-top: 12px;
+        margin-top: 12px;
+        border-top: 1px solid #dfe7eb;
+        .cc_line { margin-top: 6px; }
+    }
+    .cc_reminder {
+        p, label { display: block; margin: 12px 0; }
+        input { max-width: 100%; }
+        .cc_line { justify-content: flex-end; }
+    }
+    .cc_note_mentions {
+        background: #fff6d8;
+        padding: 6px 12px;
+        max-height: 120px;
+        overflow-y: auto;
+        select { max-width: 100%; }
+    }
+}

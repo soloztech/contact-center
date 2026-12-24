@@ -1,12 +1,16 @@
 # License AGPL-3.0-or-later
 from datetime import timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from dateutil.relativedelta import relativedelta
-from odoo import fields
-from odoo.exceptions import AccessError
+from odoo import SUPERUSER_ID, fields
+from odoo.exceptions import AccessError, ValidationError
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase, new_test_user
 
+from .. import retention, retention_log
 from ..media import prepare_file
 
 
@@ -45,7 +49,8 @@ class TestRetention(TransactionCase):
         sim = (
             self.env[action["res_model"]].with_user(self.manager).with_context(**action["context"])
         )
-        values = sim.default_get(["box_id", "direct_months", "group_days"])
+        values = sim.default_get(["box_id", "retention_direct_days", "retention_group_days",
+                                  "retention_direct_media_days", "retention_group_media_days"])
         self.assertIn("filestore", sim.new(values).summary)
         self.box.user_ids = False
         with self.assertRaises(AccessError):
@@ -133,3 +138,98 @@ class TestRetention(TransactionCase):
         newer.write({"attachment_ids": [(4, msg.attachment_ids.id)]})
         self.assertFalse(self.counts()[True].get("files"))
         self.assertEqual(self.counts()[None]["exclusive"], 0)
+
+    def test_confirm_saved_policy_preview_and_pause_after_edit(self):
+        self.panel.write({"retention_direct_media_days": 7, "retention_group_days": 90,
+                          "retention_keep_label_id": self.label.id})
+        action = self.panel.action_retention_preview()
+        sim = self.env[action["res_model"]].with_user(self.manager).with_context(**action["context"])
+        wizard = sim.create({})
+        self.assertEqual(wizard.retention_direct_media_days, 7)
+        self.assertEqual(wizard.keep_label_id, self.label)
+        self.assertFalse(self.box.retention_enabled)
+        self.panel.write({"retention_group_days": 30})
+        with self.assertRaises(ValidationError):
+            wizard.action_enable()
+        wizard = sim.with_context(**self.panel.action_retention_preview()["context"]).create({})
+        wizard.action_enable()
+        self.assertTrue(self.box.retention_enabled)
+        self.panel.retention_direct_media_days = 20
+        self.assertFalse(self.box.retention_enabled)
+        with self.assertRaises(ValidationError):
+            wizard.action_enable()
+        sim.with_context(**self.panel.action_retention_preview()["context"]).create({}).action_enable()
+        self.panel.action_pause_retention()
+        self.assertFalse(self.box.retention_enabled)
+        self.assertEqual(self.box.retention_direct_media_days, 20)
+
+    def test_preview_separates_open_media_from_text(self):
+        msg = self.box._receive("open", "Guest", "Caption", "file", occurred_at=self.closed)
+        msg._cc_attach(self.pdf)
+        counts = self.panel._retention_counts(None, None, self.label.browse(), None, self.before)
+        self.assertEqual(counts[False]["media"], 1)
+        self.assertEqual(counts[False]["files"], 1)
+        self.assertNotIn("candidate", counts[False])
+        self.assertEqual(msg._cc_file().raw, self.pdf["raw"])
+        self.assertFalse(msg.cc_expired or msg.cc_media_expired)
+
+    def test_reapply_retention_offline(self):
+        group = self.group()
+        old = group._cc_add("Sensitive caption", "out", native_id="Remote key", occurred_at=self.closed)
+        old._cc_attach(self.pdf)
+        direct = self.box._receive("x", "X", "Keep", "file", occurred_at=self.closed)
+        direct._cc_attach(self.pdf)
+        untouched = group._cc_add("Unchanged", "out", native_id="keep")
+        with self.assertRaises(AccessError):
+            self.panel._reapply_retention()
+        admin = self.box.with_user(SUPERUSER_ID)
+        with patch.object(retention, "tools") as config:
+            config.config = {"http_enable": True, "max_cron_threads": 0}
+            with self.assertRaises(ValidationError):
+                admin._reapply_retention()
+        with TemporaryDirectory() as tmp, patch.object(retention, "tools") as config:
+            config.config = {"http_enable": False, "max_cron_threads": 0}
+            folder = Path(tmp) / "journal" / "fixture"
+            with patch.object(retention_log, "directory", return_value=folder):
+                with self.assertRaises(FileNotFoundError):
+                    admin._reapply_retention()
+                with self.assertRaisesRegex(RuntimeError, "restore"), self.env.cr.savepoint():
+                    self.box.write({"retention_enabled": True, "retention_group_days": 5,
+                                    "retention_direct_media_days": 5})
+                    _, entries = self.box._run_retention_batch()
+                    self.assertEqual(len(entries), 2)
+                    self.assertTrue(old.cc_expired and direct.cc_media_expired)
+                    raise RuntimeError("restore")
+                self.assertFalse(self.box.retention_enabled)
+                self.assertTrue(old.attachment_ids and direct.attachment_ids)
+                pending = retention_log.prepare(folder, entries)
+                self.assertFalse(pending.stat().st_mode & 0o077)
+                self.assertNotIn("Sensitive", pending.read_text())
+                self.assertNotIn("Remote key", pending.read_text())
+                with self.assertRaises(ValueError):
+                    admin._reapply_retention()
+                retention_log.publish(pending)
+                self.assertEqual(admin._reapply_retention(), {"applied": 2, "missing": 0})
+                self.assertEqual(admin._reapply_retention(), {"applied": 0, "missing": 0})
+                self.assertTrue(old.cc_expired and not old.body)
+                self.assertTrue(direct.cc_media_expired and not direct.cc_expired)
+                self.assertFalse(old.attachment_ids or direct.attachment_ids)
+                self.assertEqual(direct._cc_text(), "Keep")
+                self.assertEqual(untouched._cc_text(), "Unchanged")
+
+    def test_reapply_retention_integrity_and_scope(self):
+        admin = self.box.with_user(SUPERUSER_ID)
+        msg = self.group()._cc_add("Preserved", "out", native_id="a")
+        self.assertNotEqual(retention_log.directory(admin.env), retention_log.directory(admin.env, "other-db"))
+        with TemporaryDirectory() as tmp, patch.object(retention, "tools") as config:
+            config.config = {"http_enable": False, "max_cron_threads": 0}
+            folder = Path(tmp) / "journal" / "fixture"
+            pending = retention_log.prepare(folder, [(msg.id, "other-identity", False)])
+            retention_log.publish(pending)
+            with patch.object(retention_log, "directory", return_value=folder):
+                with self.assertRaises(ValidationError):
+                    admin._reapply_retention()
+                pending.with_suffix(".json").write_bytes(b"[]")
+                with self.assertRaises(ValueError):
+                    admin._reapply_retention()
+                self.assertEqual(msg._cc_text(), "Preserved")
