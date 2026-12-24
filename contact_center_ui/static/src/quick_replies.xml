@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<templates xml:space="preserve">
+    <t t-name="contact_center_ui.QuickReplies" owl="1">
+        <t t-set="q" t-value="quick.state"/>
+        <div t-if="q.open" class="cc_quick_anchor">
+            <div class="cc_quick_menu" t-ref="quickMenu">
+                <div class="cc_line cc_spaced">
+                    <strong><i class="fa fa-bolt" aria-hidden="true"/> Respostas rápidas</strong>
+                    <small t-if="draft.note"><i class="fa fa-lock" aria-hidden="true"/> Nota interna</small>
+                    <small t-else="">Inserir no rascunho</small>
+                    <button type="button" aria-label="Fechar sugestões" t-on-click="quick.close">
+                        <i class="fa fa-times" aria-hidden="true"/>
+                    </button>
+                </div>
+                <input t-if="q.manual" t-ref="quickFilter" type="search" placeholder="Filtrar por atalho"
+                       aria-label="Filtrar por atalho" aria-controls="cc_quick_list" aria-autocomplete="list"
+                       t-att-aria-activedescendant="q.rows.length ? 'cc_q_' + q.rows[q.selected].id : false"
+                       t-on-input="quick.search" t-on-keydown="quick.keydown"/>
+                <div id="cc_quick_list" role="listbox" aria-label="Respostas rápidas" t-att-aria-busy="q.loading || q.inserting ? 'true' : 'false'">
+                    <button t-foreach="q.rows" t-as="item" t-key="item.id" type="button" role="option"
+                            t-att-id="'cc_q_' + item.id" t-att-aria-selected="q.selected === item_index ? 'true' : 'false'"
+                            tabindex="-1" t-on-mousedown.prevent="() => {}" t-on-click="() => this.quick.insert(item)">
+                        <span class="cc_cut"><b>/<t t-esc="item.shortcut"/></b> <t t-esc="item.name"/></span>
+                        <small class="cc_cut" t-esc="item.preview"/>
+                    </button>
+                </div>
+                <small class="cc_quick_status" t-if="q.loading || !q.rows.length" role="status">
+                    <t t-if="q.loading">Buscando atalhos…</t>
+                    <t t-else="">Nenhuma resposta encontrada.</t>
+                </small>
+            </div>
+        </div>
+    </t>
+</templates>

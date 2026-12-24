@@ -1,6 +1,6 @@
 {
     "name": "Contact Center",
-    "version": "16.0.0.8.1",
+    "version": "16.0.0.29.0",
     "development_status": "Alpha",
     "category": "Productivity/Discuss",
     "license": "AGPL-3",
@@ -10,8 +10,10 @@
         "security/groups.xml",
         "security/ir.model.access.csv",
         "views/config.xml",
+        "views/quick_reply.xml",
         "views/retention.xml",
         "views/technical.xml",
     ],
     "application": True,
+    "uninstall_hook": "uninstall_hook",
 }

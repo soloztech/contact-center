@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<templates xml:space="preserve">
+    <t t-name="contact_center_ui.HistorySearch" owl="1">
+        <button type="button" class="cc_outline cc_open_history" title="Pesquisar nesta conversa"
+                aria-label="Pesquisar nesta conversa" t-att-disabled="props.busy" t-on-click="() => this.open()">
+            <i class="fa fa-search" aria-hidden="true"/>
+        </button>
+        <dialog class="cc_gallery cc_history" t-ref="dialog" aria-labelledby="cc_history_title"
+                t-on-cancel.prevent="close">
+            <header class="cc_line">
+                <div class="cc_grow">
+                    <h2 id="cc_history_title">
+                        <t t-if="s.target">Mensagem em contexto</t>
+                        <t t-elif="s.favorites">Meus favoritos nesta conversa</t>
+                        <t t-else="">Pesquisar nesta conversa</t>
+                    </h2>
+                    <t t-set="c" t-value="props.conversation"/>
+                    <small class="cc_cut"><t t-esc="c.box.name"/> · <t t-esc="c.contact ? c.contact.name : c.name"/></small>
+                </div>
+                <button type="button" class="cc_outline cc_close_history" t-on-click="close">Fechar</button>
+            </header>
+            <div t-if="s.target" class="cc_line cc_filters">
+                <button t-if="s.term or s.favorites" class="cc_outline cc_back_history" t-on-click="() => this.context(0)">
+                    <i class="fa fa-arrow-left" aria-hidden="true"/> <t t-if="s.favorites">Favoritos</t><t t-else="">Resultados</t>
+                </button>
+                <small>Até 10 mensagens antes e 10 depois</small>
+            </div>
+            <div t-elif="s.favorites" class="cc_line cc_filters">
+                <button class="cc_outline" t-att-disabled="s.busy" t-on-click="() => this.showFavorites(false)">
+                    <i class="fa fa-search" aria-hidden="true"/> Pesquisar texto
+                </button>
+                <small>Visíveis apenas para você</small>
+            </div>
+            <form t-else="" class="cc_line cc_filters" t-on-submit.prevent="search">
+                <label>Texto, legenda ou nota interna
+                    <input type="search" t-model="s.query" maxlength="128" autofocus="autofocus"
+                           required="required" autocomplete="off" name="history-query"/>
+                </label>
+                <button class="cc_primary" t-att-disabled="s.busy or !s.query.trim()">Pesquisar</button>
+                <button type="button" class="cc_outline cc_open_favorites" t-att-disabled="s.busy"
+                        t-on-click="() => this.showFavorites(true)">
+                    <i class="fa fa-star" aria-hidden="true"/> Favoritos
+                </button>
+            </form>
+            <div class="cc_file_list" t-ref="list" tabindex="-1" t-att-class="{cc_file_context: s.target}"
+                 t-att-aria-busy="s.busy ? 'true' : 'false'">
+                <p t-if="s.busy" role="status">Carregando…</p>
+                <p t-elif="s.error" role="alert" t-esc="s.error"/>
+                <p t-elif="!s.term and !s.target and !s.favorites">Digite uma palavra ou trecho e pressione Enter.</p>
+                <p t-elif="!s.items.length" role="status">
+                    <t t-if="s.next">Sem resultados nesta página. Consulte as mensagens mais antigas.</t>
+                    <t t-elif="s.favorites">Nenhuma mensagem favorita aqui. Use a estrela para adicionar uma mensagem.</t>
+                    <t t-else="">Nenhum resultado para “<t t-esc="s.term"/>”.</t>
+                </p>
+                <article t-foreach="s.items" t-as="m" t-key="m.id" t-att-data-message-id="m.id" tabindex="-1"
+                         t-att-class="{cc_original: s.target === m.id, cc_out: m.direction === 'out', cc_note: m.direction === 'note'}">
+                    <div class="cc_line cc_byline">
+                        <strong t-if="m.author" t-esc="m.author"/>
+                        <small t-if="m.direction === 'note'">Nota interna</small>
+                        <small t-elif="m.direction === 'out'">Enviada</small>
+                        <time t-esc="m.stamp"/>
+                        <button t-if="!m.revoked" class="cc_toggle_favorite" type="button"
+                                t-att-title="favoriteLabel(m)" t-att-aria-label="favoriteLabel(m)"
+                                t-att-aria-pressed="m.favorite ? 'true' : 'false'" t-att-disabled="s.busy"
+                                t-on-click="() => this.toggleFavorite(m)">
+                            <i t-att-class="m.favorite ? 'fa fa-star' : 'fa fa-star-o'" aria-hidden="true"/>
+                        </button>
+                    </div>
+                    <em t-if="m.revoked">Mensagem apagada</em>
+                    <t t-else="">
+                        <small t-if="m.media" t-esc="m.media.name || mediaLabel(m.media)"/>
+                        <p t-if="m.parts" dir="auto"><t t-esc="m.parts[0]"/><mark t-esc="m.parts[1]"/><t t-esc="m.parts[2]"/></p>
+                        <p t-elif="m.body" dir="auto" t-esc="m.body"/>
+                        <button t-if="!s.target" class="cc_outline cc_history_context" t-on-click="() => this.context(m.id)">
+                            Ver contexto <i class="fa fa-arrow-right" aria-hidden="true"/>
+                        </button>
+                    </t>
+                </article>
+            </div>
+            <footer class="cc_line cc_spaced" t-if="!s.target and (s.next or s.cursors.length > 1)">
+                <button class="cc_outline" t-att-disabled="s.busy or s.cursors.length === 1" t-on-click="() => this.page(false)">Mais recentes</button>
+                <small role="status">Página <t t-esc="s.cursors.length"/></small>
+                <button class="cc_outline" t-att-disabled="s.busy or !s.next" t-on-click="() => this.page(true)">Mais antigos</button>
+            </footer>
+            <footer class="cc_line cc_spaced" t-elif="s.target and s.ids.length > 1">
+                <t t-set="pos" t-value="s.ids.indexOf(s.target)"/>
+                <button class="cc_outline" t-att-disabled="s.busy or pos &lt; 1"
+                        t-on-click="() => this.context(s.ids[pos - 1])">Mais recente</button>
+                <small role="status"><t t-esc="pos + 1"/> de <t t-esc="s.ids.length"/> nesta página</small>
+                <button class="cc_outline" t-att-disabled="s.busy or pos + 1 >= s.ids.length"
+                        t-on-click="() => this.context(s.ids[pos + 1])">Mais antigo</button>
+            </footer>
+        </dialog>
+    </t>
+</templates>

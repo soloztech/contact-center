@@ -1,0 +1,12 @@
+<odoo noupdate="1">
+    <record id="channel_contact_center" model="queue.job.channel">
+        <field name="name">contact_center</field>
+        <field name="parent_id" ref="queue_job.channel_root"/>
+    </record>
+    <record id="function_cc_run_job" model="queue.job.function">
+        <field name="model_id" ref="contact_center.model_cc_inbox"/>
+        <field name="method">_cc_run_job</field>
+        <field name="channel_id" ref="channel_contact_center"/>
+        <field name="related_action" eval="{'enable': False}"/>
+    </record>
+</odoo>

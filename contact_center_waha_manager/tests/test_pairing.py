@@ -64,6 +64,7 @@ class TestPairing(TransactionCase):
         self.remote = None
         self.owner = self.conn.owner
         self.posts = []
+        self.expected_events = set(EVENTS)
         self.http = patch.object(Client, "request", side_effect=self.service)
         self.http.start()
         self.addCleanup(self.http.stop)
@@ -77,7 +78,7 @@ class TestPairing(TransactionCase):
             return self.remote
         if path == "/api/sessions":
             self.assertFalse(body["start"])
-            self.assertEqual(set(body["config"]["webhooks"][0]["events"]), set(EVENTS))
+            self.assertEqual(set(body["config"]["webhooks"][0]["events"]), self.expected_events)
             self.remote = dict(body, status="STOPPED")
             raise Unconfirmed()  # accepted before timeout
         if path == "/api/sessions/demo/start":
@@ -171,3 +172,39 @@ class TestPairing(TransactionCase):
         self.remote["status"] = "FAILED"
         with self.assertRaises(UserError):
             self.box.with_user(self.op)._pair_route(self.conn.id)._pair_qr()
+
+    def test_legacy_webhook_keeps_its_exact_subscription(self):
+        self.conn.action_provision()
+        events = self.remote["config"]["webhooks"][0]["events"]
+        events.remove("message.ack.group")
+        events.remove("message.reaction")
+        self.conn.action_start_pairing()
+        self.assertNotIn("message.reaction", events)
+        self.assertEqual(self.posts, ["/api/sessions", "/api/sessions/demo/start"])
+
+    def test_vote_subscription_is_opt_in_and_never_rewritten(self):
+        flag = "CC_WAHA_INTERACTIVE_" + self.conn.route_id.upper()
+        self.expected_events.update(("poll.vote", "poll.vote.failed",
+                                     "event.response", "event.response.failed"))
+        with patch.dict(os.environ, {flag: "1"}):
+            self.conn.action_provision()
+        self.conn.action_provision()
+        events = self.remote["config"]["webhooks"][0]["events"]
+        self.assertEqual(set(events), self.expected_events)
+        events.remove("event.response")
+        with self.assertRaises(UserError):
+            self.conn.action_provision()
+        events.remove("event.response.failed")
+        self.conn.action_provision()
+        events.remove("poll.vote.failed")
+        with self.assertRaises(UserError):
+            self.conn.action_provision()
+        self.assertEqual(self.posts, ["/api/sessions"])
+
+    def test_enabling_polls_does_not_change_existing_subscription(self):
+        self.conn.action_provision()
+        flag = "CC_WAHA_INTERACTIVE_" + self.conn.route_id.upper()
+        with patch.dict(os.environ, {flag: "1"}):
+            self.conn.action_provision()
+        self.assertEqual(self.remote["config"]["webhooks"][0]["events"], list(EVENTS))
+        self.assertEqual(self.posts, ["/api/sessions"])

@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="contact_center_ui.Communication" owl="1">
+        <t t-set="c" t-value="props.conversation"/>
+        <t t-set="busy" t-value="props.busy or s.busy"/>
+        <button t-if="c.kind === 'direct' or !has('presence') or c.box.communication.features.length > 1"
+                class="cc_outline" title="Ações do WhatsApp" aria-label="Ações do WhatsApp"
+                t-att-disabled="busy" t-on-click="open">
+            <i class="fa fa-whatsapp" aria-hidden="true"/> WhatsApp
+        </button>
+        <dialog class="cc_start_dialog cc_communication" aria-labelledby="cc_comm_title" t-ref="dialog"
+                t-on-cancel="ev => s.busy and ev.preventDefault()" t-on-close="() => s.visible = false">
+            <t t-if="s.visible">
+                <div class="cc_line cc_spaced">
+                    <h2 id="cc_comm_title">Ações do WhatsApp</h2>
+                    <button t-att-disabled="s.busy" aria-label="Fechar ações" t-on-click="() => this.dialog.el.close()">
+                        <i class="fa fa-times"/>
+                    </button>
+                </div>
+                <small><t t-esc="c.box.name"/> · <t t-esc="c.name"/> · <t t-esc="c.destination_label || c.destination"/></small>
+                <t t-if="s.pending">
+                    <p t-if="s.pending.action === 'seen'">Confirmar a leitura desta mensagem no WhatsApp? Esta ação é visível ao remetente.</p>
+                    <p t-elif="s.pending.action === 'import_label'">Adicionar o marcador de mesmo nome a esta conversa no Odoo?</p>
+                    <p t-else="">Adicionar esta etiqueta ao WhatsApp? Evite editar no celular ao mesmo tempo. A WAHA substitui o conjunto de etiquetas.</p>
+                    <strong t-esc="s.pending.name"/>
+                    <div class="cc_line">
+                        <button class="cc_outline" t-on-click="() => s.pending = null">Cancelar</button>
+                        <button class="cc_primary" t-att-disabled="busy"
+                                t-on-click="() => this.run(s.pending.action, s.pending.value)">Confirmar</button>
+                    </div>
+                </t>
+                <t t-else="">
+                    <t t-if="has('presence') and c.kind === 'direct'">
+                        <button class="cc_outline" t-att-disabled="busy" t-on-click="() => this.run('presence')">
+                            Consultar presença
+                        </button>
+                        <small>A WAHA pode assinar a presença deste contato. A consulta é pontual.</small>
+                    </t>
+                    <t t-if="has('signal')">
+                        <strong>Mostrar atividade no WhatsApp</strong>
+                        <div class="cc_line">
+                            <button class="cc_outline" t-att-disabled="busy" t-on-click="() => this.run('typing')">Digitando</button>
+                            <button class="cc_outline" t-att-disabled="busy" t-on-click="() => this.run('recording')">Gravando</button>
+                            <button class="cc_outline" t-att-disabled="busy" t-on-click="() => this.run('paused')">Parar sinal</button>
+                        </div>
+                    </t>
+                    <t t-if="has('seen')">
+                        <label>Mensagem recebida
+                            <select t-model="s.message" t-att-disabled="busy">
+                                <option value="">Escolher uma mensagem</option>
+                                <option t-foreach="incoming" t-as="msg" t-key="msg.id" t-att-value="msg.id" t-esc="describe(msg)"/>
+                            </select>
+                        </label>
+                        <button class="cc_outline" t-att-disabled="busy or !s.message" t-on-click="confirmRead">
+                            Avisar leitura no WhatsApp
+                        </button>
+                    </t>
+                    <t t-if="has('labels')">
+                        <button class="cc_outline" t-att-disabled="busy" t-on-click="() => this.run('labels')">
+                            Consultar etiquetas
+                        </button>
+                        <small>Somente nomes iguais podem ser copiados. Os marcadores da conversa são compartilhados pela equipe.</small>
+                    </t>
+                    <t t-if="s.labels">
+                        <small t-if="!s.labels.items.length">Nenhuma etiqueta associada ou equivalente para copiar.</small>
+                        <div class="cc_line" t-foreach="s.labels.items" t-as="item" t-key="item.id">
+                            <span class="cc_grow">
+                                <strong t-esc="item.name"/>
+                                <small t-if="item.local and item.remote">WhatsApp e Odoo</small>
+                                <small t-elif="item.remote">WhatsApp</small>
+                                <small t-else="">Odoo</small>
+                            </span>
+                            <button class="cc_outline" t-if="item.tag and item.local !== item.remote and (item.remote or has('labels_add'))"
+                                    t-att-disabled="busy" t-on-click="() => this.confirmLabel(item)">
+                                <t t-if="item.remote">Adicionar ao Odoo</t>
+                                <t t-else="">Adicionar ao WhatsApp</t>
+                            </button>
+                        </div>
+                    </t>
+                    <p t-if="s.error" role="alert" t-esc="s.error"/>
+                    <p t-elif="s.busy" role="status">Aguardando confirmação…</p>
+                    <p t-elif="s.note" role="status" t-esc="s.note"/>
+                </t>
+            </t>
+        </dialog>
+    </t>
+</templates>

@@ -3,8 +3,10 @@ import hmac
 import json
 import os
 import time
+from datetime import timedelta
 from unittest.mock import patch
 
+from odoo import SUPERUSER_ID, fields
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase, new_test_user
@@ -151,6 +153,69 @@ class TestGroups(TransactionCase):
         self.admin.set_group_mode(GROUP, mode, 0)
         self.calls.clear()
 
+    def test_box_pauses_groups_only_and_resumes_without_backfill(self):
+        self.permit("reply")
+        policy = self.conn._group(GROUP)
+        policy.since -= timedelta(minutes=2)
+        self.box.group_policy = "selected"
+        self.assertLess(policy.since, fields.Datetime.now() - timedelta(minutes=1))
+        ch = self.process(self.event()).cc_channel_id
+        self.panel.perform(ch.id, "join")
+        self.panel.perform(ch.id, "send", {"key": "e" * 32, "text": "Pending"})
+        pending = ch.cc_latest_id
+        with patch.object(fields.Datetime, "now", return_value=policy.since):
+            self.box.group_policy = "none"
+        self.assertEqual(pending.cc_state, "failed")
+        self.assertEqual(policy.mode, "reply")
+        self.assertFalse(self.admin.group_options()["receive_groups"])
+        self.assertEqual(self.admin.group_options()["rows"][0]["mode"], "off")
+        self.assertEqual(self.admin.group_options()["rows"][0]["configured"], "reply")
+        with self.assertRaises(AccessError):
+            self.admin.set_group_mode(GROUP, "receive")
+        with self.assertRaises(UserError):
+            self.admin.group_options(0)
+        self.assertFalse(self.process(self.event("paused")))
+        self.assertFalse(self.process(self.update("A_1", body="Ignored")))
+        self.assertFalse(self.process(self.group_receipt()))
+        self.assertFalse(self.process(self.event("echo", out=True)))
+        (row,) = self.panel.get_panel()["conversations"]
+        self.assertEqual((row["group_mode"], row["read_only"]), ("off", True))
+        self.assertEqual(self.panel.get_messages(ch.id)[0]["body"], "Hello")
+        with self.assertRaises(AccessError):
+            self.panel.group_participants(ch.id)
+        with self.assertRaises(AccessError):
+            self.panel.perform(ch.id, "send", {"key": "d" * 32, "text": "Blocked"})
+        direct = self.event("direct")
+        payload = direct["payload"]
+        payload.update({"from": PERSON, "id": "false_" + PERSON + "_direct"})
+        payload["_data"]["Info"].update(IsGroup=False, Chat=PERSON)
+        self.assertFalse(self.process(direct).cc_channel_id.cc_is_group)
+        self.box.group_policy = "selected"
+        gap = self.event("gap")
+        gap["payload"]["timestamp"] -= 60
+        self.assertFalse(self.process(gap))
+        self.assertEqual(self.process(self.event("after")).cc_channel_id, ch)
+        self.assertEqual(policy.mode, "reply")
+        self.assertFalse(pending._allowed(False))
+        self.assertFalse(self.calls)
+
+    def test_box_rechecks_group_before_queue_and_when_executing(self):
+        self.permit()
+        with patch.object(type(self.box), "_cc_uses_queue", return_value=True), patch.object(
+            type(self.box), "_cc_enqueue", return_value=True
+        ) as enqueue:
+            self.assertFalse(self.process(self.event("queued")))
+            self.box.group_policy = "none"
+            self.assertFalse(self.process(self.event("ignored")))
+        enqueue.assert_called_once()
+        item = self.env["cc.waha.work"].sudo().browse(enqueue.call_args.args[-1])
+        self.box.with_user(SUPERUSER_ID)._cc_execute("waha", "inbound", item.id)
+        self.assertFalse(item.exists())
+        self.assertFalse(self.panel.get_panel()["conversations"])
+        self.assertFalse(self.env["cc.waha.work"].sudo().search_count([
+            ("connection_id", "=", self.conn.id),
+        ]))
+
     def test_capture_rechecks_group_authorization(self):
         def voice(ref):
             event = self.event(ref)
@@ -167,7 +232,10 @@ class TestGroups(TransactionCase):
         self.assertTrue(msg)
         generation = self.conn.generation
         self.assertTrue(self.conn._can_capture(msg, generation))
+        self.box.group_policy = "none"
+        self.assertFalse(self.conn._can_capture(msg, generation))
         self.admin.set_group_mode(GROUP, "off")
+        self.box.group_policy = "selected"
         self.assertFalse(self.conn._can_capture(msg, generation))
 
     def test_technical_lists_require_admin_and_membership(self):
@@ -212,7 +280,7 @@ class TestGroups(TransactionCase):
         self.assertFalse(self.admin.group_options()["rows"])
         self.assertFalse(self.calls)
         choices = self.admin.group_options(0)["rows"]
-        self.assertEqual(choices, [{"name": "Field team", "jid": GROUP, "mode": "off"}])
+        self.assertEqual(choices, [{"name": "Field team", "jid": GROUP, "mode": "off", "configured": "auto"}])
         self.assertFalse(self.admin.group_options()["rows"])
         self.assertFalse(self.panel.get_panel()["conversations"])
         self.assertEqual(self.env["mail.guest"].sudo().search_count([]), guest_count)
@@ -323,6 +391,8 @@ class TestGroups(TransactionCase):
                 "since": a.date,
             }
         )
+        self.box.group_policy = "none"
+        self.assertFalse(self.process(self.event("ignored")))
         b = self.process(ev, other)
         self.assertNotEqual(a.cc_channel_id, b.cc_channel_id)
         self.assertNotEqual(a.author_guest_id, b.author_guest_id)
@@ -468,3 +538,367 @@ class TestGroups(TransactionCase):
             wiz.action_preview()
         self.assertIn("Só no Odoo: 0", wiz.summary)
         self.assertFalse(wiz.fingerprint)
+
+    def test_expired_reactions_are_scoped_to_group_author(self):
+        from .test_reactions import reaction
+
+        self.permit()
+        first = self.process(self.event())
+        other = "990000000009@c.us"
+        second = self.process(self.event(sender=other, alt=None, name="B"))
+        self.assertEqual(self.process(reaction(self.event("op1"), "A_1")), first)
+        self.assertEqual(self.process(reaction(self.event("op2", other, None), "A_1")), second)
+        first.date = fields.Datetime.now() - timedelta(days=2)
+        self.box.write({"retention_enabled": True, "retention_group_days": 1})
+        self.box._run_retention_batch()
+        self.assertTrue(first.cc_expired)
+        self.assertFalse(second.cc_expired)
+        self.assertFalse(self.process(reaction(self.event("op3"), "A_1")))
+        rows = self.env["cc.waha.reaction"].sudo().search([("connection_id", "=", self.conn.id)])
+        self.assertEqual(rows.mapped("operation"), ["op2"])
+        self.assertFalse(self.calls)
+
+    def test_reactor_is_not_the_target_author(self):
+        from .test_reactions import reaction
+
+        other = "990000000009@c.us"
+        early = reaction(self.event("op", other, None, "B"), "A_1", same=False, participant=PERSON)
+        self.assertFalse(self.process(early))
+        self.permit()
+        early["payload"]["timestamp"] = int(time.time())
+        self.assertFalse(self.process(early))
+        a = self.process(self.event())
+        b = self.process(self.event(sender=other, alt=None, name="B"))
+        self.process(reaction(self.event("op2"), "A_1"))
+        rows = {r["id"]: r["reactions"] for r in self.panel.get_messages(a.cc_channel_id.id)}
+        self.assertCountEqual(rows[a.id][0]["authors"], ["B", "Visitor"])
+        self.assertFalse(rows[b.id])
+        self.assertFalse(self.calls)
+
+    def test_reaction_group_policy_before_and_after_intent(self):
+        self.permit()
+        msg = self.process(self.event())
+        ch = msg.cc_channel_id
+        self.panel.perform(ch.id, "join")
+        with patch.dict(os.environ, {"CC_WAHA_ACTIONS_" + self.conn.route_id.upper(): "1"}):
+            with self.assertRaises(AccessError):
+                self.panel.message_action(ch.id, msg.id, "react", "👏", "f" * 32)
+            self.admin.set_group_mode(GROUP, "reply")
+            self.panel.message_action(ch.id, msg.id, "react", "👏", "f" * 32)
+            item = self.env["cc.waha.action"].sudo().search([("message_id", "=", msg.id)])
+            self.admin.set_group_mode(GROUP, "off")
+            self.assertEqual(item.state, "failed")
+            self.assertFalse(item._reserve(self.conn._client(), "👏"))
+            self.assertFalse(self.panel.get_messages(ch.id)[0]["can_react"])
+
+    def group_receipt(self, reader=PERSON, level=2, alt=None, ref="A_1"):
+        from datetime import datetime, timezone
+
+        event = self.event(out=True)
+        info = dict(
+            Chat=GROUP,
+            IsGroup=True,
+            IsFromMe=False,
+            Sender=reader,
+            SenderAlt=alt,
+            MessageIDs=["unrelated", ref],
+            Timestamp=datetime.now(timezone.utc).isoformat(),
+            MessageSender=self.conn.owner,
+        )
+        event.update(
+            event="message.ack.group",
+            payload=dict(
+                id=f"true_{GROUP}_{ref}_{self.conn.owner}",
+                participant=reader,
+                to=reader,
+                fromMe=True,
+                ack=level,
+                _data=info,
+                **{"from": GROUP},
+            ),
+        )
+        return event
+
+    def test_group_receipts_early_aliases_and_duplicate(self):
+        self.permit()
+        early = self.group_receipt(level=3)
+        self.assertFalse(self.process(early))
+        self.assertFalse(self.panel.get_panel()["conversations"])
+        msg = self.process(self.event(out=True))
+        ch = msg.cc_channel_id
+        before = self.panel.get_panel()
+        self.process(early)
+        self.process(self.group_receipt(ALT))
+        self.process(self.group_receipt(alt=ALT))
+        self.process(self.group_receipt(reader="990000000013@c.us"))
+        self.process(self.group_receipt(level=2))
+        self.assertEqual(self.panel.get_panel(), before)
+        self.assertEqual(
+            self.panel.get_messages(ch.id)[0]["group_receipts"], dict(delivered=2, read=1, played=0)
+        )
+        self.box.group_policy = "none"
+        self.assertEqual(
+            self.panel.get_messages(ch.id)[0]["group_receipts"], dict(delivered=2, read=1, played=0)
+        )
+        self.assertNotIn(msg.cc_state, ("read", "delivered", "played"))
+        self.assertFalse(self.env["cc.waha.speaker"].sudo().search([]))
+        self.assertFalse(self.calls)
+        with self.assertRaises(AccessError):
+            self.env["cc.waha.group.receipt"].with_user(self.agent).search_read([])
+
+    def test_group_receipt_rejects_self_foreign_disabled_and_unrelated(self):
+        self.assertFalse(self.process(self.group_receipt()))
+        self.permit()
+        msg = self.process(self.event(out=True))
+        self.assertFalse(self.process(self.group_receipt(reader=self.conn.owner)))
+        bad = self.group_receipt()
+        bad["payload"]["id"] = f"true_{GROUP}_A_1_{PERSON}"
+        self.assertFalse(self.process(bad))
+        bad = self.group_receipt()
+        bad["payload"]["_data"]["MessageIDs"] = ["other"]
+        with self.assertRaises(ValueError):
+            self.process(bad)
+        self.admin.set_group_mode(GROUP, "off")
+        self.assertFalse(self.process(self.group_receipt()))
+        self.assertNotIn("group_receipts", self.panel.get_messages(msg.cc_channel_id.id)[0])
+
+    def test_group_receipt_never_marks_incoming_and_hides_revoked(self):
+        self.permit()
+        incoming = self.process(self.event())
+        outgoing = self.process(self.event(out=True))
+        outgoing.cc_media_kind = "voice"
+        self.process(self.group_receipt(level=4))
+        rows = {r["id"]: r for r in self.panel.get_messages(incoming.cc_channel_id.id)}
+        self.assertNotIn("group_receipts", rows[incoming.id])
+        self.assertEqual(rows[outgoing.id]["group_receipts"], dict(delivered=1, read=1, played=1))
+        self.conn._update_message(outgoing, True, False, False, False)
+        self.assertFalse(
+            any(r.get("group_receipts") for r in self.panel.get_messages(incoming.cc_channel_id.id))
+        )
+
+    def test_group_status_never_uses_direct_snapshot(self):
+        self.permit()
+        msg = self.process(self.event(out=True))
+        self.assertFalse(self.panel.get_receipt_states(msg.cc_channel_id.id, msg.ids))
+
+    def test_automatic_groups_are_read_only_and_not_selected(self):
+        self.assertEqual(self.box.group_policy, "selected")
+        with self.assertRaises(AccessError):
+            self.panel.write({"group_policy": "all"})
+        self.box.group_policy = "all"
+        old = self.event("before")
+        old["payload"]["timestamp"] -= 60
+        self.assertFalse(self.process(old))
+        self.assertFalse(self.conn._group(GROUP, configured=True))
+        msg = self.process(self.event())
+        self.assertEqual(self.process(self.event()), msg)
+        ch = msg.cc_channel_id
+        self.panel.perform(ch.id, "join")
+        (row,) = self.panel.get_panel()["conversations"]
+        self.assertEqual((row["group_mode"], row["read_only"]), ("receive", True))
+        with self.assertRaises(AccessError):
+            self.panel.perform(ch.id, "send", {"key": "e" * 32, "text": "Blocked"})
+        with patch.dict(os.environ, {"CC_WAHA_GROUP_ADMIN_" + self.conn.route_id.upper(): "1"}):
+            with self.assertRaises(AccessError):
+                self.admin.change_group("subject", GROUP, "Blocked", "", "f" * 32, True)
+        self.box.group_policy = "selected"
+        self.assertFalse(self.process(self.event("not_selected")))
+        self.assertEqual(self.panel.get_panel()["conversations"][0]["group_mode"], "off")
+        self.box.group_policy = "except"
+        self.assertEqual(self.process(self.event("allowed")).cc_channel_id, ch)
+        self.assertFalse(self.calls)
+
+    def test_exception_before_first_message_survives_all(self):
+        self.box.group_policy = "except"
+        with self.assertRaises(UserError):
+            self.admin.set_group_mode("9999@g.us", "off", 0)
+        self.admin.set_group_mode(GROUP, "off", 0)
+        self.calls.clear()
+        self.assertFalse(self.process(self.event("blocked")))
+        self.assertFalse(self.panel.get_panel()["conversations"])
+        self.box.group_policy = "all"
+        self.assertTrue(self.process(self.event("all")))
+        self.assertTrue(self.panel.get_panel()["conversations"][0]["read_only"])
+        self.box.group_policy = "except"
+        self.assertFalse(self.process(self.event("blocked_again")))
+        self.assertFalse(self.calls)
+        self.permit("receive")
+        self.assertTrue(self.process(self.event("allowed")))
+        self.box.group_policy = "selected"
+        self.assertTrue(self.process(self.event("explicit")))
+
+    def test_explicit_reply_survives_inbox_policy_changes(self):
+        self.permit("reply")
+        for policy in ("all", "except", "none", "selected"):
+            self.box.group_policy = policy
+            self.assertEqual(bool(self.process(self.event(policy))), policy != "none")
+            (row,) = self.panel.get_panel()["conversations"]
+            self.assertEqual(row["read_only"], policy == "none")
+        self.assertFalse(self.calls)
+
+    def test_queued_automatic_group_rechecks_selection(self):
+        self.box.group_policy = "except"
+        with patch.object(type(self.box), "_cc_uses_queue", return_value=True), patch.object(
+            type(self.box), "_cc_enqueue", return_value=True
+        ) as enqueue:
+            self.assertFalse(self.process(self.event("auto")))
+            self.box.group_policy = "selected"
+            self.assertFalse(self.process(self.event("ignored")))
+        enqueue.assert_called_once()
+        work = self.env["cc.waha.work"].sudo().browse(enqueue.call_args.args[-1])
+        self.box.with_user(SUPERUSER_ID)._cc_execute("waha", "inbound", work.id)
+        self.assertFalse(work.exists())
+        self.assertFalse(self.panel.get_panel()["conversations"])
+        self.assertFalse(self.calls)
+
+    def test_automatic_tombstone_and_continuous_cutoff(self):
+        self.box.group_policy = "except"
+        self.assertFalse(self.process(self.update("removed")))
+        self.assertFalse(self.process(self.event("removed")))
+        self.assertFalse(self.panel.get_panel()["conversations"])
+        group = self.conn._group(GROUP)
+        group.since -= timedelta(minutes=2)
+        delayed = self.event("delayed")
+        delayed["payload"]["timestamp"] -= 30
+        self.box.group_policy = "all"
+        self.assertTrue(self.process(delayed))
+        self.assertFalse(self.calls)
+
+    def test_automatic_policy_requires_route_admin_and_verified_reply(self):
+        manager = new_test_user(
+            self.env, login="box_only", groups="contact_center.group_manager,contact_center.group_agent"
+        )
+        self.box.write({"user_ids": [(4, manager.id)]})
+        with self.assertRaises(AccessError):
+            self.box.with_user(manager).write({"group_policy": "all"})
+        self.box.with_user(self.manager).write({"group_policy": "except"})
+        self.process(self.event())
+        with self.assertRaises(UserError):
+            self.admin.set_group_mode(GROUP, "reply")
+        with self.assertRaises(UserError):
+            self.admin.set_group_mode(GROUP, "off", -1, "selected")
+        self.assertFalse(self.calls)
+        self.assertEqual(self.admin.group_options()["rows"][0]["configured"], "auto")
+        self.admin.set_group_mode(GROUP, "reply", 0, "except")
+        self.assertEqual(self.conn._group(GROUP).mode, "reply")
+        self.box.group_policy = "all"
+        with self.assertRaises(UserError):
+            self.admin.set_group_mode(GROUP, "off")
+
+    def test_group_directory_selects_without_importing(self):
+        panel = self.box.with_user(self.manager)
+        guests = self.env["mail.guest"].sudo()
+        count = guests.search_count([])
+        self.assertTrue(panel.get_panel()["boxes"][0]["can_manage_groups"])
+        self.assertFalse(self.calls)
+        page = panel.group_directory(self.box.id)
+        (row,) = page["rows"]
+        self.assertEqual((page["box_id"], page["policy"]), (self.box.id, "selected"))
+        self.assertTrue(page["can_reply"])
+        self.assertEqual((row["name"], row["configured"], row["mode"]), ("Field team", "auto", "off"))
+        self.assertFalse(row["channel_id"])
+        self.assertNotIn("Participants", row)
+        self.assertNotIn("jid", row)
+        self.assertNotIn("session", page)
+        self.assertFalse(self.conn._group(GROUP, configured=True))
+        self.assertEqual(guests.search_count([]), count)
+        args = self.box.id, row["key"], "receive", page["policy"], row["configured"]
+        # A group removed from this page since the lookup can no longer be selected.
+        listing = self.rows
+        self.rows = []
+        with self.assertRaises(UserError):
+            panel.set_group_access(*args)
+        self.assertFalse(self.conn._group(GROUP, configured=True))
+        self.rows = listing
+        self.assertEqual(panel.set_group_access(*args)["mode"], "receive")
+        self.assertFalse(panel.get_panel()["conversations"])
+        self.assertEqual(guests.search_count([]), count)
+        ch = self.process(self.event()).cc_channel_id
+        self.assertEqual(panel.group_directory(self.box.id)["rows"][0]["channel_id"], ch.id)
+
+    def test_group_menu_blocks_locally_and_rejects_stale_changes(self):
+        self.permit("reply")
+        panel = self.box.with_user(self.manager)
+        channel = self.process(self.event()).cc_channel_id.id
+        page = panel.group_directory(self.box.id, channel_id=channel)
+        (row,) = page["rows"]
+        self.assertEqual((row["channel_id"], row["configured"]), (channel, "reply"))
+        target = self.box.id, row["key"]
+        panel.set_group_access(*target, "receive", "selected", "reply", channel_id=channel)
+        with self.assertRaises(UserError):
+            panel.set_group_access(*target, "off", "selected", "reply", channel_id=channel)
+        self.assertTrue(self.process(self.event("still_allowed")))
+        self.box.group_policy = "except"
+        with self.assertRaises(UserError):
+            panel.set_group_access(*target, "off", "selected", "receive", channel_id=channel)
+        blocked = panel.set_group_access(*target, "off", "except", "receive", channel_id=channel)
+        self.assertEqual(blocked["mode"], "off")
+        self.assertFalse(self.process(self.event("blocked")))
+        self.assertEqual(len(self.panel.get_messages(channel)), 2)
+        info = panel.group_directory(self.box.id, channel_id=channel)
+        self.assertEqual(info["rows"][0]["configured"], "off")
+        self.assertFalse(self.calls)
+
+    def test_group_menu_checks_agent_and_membership_for_each_operation(self):
+        self.permit()
+        panel = self.box.with_user(self.manager)
+        channel = self.process(self.event()).cc_channel_id.id
+        page = panel.group_directory(self.box.id, channel_id=channel)
+        key = page["rows"][0]["key"]
+        self.assertFalse(self.panel.get_panel()["boxes"][0].get("can_manage_groups"))
+        self.box.user_ids = [(3, self.manager.id)]
+        for denied in (self.panel, panel):
+            with self.assertRaises(AccessError):
+                denied.group_directory(self.box.id)
+            with self.assertRaises(AccessError):
+                denied.group_directory(self.box.id, channel_id=channel)
+            with self.assertRaises(AccessError):
+                denied.set_group_access(self.box.id, key, "off", "selected", "receive", channel_id=channel)
+        self.assertFalse(self.calls)
+        self.assertTrue(self.process(self.event("unchanged")))
+
+    def test_group_menu_binds_inbox_channel_and_key(self):
+        self.permit()
+        panel = self.box.with_user(self.manager)
+        channel = self.process(self.event()).cc_channel_id.id
+        direct = self.box._receive("direct", "Name", "Text", "direct1").cc_channel_id.id
+        foreign = self.box.create({"name": "Private"})
+        key = panel.group_directory(self.box.id, channel_id=channel)["rows"][0]["key"]
+        with self.assertRaises(AccessError):
+            panel.group_directory(foreign.id, channel_id=channel)
+        for box_id, ref, ch in (
+            (foreign.id, key, channel),
+            (self.box.id, key, direct),
+            (self.box.id, key + "1", channel),
+        ):
+            with self.assertRaises(AccessError):
+                panel.set_group_access(box_id, ref, "off", "selected", "receive", channel_id=ch)
+        self.assertTrue(self.process(self.event("unchanged")))
+        self.assertFalse(self.calls)
+
+    def test_group_menu_verifies_automatic_and_blocked_group_by_identity(self):
+        self.box.group_policy = "except"
+        panel = self.box.with_user(self.manager)
+        channel = self.process(self.event()).cc_channel_id.id
+        key = panel.group_directory(self.box.id, channel_id=channel)["rows"][0]["key"]
+        self.assertFalse(self.calls)
+        details = dict(JID="12077702@g.us", Name="Field team")
+
+        def remote(path, body=None, **kw):
+            self.assertIsNone(body)
+            if path == "/api/test/groups/12077701%40g.us":
+                return details
+            return self.service(path, body, **kw)
+
+        with patch.object(Client, "request", side_effect=remote):
+            with self.assertRaises(UserError):
+                panel.set_group_access(self.box.id, key, "reply", "except", "auto", channel_id=channel)
+            details["JID"] = GROUP
+            args = self.box.id, key
+            reply = panel.set_group_access(*args, "reply", "except", "auto", channel_id=channel)
+            self.assertEqual(reply["mode"], "reply")
+            panel.set_group_access(*args, "off", "except", "reply", channel_id=channel)
+            restored = panel.set_group_access(*args, "receive", "except", "off", channel_id=channel)
+            self.assertEqual(restored["mode"], "receive")
+        self.assertEqual(self.calls, ["/api/sessions/test"] * 3)
+        self.assertEqual(self.process(self.event("restored")).cc_channel_id.id, channel)

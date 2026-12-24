@@ -1,9 +1,8 @@
 /** @odoo-module **/
 
-import { Component, onWillStart, useState } from "@odoo/owl";
+import { Component, onWillStart, useRef, useState } from "@odoo/owl";
 import { registry } from "@web/core/registry";
 import { useService } from "@web/core/utils/hooks";
-import { _t } from "@web/core/l10n/translation";
 
 const MODEL = "cc.waha.connection";
 const normalize = text => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -12,13 +11,9 @@ class Groups extends Component {
     setup() {
         this.orm = useService("orm");
         this.connId = this.props.action.params.connection_id;
-        this.modes = [
-            { id: "off", label: _t("Desativado") },
-            { id: "receive", label: _t("Só receber") },
-            { id: "reply", label: _t("Receber e responder") },
-        ];
+        this.dialog = useRef("editGroup");
         this.s = useState({ box: "", session: "", rows: [], offset: -1, more: false,
-            q: "", busy: false, error: false, pending: null });
+            q: "", busy: false, error: false });
         onWillStart(() => this.load(-1));
     }
 
@@ -30,32 +25,55 @@ class Groups extends Component {
     async load(offset) {
         const s = this.s;
         if (s.busy) return;
-        Object.assign(s, { pending: null, busy: true, error: false, offset, q: "", rows: [], more: false });
+        Object.assign(s, { can_admin: false, result: "", busy: true, error: false, offset, q: "", rows: [], more: false });
         try {
             const data = await this.orm.call(MODEL, "group_options", [[this.connId], offset]);
             Object.assign(s, data);
         } catch {
-            Object.assign(s, { box: "", session: "", error: true });
+            Object.assign(s, { box: "", session: "", group_policy: "", error: true });
         } finally {
             s.busy = false;
         }
     }
 
-    async apply(row) {
+    editGroup(row) {
+        if (!this.s.can_admin || this.s.busy) return;
+        const key = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+            n => n.toString(16).padStart(2, "0")).join("");
+        this.s.change = {
+            key, target: row?.jid || "", name: row?.name || "", action: row ? "subject" : "create",
+            text: "", phone: "", review: false,
+        };
+        this.dialog.el.showModal();
+    }
+
+    async saveGroup() {
         const s = this.s;
-        if (s.busy || !s.pending || s.pending.jid !== row.jid) return;
+        if (!s.can_admin || s.busy || !s.change) return;
+        const c = s.change;
+        if (!c.review) {
+            c.review = true;
+            return;
+        }
         s.busy = true;
         try {
-            const result = await this.orm.call(MODEL, "set_group_mode",
-                [[this.connId], row.jid, s.pending.mode, s.offset]);
-            Object.assign(row, result);
+            s.result = await this.orm.call(MODEL, "change_group",
+                [[this.connId], c.action, c.target, c.text.trim(), c.phone, c.key, true]);
         } catch {
-            Object.assign(s, { box: "", session: "", rows: [], more: false, error: true });
+            s.result = "unknown";
         } finally {
-            s.pending = null;
             s.busy = false;
+            s.change = null;
+            this.dialog.el.close();
         }
     }
+
+    cancelGroup() {
+        if (this.s.busy) return;
+        this.dialog.el.close();
+        this.s.change = null;
+    }
+
 }
 Groups.template = "contact_center_waha.Groups";
 registry.category("actions").add("contact_center_waha.groups", Groups);

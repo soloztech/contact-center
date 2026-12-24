@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<templates xml:space="preserve">
+    <t t-name="contact_center_ui.FileGallery" owl="1">
+        <t t-set="c" t-value="props.conversation"/>
+        <t t-set="f" t-value="s.filter"/>
+        <dialog class="cc_gallery" t-ref="gallery" aria-labelledby="cc_gallery_title" t-on-cancel.prevent="props.close">
+            <header class="cc_line">
+                <div class="cc_grow">
+                    <h2 id="cc_gallery_title">
+                        <t t-if="s.target">Mensagem original</t><t t-else="">Arquivos da conversa</t>
+                    </h2>
+                    <small class="cc_cut"><t t-esc="c.box.name"/> · <t t-esc="c.contact ? c.contact.name : c.name"/></small>
+                </div>
+                <button class="cc_close_files cc_outline" t-on-click="props.close">Fechar</button>
+            </header>
+            <div t-if="s.target" class="cc_line cc_filters">
+                <button class="cc_back_files cc_outline" t-on-click="() => this.context(0)">
+                    <i class="fa fa-arrow-left" aria-hidden="true"/> Voltar aos arquivos
+                </button>
+                <small>Até 10 mensagens antes e 10 depois</small>
+            </div>
+            <form t-else="" class="cc_line cc_filters" t-on-submit.prevent="() => this.filter()">
+                <label>Tipo
+                    <select name="kind" t-model="f.kind">
+                        <option value="">Todos</option>
+                        <option value="image">Imagens</option>
+                        <option value="audio">Áudios e voz</option>
+                        <option value="video">Vídeos</option>
+                        <option value="document">Documentos</option>
+                    </select>
+                </label>
+                <label>De <input name="start" type="date" t-model="f.start" t-att-max="f.end"/></label>
+                <label>Até <input name="end" type="date" t-model="f.end" t-att-min="f.start"/></label>
+                <button class="cc_apply_files cc_primary" t-att-disabled="s.busy">Filtrar</button>
+                <button type="button" class="cc_reset_files" t-on-click="() => this.filter(true)">Limpar</button>
+            </form>
+            <div class="cc_file_list" t-ref="list" tabindex="-1" t-att-class="{cc_file_context: s.target}"
+                 t-att-aria-busy="s.busy ? 'true' : 'false'">
+                <p t-if="s.busy" role="status">Carregando…</p>
+                <p t-elif="s.error" role="alert" t-esc="s.error"/>
+                <p t-elif="!s.items.length" role="status">Nenhum arquivo disponível neste período e tipo.</p>
+                <article t-foreach="s.items" t-as="m" t-key="m.id" tabindex="-1" t-att-data-message-id="m.id"
+                         t-att-class="{cc_file_row: !s.target, cc_original: m.id === s.target, cc_note: m.direction === 'note', cc_out: m.direction === 'out'}">
+                    <t t-set="file" t-value="!m.revoked and m.media and m.media.id"/>
+                    <div class="cc_line cc_byline">
+                        <strong t-if="m.author" t-esc="m.author"/>
+                        <small t-if="m.direction === 'note'">Nota interna</small>
+                        <small t-elif="m.direction === 'out'">Enviada</small>
+                        <small t-if="m.edited and !m.revoked">Editada</small>
+                        <time t-esc="m.stamp"/>
+                    </div>
+                    <em t-if="m.revoked">Mensagem apagada</em>
+                    <t t-else="">
+                        <div t-if="m.media" class="cc_line cc_file_name">
+                            <i t-attf-class="fa {{icons[m.media.kind] || 'fa-file-o'}}" aria-hidden="true"/>
+                            <bdi dir="auto" t-esc="m.media.name || mediaLabel(m.media)"/>
+                            <small t-if="file" t-esc="sizeLabel(m.media.size)"/>
+                            <small t-else="">Indisponível</small>
+                        </div>
+                        <p t-if="m.body" t-att-class="{cc_cut: !s.target}" t-esc="m.body"/>
+                        <div class="cc_line cc_file_controls" t-if="file and (!s.target or m.id === s.target)">
+                            <button class="cc_preview_file cc_outline" t-if="m.media.kind !== 'file'"
+                                    t-att-aria-expanded="s.preview === m.id ? 'true' : 'false'"
+                                    t-on-click="() => s.preview = s.preview === m.id ? 0 : m.id">
+                                <t t-if="s.preview === m.id">Ocultar prévia</t><t t-else="">Prévia</t>
+                            </button>
+                            <button class="cc_download_file" t-on-click="() => props.download(m)">
+                                <i class="fa fa-download" aria-hidden="true"/> Baixar
+                            </button>
+                            <button class="cc_show_original" t-if="!s.target" t-on-click="() => this.context(m.id)">
+                                Ir à mensagem <i class="fa fa-arrow-right" aria-hidden="true"/>
+                            </button>
+                        </div>
+                        <MediaCard t-if="file and s.preview === m.id" t-key="m.id + ':' + file" messageId="m.id" media="m.media"/>
+                    </t>
+                </article>
+            </div>
+            <footer class="cc_line cc_spaced" t-if="!s.target and (s.more or s.cursors.length > 1)">
+                <button class="cc_files_prev cc_outline" t-att-disabled="s.busy or s.cursors.length === 1"
+                        t-on-click="() => this.page(false)">Mais recentes</button>
+                <small role="status">Página <t t-esc="s.cursors.length"/></small>
+                <button class="cc_files_next cc_outline" t-att-disabled="s.busy or !s.more"
+                        t-on-click="() => this.page(true)">Mais antigos</button>
+            </footer>
+        </dialog>
+    </t>
+</templates>

@@ -49,6 +49,7 @@ class Preference(models.Model):
     channel_id = fields.Many2one(CHANNEL, required=True, ondelete="cascade")
     read_through = fields.Integer()
     archived = fields.Boolean()
+    pinned = fields.Boolean()
     _sql_constraints = [("cc_pref_unique", "unique(user_id,channel_id)", "State already exists.")]
 
 
@@ -73,7 +74,7 @@ class Channel(models.Model):
     # Internal routing does not depend on the commercial contact. The panel
     # exposes only partners visible in the requesting user's current company.
     cc_partner_id = fields.Many2one(
-        "res.partner", copy=False, ondelete="set null", groups="base.group_system"
+        "res.partner", copy=False, ondelete="set null", groups="base.group_system", index="btree_not_null"
     )
     cc_guest_id = fields.Many2one("mail.guest", copy=False, ondelete="restrict")
     cc_episode_id = fields.Many2one("cc.episode", copy=False, ondelete="set null")
@@ -132,7 +133,7 @@ class Channel(models.Model):
         )
         return users.filtered(lambda user: user.partner_id in participants)
 
-    def _cc_join(self, uid):
+    def _cc_join(self, uid, action="join"):
         agent = self.env["res.users"].sudo().browse(uid)
         ch = self.sudo()
         members = ch.channel_member_ids.filtered(lambda m: m.partner_id == agent.partner_id)
@@ -142,6 +143,11 @@ class Channel(models.Model):
                 .sudo()
                 .create({"channel_id": ch.id, "partner_id": agent.partner_id.id})
             )
+        if members.cc_active_episode_id != ch.cc_episode_id or action == "transfer":
+            if action in ("invite", "transfer"):
+                ch._cc_move(action, self.env.uid, uid)
+            else:
+                ch._cc_move(action, uid)
         members.write({"cc_active_episode_id": ch.cc_episode_id.id})
         ch.cc_episode_id.preferred_id = False
 
@@ -311,6 +317,12 @@ class Message(models.Model):
         self.env.cr.execute(
             "CREATE INDEX IF NOT EXISTS cc_history_page "
             "ON mail_message(cc_channel_id,date DESC,id DESC) WHERE cc_channel_id IS NOT NULL"
+        )
+        # Sparse file pages must not walk the text history, even for an empty filter.
+        self.env.cr.execute(
+            "CREATE INDEX IF NOT EXISTS cc_files_page "
+            "ON mail_message(cc_channel_id,date DESC,id DESC) "
+            "WHERE cc_channel_id IS NOT NULL AND cc_media_state='ready'"
         )
         # Ordinary Odoo chatter must not inflate our deduplication index.
         self.env.cr.execute(

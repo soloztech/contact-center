@@ -1,0 +1,42 @@
+/** @odoo-module **/
+
+import { attachFile, checkAttachment, uploadFiles } from "@contact_center_ui/media";
+
+QUnit.module("Contact Center media", () => {
+    QUnit.test("exact per-file bounds before upload", assert => {
+        const draft = { body: "" };
+        const limit = 37 * 1024 * 1024;
+        assert.notOk(checkAttachment(draft, { size: limit }));
+        assert.ok(checkAttachment(draft, { size: limit + 1 }));
+        assert.ok(checkAttachment(draft, { size: 0 }));
+        assert.ok(checkAttachment(draft, { size: 512001, name: "sticker.webp" }));
+    });
+
+    QUnit.test("recover partial selection without resending the first attachment", async assert => {
+        const [file, second, third] = ["a", "b", "c"].map(name => new File(["x"], name));
+        const draft = { file, more: [second, third], body: "caption", replyTo: 9,
+            attempt: { file, text: "caption", reply_to: 9, key: "1", destination: "peer" } };
+        const seen = [];
+        let key = 1;
+        const send = async (id, data) => {
+            seen.push([id, data.file.name, data.key, data.text, data.reply_to, data.destination]);
+            if (seen.length === 2) throw new Error("lost");
+        };
+        const run = () => uploadFiles(11, draft, () => String(++key), send);
+        await assert.rejects(run(), /lost/);
+        assert.strictEqual(draft.file, second);
+        assert.strictEqual(draft.body, "");
+        assert.notOk(draft.replyTo);
+        await run();
+        assert.deepEqual(seen, [
+            [11, "a", "1", "caption", 9, "peer"],
+            [11, "b", "2", "", false, "peer"],
+            [11, "b", "2", "", false, "peer"],
+            [11, "c", "3", "", false, "peer"],
+        ]);
+        draft.more = [third];
+        attachFile(draft, file);
+        assert.deepEqual(draft.more, []);
+        assert.notOk(draft.attempt);
+    });
+});

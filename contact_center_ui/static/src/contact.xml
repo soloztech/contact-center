@@ -29,6 +29,8 @@
                         </t>
                         <strong t-else="">Visitante · sem vínculo</strong>
                     </div>
+                    <CommercialDocuments t-if="d.current and d.documents and !s.anchor and !s.removing and !s.busy"
+                        channelId="props.channelId" partnerId="d.current.id" documents="d.documents"/>
                     <p t-if="!editable" class="my-3">
                         <t t-if="!d.locked">Entre no atendimento aberto para gerenciar o contato.</t>
                         <t t-else="">Confira o cadastro, a empresa e o acesso antes de alterar o vínculo.</t>

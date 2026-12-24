@@ -2,15 +2,21 @@
 import hmac
 import json
 import os
+from contextlib import contextmanager
 from datetime import timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import patch
+
+from psycopg2.errors import SerializationFailure
 
 from odoo import fields
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase, new_test_user
 
+from .. import delivery
 from ..gows import history_text
+from ..transport import Client
 
 
 @tagged("post_install", "-at_install")
@@ -98,6 +104,25 @@ class WahaCase(TransactionCase):
         ch = msg.cc_channel_id
         agent.perform(ch.id, "join")
         return agent, ch, {"key": "a" * 32, "text": "Teste & 1 < 2\nlinha 2", "reply_to": msg.id}
+
+    def review_admin(self):
+        admin = new_test_user(
+            self.env, login="cc_review_admin", groups="contact_center.group_agent,base.group_system"
+        )
+        self.box.write({"user_ids": [(4, admin.id)]})
+        return admin
+
+    def review_rows(self, admin, *messages):
+        # The browser opens this list in a separate RPC after the event has committed.
+        # Mail 18's custom _search flushes its access columns only.
+        self.env["mail.message"].flush_model(
+            ["cc_channel_id", "cc_revoked", "cc_direction", "cc_sender_id", "cc_state", "cc_media_state"]
+        )
+        action = self.env.ref("contact_center_waha.action_tech_pending").with_user(admin).run()
+        domain = action["domain"] + [("id", "in", [msg.id for msg in messages])]
+        return self.env["mail.message"].with_user(admin).with_context(**action["context"]).search_read(
+            domain, ["cc_review_box_id", "cc_review_minutes", "cc_review_hint", "cc_state", "cc_media_state"]
+        )
 
     def _reserve(self, msg, ref="R"):
         with patch.dict(
@@ -257,6 +282,52 @@ class TestWaha(WahaCase):
                 self.route._ingest(raw, headers)
         self.assertEqual(self.process(self.event()).cc_channel_id.cc_box_id, self.box)
 
+    def test_same_session_and_message_in_two_companies(self):
+        other = self.env["res.company"].sudo().create({"name": "Second company"})
+        for user in (self.tech, self.agent):
+            user.sudo().write({"company_ids": [(4, other.id)]})
+        tech = self.env["cc.waha.connection"].with_user(self.tech)
+        ctx = tech.with_context(allowed_company_ids=[other.id])
+        server = ctx.env["cc.waha.server"].create({"name": "Other", "url": "https://b.invalid"})
+        box = ctx.env["cc.inbox"].sudo().create({"name": "Other", "user_ids": [(4, self.agent.id)]})
+        self.assertEqual(ctx._default_server(), server.id)
+        self.assertEqual(tech.with_company(self.box.company_id)._default_server(), self.server.id)
+        second = ctx.create({
+            "box_id": box.id, "owner": "990000000003@c.us",
+            "session": self.route.session, "enabled": True,
+        }).sudo()
+        self.assertEqual(second.server_id, server)
+        self.assertFalse(ctx.search([("id", "=", self.route.id)]))
+        signed = dict(self.event(), me={"id": second.owner})
+        raw = json.dumps(signed).encode()
+        headers = {
+            "X-Webhook-Hmac-Algorithm": "sha512",
+            "X-Webhook-Hmac": hmac.digest(b"other-secret", raw, "sha512").hex(),
+        }
+        with patch.dict(os.environ, {
+            second.secret_ref: "other-secret", second.api_ref: "b", second.origin_ref: server.url,
+            self.route.api_ref: "a", self.route.origin_ref: self.server.url,
+        }):
+            self.assertEqual(self.route._client().api_key, "a")
+            self.assertEqual(second._client().api_key, "b")
+            with self.assertRaises(PermissionError):
+                self.process(signed, second)
+            with self.assertRaises(PermissionError):
+                self.route._ingest(raw, headers)
+            first = self.process(self.event())
+            duplicate = second._ingest(raw, headers)
+            self.assertEqual(second._ingest(raw, headers), duplicate)
+            self.assertEqual(self.process(self.event()), first)
+        self.assertEqual(first.cc_channel_id.cc_box_id, self.box)
+        self.assertEqual(duplicate.cc_channel_id.cc_box_id, box)
+        for own, hidden in ((first, duplicate), (duplicate, first)):
+            company = own.cc_channel_id.cc_box_id.company_id
+            panel = box.with_user(self.agent).with_context(allowed_company_ids=[company.id])
+            self.assertTrue(panel.get_messages(own.cc_channel_id.id))
+            with self.assertRaises(AccessError):
+                panel.get_messages(hidden.cc_channel_id.id)
+
+
     def test_lid_first(self):
         initial = self.process(self.event(peer="0011@lid", alt=None))
         for _ in range(10):
@@ -300,6 +371,65 @@ class TestWaha(WahaCase):
         self.assertFalse(
             self.env["cc.waha.delta"].sudo().search_count([("connection_id", "=", self.route.id)])
         )
+
+    def test_dispatch_retries_only_local_serialization_conflicts(self):
+        self.route.allow_send = True
+        ch = self.process(self.event()).cc_channel_id
+        for key, conflicts, expected, attempts, posts in (
+            ("a", (2, 4), "sent", 5, 1),          # Reservation and final result both roll back.
+            ("b", (2, 3, 4), "pending", 4, 0),    # No durable reservation.
+            ("c", (3, 4, 5), "uncertain", 5, 1),  # Durable ID, but the outcome could not commit.
+        ):
+            msg = self._intent(ch, key)
+            ref = "SEND" + key
+            calls = []
+
+            @contextmanager
+            def cursor():
+                # Simulate a transaction failing on exit, including rollback of its writes.
+                with self.env.cr.savepoint():
+                    calls.append(len(calls) + 1)
+                    yield self.env.cr
+                    if calls[-1] in conflicts:
+                        raise SerializationFailure()
+
+            reply = {"id": "true_990000000002@c.us_" + ref, "ack": 1}
+            with patch.dict(os.environ, {self.route.api_ref: "fake", self.route.origin_ref: self.server.url}), \
+                    patch.object(Client, "verify") as verify, \
+                    patch.object(Client, "new_id", return_value=ref) as new_id, \
+                    patch.object(Client, "request", return_value=reply) as http, \
+                    patch.object(delivery._logger, "error") as error:
+                delivery._dispatch(SimpleNamespace(cursor=cursor), msg.id, False)
+                self.assertEqual(len(calls), attempts)
+                self.assertEqual(msg.cc_state, expected)
+                self.assertEqual(msg.cc_external_id, ref if posts else False)
+                verify.assert_called_once()
+                new_id.assert_called_once()
+                self.assertEqual(http.call_count, posts)
+                if posts:
+                    self.assertEqual(http.call_args.args[0], "/api/sendText")
+                    self.assertEqual(http.call_args.args[1]["id"], ref)
+                self.assertEqual(error.call_count, int(expected != "sent"))
+
+    def test_review_pending_uncertain_and_reconciled(self):
+        self.route.allow_send = True
+        ch = self.process(self.event()).cc_channel_id
+        msg = self._intent(ch)
+        admin = self.review_admin()
+        with self.assertRaises(AccessError):
+            msg.with_user(self.agent).read(["cc_review_hint"])
+        with patch.object(type(msg), "_after_commit") as callback:
+            row, = self.review_rows(admin, msg)
+            self.assertEqual(row["cc_state"], "pending")
+            self.assertEqual(row["cc_review_box_id"][0], self.box.id)
+            self.assertTrue(row["cc_review_hint"])
+            self._reserve(msg, "X_1")
+            row, = self.review_rows(admin, msg)
+            self.assertEqual(row["cc_state"], "uncertain")
+            self.assertIn("Conciliar", row["cc_review_hint"])
+            self.process(self.ack())
+            self.assertFalse(self.review_rows(admin, msg))
+            callback.assert_not_called()
 
     def test_check_after_failure_is_also_local(self):
         self.route.allow_send = True
@@ -1121,3 +1251,140 @@ class TestWaha(WahaCase):
         self.assertEqual(len(notes), 1)
         self.assertIn("1", notes[0])
         self.assertNotIn("Never show", notes[0])
+
+    def test_repeated_settled_receipts_do_not_write_the_channel(self):
+        msg = self.process(self.event("X_1", out=True))
+        other = self.process(self.event("X_1", peer="999007@c.us", alt=None, out=True))
+        ch = msg.cc_channel_id
+        original = (ch.cc_due, ch.cc_latest_id, ch.cc_episode_id)
+        with patch.object(type(ch), "_cc_lock", side_effect=AssertionError("channel write")):
+            for ack in (2, 2, 3, 1, 3):
+                self.assertEqual(self.process(self.ack(ack=ack)), msg)
+        self.assertEqual(msg.cc_state, "read")
+        self.assertEqual(other.cc_state, "accepted")
+        self.assertEqual((ch.cc_due, ch.cc_latest_id, ch.cc_episode_id), original)
+        self.route._update_message(msg, True, False, False, False)
+        self.process(self.ack(ack=4))
+        self.assertTrue(msg.cc_revoked)
+        self.assertEqual(msg.cc_state, "read")
+
+    def test_reserved_id_with_early_revocation_still_reconciles(self):
+        panel, ch, payload = self.prepare_send()
+        self.route.allow_send = True
+        panel.perform(ch.id, "send", payload)
+        msg = ch.cc_latest_id
+        event = self.event("operation", out=True)
+        event.update(
+            event="message.revoked", payload={"after": event["payload"], "revokedMessageId": "X_1"}
+        )
+        self.assertFalse(self.process(event))
+        self._reserve(msg, "X_1")
+        msg._cc_progress("accepted")
+        self.process(self.ack())
+        self.assertTrue(msg.cc_revoked)
+        self.assertFalse(self.env["cc.waha.delta"].sudo().search([("ref", "=", "X_1")]))
+
+    def test_settled_receipt_metadata_without_second_read(self):
+        msg = self.process(self.event("X_1", out=True))
+        channel_id = msg.cc_channel_id.id
+        msg.cc_media_expired = True
+        for ack in (2, 2):
+            self.env.invalidate_all()
+            receipt = self.process(self.ack(ack=ack))
+            before = self.env.cr.sql_log_count
+            self.assertEqual(receipt.cc_channel_id.id, channel_id)
+            self.assertEqual(receipt.cc_state, "delivered")
+            self.assertFalse(receipt.cc_expired)
+            self.assertTrue(receipt.cc_media_expired)
+            self.assertEqual(self.env.cr.sql_log_count, before)
+            self.assertFalse(self.env.cache.contains(receipt, receipt._fields["body"]))
+
+    def test_settled_receipt_narrow_hint_only_on_progress(self):
+        msg = self.process(self.event("X_1", out=True))
+        with patch.object(type(self.env["bus.bus"]), "_sendone") as notify:
+            self.process(self.ack(ack=2))
+            notify.assert_called_once_with(self.agent.partner_id, "cc.receipt", {})
+            notify.reset_mock()
+            self.process(self.ack(ack=2))
+            self.process(self.ack(ack=1))
+            notify.assert_not_called()
+            self.assertEqual(msg.cc_state, "delivered")
+            msg.cc_state = "uncertain"
+            self.process(self.ack())
+            notify.assert_called_once_with(self.agent.partner_id, "cc.refresh", {})
+
+    def test_receipt_snapshot_visibility_and_fallback(self):
+        panel = self.box.with_user(self.agent)
+        msg = self.process(self.event("X_1", out=True))
+        ch = msg.cc_channel_id
+        other = self.process(self.event("X_1", peer="999007@c.us", alt=None, out=True))
+        self.process(self.ack(ack=2))
+        self.assertEqual(panel.get_receipt_states(ch.id, [msg.id]), [[msg.id, "delivered"]])
+        self.assertFalse(panel.get_receipt_states(ch.id, [msg.id, other.id]))
+        self.assertFalse(panel.get_receipt_states(ch.id, self.process(self.event("in")).ids))
+        for ids in ([], [True], [-1], ["1"], [msg.id] * 501, "bad"):
+            with self.assertRaises(ValidationError):
+                panel.get_receipt_states(ch.id, ids)
+        self.route._update_message(msg, True, False, False, False)
+        self.assertFalse(panel.get_receipt_states(ch.id, msg.ids))
+        self.box.write({"user_ids": [(3, self.agent.id)]})
+        with self.assertRaises(AccessError):
+            panel.get_receipt_states(other.cc_channel_id.id, other.ids)
+
+    def test_receipt_lookup_scoped_to_route_and_direction(self):
+        sent = self.process(self.event("X_1", out=True))
+        received = self.process(self.event("X_1"))
+        other = self.env["cc.inbox"].sudo().create({"name": "Other"})
+        conn = self.route.copy(
+            {"box_id": other.id, "session": "mirror", "owner": self.owner, "enabled": True}
+        )
+        with patch.dict(os.environ, {conn.secret_ref: "fixture-only"}):
+            event = self.event("X_1", out=True)
+            event["session"] = conn.session
+            mirror = self.process(event, conn)
+            self.process(self.ack())
+            self.assertEqual(sent.cc_state, "read")
+            self.assertEqual(received.cc_state, "received")
+            self.assertEqual(mirror.cc_state, "accepted")
+
+    def test_late_receipt_sees_unflushed_early_delta(self):
+        msg = self.process(self.event("X_1", out=True))
+        pending = (
+            self.env["cc.waha.delta"]
+            .sudo()
+            .create(
+                dict(
+                    connection_id=self.route.id,
+                    ref="X_1",
+                    direction="out",
+                    peer="whatsapp:pn:990000000001:pn:990000000002",
+                    revoked=True,
+                )
+            )
+        )
+        self.process(self.ack())
+        self.assertTrue(msg.cc_revoked)
+        self.assertFalse(pending.exists())
+
+    def test_receipt_snapshot_only_in_the_current_company(self):
+        msg = self.process(self.event("X_1", out=True))
+        other = self.env["res.company"].sudo().create({"name": "Other enterprise"})
+        self.agent.sudo().write({"company_ids": [(4, other.id)]})
+        panel = self.box.with_user(self.agent).with_context(
+            allowed_company_ids=[other.id, self.box.company_id.id]
+        )
+        with self.assertRaises(AccessError):
+            panel.get_receipt_states(msg.cc_channel_id.id, msg.ids)
+
+    def test_receipt_snapshot_requires_all_targets_still_settled(self):
+        panel = self.box.with_user(self.agent)
+        first = self.process(self.event("X_1", out=True))
+        second = self.process(self.event("X_2", out=True))
+        cid = first.cc_channel_id.id
+        self.assertEqual(
+            panel.get_receipt_states(cid, [second.id, first.id]),
+            [[first.id, "accepted"], [second.id, "accepted"]],
+        )
+        for state in ("uncertain", "pending", "failed", "unknown"):
+            second.cc_state = state
+            self.assertFalse(panel.get_receipt_states(cid, [first.id, second.id]))

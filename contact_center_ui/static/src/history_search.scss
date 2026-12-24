@@ -1,0 +1,11 @@
+.o_cc_inbox {
+    .cc_open_history { min-width: 36px; min-height: 36px; }
+    .cc_history {
+        .cc_filters input { font-size: 16px; }
+        .cc_file_list article p { white-space: pre-wrap; overflow-wrap: anywhere; }
+        .cc_history_context { margin-top: 8px; color: #00685b; }
+        .cc_toggle_favorite { min-width: 36px; min-height: 36px; font-size: 16px; }
+        .cc_toggle_favorite[aria-pressed="true"] { color: #905d00; }
+        mark { background: #ffe07d; color: #132e3b; padding: 0; }
+    }
+}

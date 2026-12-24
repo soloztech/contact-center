@@ -1,0 +1,13 @@
+.o_cc_inbox .cc_communication {
+    &[open] {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 10px;
+        max-height: 88vh;
+        overflow: auto;
+    }
+
+    .cc_line + .cc_line { margin-top: 0; }
+    .cc_grow small { display: block; }
+    p[role="status"] { color: #00685b; }
+}

@@ -5,7 +5,8 @@ import logging
 import re
 
 from markupsafe import escape
-from odoo import _, fields, models
+from odoo import _, api, fields, models
+from odoo.exceptions import ValidationError
 
 from .gows import peer_prefix
 
@@ -80,7 +81,13 @@ class Event(models.Model):
         # prove a pair without ever having created a guest or a channel.
         self.env.cr.execute("UPDATE cc_waha_connection SET enabled=enabled WHERE id=%s", [self.id])
         paired = self._updates(keys, paired=True)
-        return set(paired.mapped("peer")) | set(paired.mapped("alternate"))
+        reactions = self._reactions(keys, [("alternate", "!=", False)])
+        return (
+            set(paired.mapped("peer"))
+            | set(paired.mapped("alternate"))
+            | set(reactions.mapped("peer"))
+            | set(reactions.mapped("alternate"))
+        )
 
     def _possible_echo(self, ref, keys):
         # Neither the native ID alone nor the text proves the recipient.
@@ -103,6 +110,62 @@ class Event(models.Model):
                 return True
         return False
 
+    def _settled_receipt(self, remote, ref, state):
+        """An ACK for an already accepted output cannot change the queue.
+
+        The signed event proves one address, never a new alias. A progression
+        only touches this message; concurrent revocation or updates of that
+        row still use Odoo's transaction retry. Early/uncertain receipts and
+        failures use the regular resolver and its channel lock.
+        """
+        if not self.env.su or state not in PROGRESS[1:]:
+            return False
+        # Signed webhook only. Scope by the exact account-prefixed alias and
+        # inbox, never by native ID alone. Flush before consulting SQL, even
+        # for a tombstone newly recorded under a different address.
+        messages = self.env["mail.message"]
+        self.env["cc.alias"].flush_model(["box_id", "key", "channel_id"])
+        messages.flush_model(
+            [
+                "cc_channel_id", "cc_direction", "cc_external_id", "cc_state", "cc_revoked",
+                "cc_expired", "cc_media_expired",
+            ]
+        )
+        self.env["cc.waha.delta"].flush_model(["connection_id", "ref", "direction"])
+        self.env.cr.execute(
+            """
+            SELECT m.id, m.cc_state, m.cc_revoked, m.cc_channel_id, m.cc_expired, m.cc_media_expired
+              FROM cc_alias a
+              JOIN mail_message m ON m.cc_channel_id = a.channel_id
+             WHERE a.box_id = %s AND a.key = %s
+               AND m.cc_direction = 'out' AND m.cc_external_id = %s
+               AND NOT EXISTS (
+                  SELECT 1 FROM cc_waha_delta
+                   WHERE connection_id = %s AND ref = %s AND direction = 'out'
+               )
+            """,
+            [self.box_id.id, remote, ref, self.id, ref],
+        )
+        row = self.env.cr.fetchone()
+        if not row or row[1] not in PROGRESS[1:]:
+            return False
+        mid, previous, revoked, channel, expired, media_expired = row
+        msg = messages.browse(mid)
+        # Reuse the scoped read for receipt metadata without fetching the body
+        # or overwriting values already in this transaction's ORM cache.
+        for name, value in (
+            ("cc_state", previous),
+            ("cc_channel_id", channel),
+            ("cc_expired", bool(expired)),
+            ("cc_media_expired", bool(media_expired)),
+        ):
+            self.env.cache.insert_missing(msg, msg._fields[name], (value,))
+        new = advance(previous, state)
+        if not revoked and new != previous:
+            msg.cc_state = new
+            self.box_id._notify_agents(receipt=True)
+        return msg
+
     def _apply_event(self, values, *, origin="live"):
         action = values.pop("action")
         state = values.pop("state", False)
@@ -111,16 +174,24 @@ class Event(models.Model):
         group_jid = values.pop("group_jid", None)
         speakers = values.pop("speakers", [])
         media = values.pop("media", None)
-        group = self._group(group_jid) if group_jid else None
+        if action == "message.ack" and not group_jid and direction == "out":
+            settled = self._settled_receipt(values["remote"], ref, state)
+            if settled:
+                return settled
+        group = self._admit_group(group_jid, values["occurred_at"]) if group_jid else None
         if group_jid:
-            if not group or group.mode == "off" or values["occurred_at"] < group.since:
+            if not group:
                 return False
-            # Serialize admission with revocation, before binding any author.
-            self.env.cr.execute("SELECT id FROM cc_waha_group WHERE id=%s FOR SHARE", [group.id])
+            if action == "message.ack.group":
+                return self._group_receipt(group, values)
             values["group"] = True
         ch, keys, learned = self.box_id._resolve(
             {values["remote"], *values.get("aliases", [])}, self._unbound
         )
+        if action in ("poll.vote", "poll.vote.failed", "event.response", "event.response.failed"):
+            return self._receive_vote(values, group, ch, speakers)
+        if action == "message.reaction":
+            return self._receive_reaction(values, group, ch, keys, learned, speakers)
         channel_keys = keys
         guest = False
         if group and speakers:
@@ -347,6 +418,12 @@ class Event(models.Model):
             _logger.info("Ambiguous edit order; retained local message %s", msg.id)
         if change:
             msg.write(change)
+            self.env["cc.waha.action"]._confirm(
+                msg,
+                "delete" if revoked else "edit",
+                "" if revoked else replacement,
+                fields.Datetime.now() if revoked else edited,
+            )
             if revoked:
                 # A local reply not yet reserved can no longer quote this message.
                 # Never cancel an attempt that may already have reached the provider.
@@ -369,6 +446,18 @@ class Receipt(models.Model):
     _inherit = "mail.message"
 
     cc_quote_author = fields.Char(copy=False, groups="base.group_system")
+
+    def _cc_expire_content(self, media_only=False):
+        result = super()._cc_expire_content(media_only=media_only)
+        expired = self.filtered("cc_media_expired" if media_only else "cc_expired")
+        if expired:
+            self.env["cc.waha.work"].search([
+                ("operation", "=", "capture_retry"), ("target_id", "in", expired.ids),
+            ]).unlink()
+            if not media_only:
+                expired.write({"cc_interactive": False, "cc_quote_author": False})
+                self.env["cc.waha.reaction"]._expire_targets(expired)
+        return result
 
     def _cc_progress(self, state):
         self.ensure_one()
@@ -406,6 +495,37 @@ class Receipt(models.Model):
 
 class Inbox(models.Model):
     _inherit = "cc.inbox"
+
+    @api.model
+    def get_receipt_states(self, channel_id, message_ids):
+        """Return status only, or ask the panel to reload its authorized history."""
+        if (
+            type(channel_id) is not int
+            or not 0 < channel_id <= 2147483647
+            or not isinstance(message_ids, list)
+            or not 1 <= len(message_ids) <= 500
+            or any(type(mid) is not int or not 0 < mid <= 2147483647 for mid in message_ids)
+        ):
+            raise ValidationError(_("Identificadores de mensagem inválidos."))
+        ch = self._checked(channel_id)
+        if ch.cc_is_group:
+            return False
+        messages = self.env["mail.message"].with_context(prefetch_fields=False)
+        messages.flush_model(["cc_channel_id", "cc_direction", "cc_revoked", "cc_state"])
+        rows = messages.search_read(
+            [
+                ("cc_channel_id", "=", ch.id),
+                ("id", "in", message_ids),
+                ("cc_direction", "=", "out"),
+                ("cc_revoked", "=", False),
+                ("cc_state", "in", PROGRESS[1:]),
+            ],
+            ["cc_state"],
+            order="id",
+        )
+        if len(rows) != len(message_ids):
+            return False
+        return [[r["id"], r["cc_state"]] for r in rows]
 
     def _retention_exceptions(self):
         lines = super()._retention_exceptions()

@@ -1,0 +1,47 @@
+<odoo>
+    <record id="view_processing" model="ir.ui.view">
+        <field name="name">cc.processing.form</field>
+        <field name="model">cc.processing</field>
+        <field name="arch" type="xml">
+            <form string="Processamento">
+                <p>O perfil vale para novas operações de todas as empresas e caixas do provedor.</p>
+                <group>
+                    <field name="provider"/>
+                    <field name="profile" widget="radio"/>
+                    <field name="preset" attrs="{'invisible': [('profile', '!=', 'custom')]}"/>
+                </group>
+                <group string="Usar fila para os itens marcados" attrs="{'invisible': [('provider', '=', False)]}">
+                        <field name="show_inbound" invisible="1"/>
+                        <field name="inbound" attrs="{'invisible': [('show_inbound', '=', False)], 'readonly': [('profile', '!=', 'custom')]}"/>
+                        <field name="show_outbound" invisible="1"/>
+                        <field name="outbound" attrs="{'invisible': [('show_outbound', '=', False)], 'readonly': [('profile', '!=', 'custom')]}"/>
+                        <field name="show_media" invisible="1"/>
+                        <field name="media" attrs="{'invisible': [('show_media', '=', False)], 'readonly': [('profile', '!=', 'custom')]}"/>
+                        <field name="show_contacts" invisible="1"/>
+                        <field name="contacts" attrs="{'invisible': [('show_contacts', '=', False)], 'readonly': [('profile', '!=', 'custom')]}"/>
+                        <field name="show_groups" invisible="1"/>
+                        <field name="groups" attrs="{'invisible': [('show_groups', '=', False)], 'readonly': [('profile', '!=', 'custom')]}"/>
+                        <field name="show_avatars" invisible="1"/>
+                        <field name="avatars" attrs="{'invisible': [('show_avatars', '=', False)], 'readonly': [('profile', '!=', 'custom')]}"/>
+                        <field name="show_health" invisible="1"/>
+                        <field name="health" attrs="{'invisible': [('show_health', '=', False)], 'readonly': [('profile', '!=', 'custom')]}"/>
+                        <field name="show_automations" invisible="1"/>
+                        <field name="automations" attrs="{'invisible': [('show_automations', '=', False)], 'readonly': [('profile', '!=', 'custom')]}"/>
+                </group>
+                <footer>
+                    <button name="action_save" type="object" string="Salvar" class="btn-primary"/>
+                    <button name="action_restore" type="object" string="Restaurar padrão" attrs="{'invisible': [('profile', '!=', 'custom')]}"/>
+                    <button string="Cancelar" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="action_processing" model="ir.actions.act_window">
+        <field name="name">Processamento</field>
+        <field name="res_model">cc.processing</field>
+        <field name="view_mode">form</field>
+        <field name="target">new</field>
+    </record>
+    <menuitem id="menu_processing" parent="contact_center.admin_root" sequence="60"
+              action="action_processing" groups="base.group_system"/>
+</odoo>

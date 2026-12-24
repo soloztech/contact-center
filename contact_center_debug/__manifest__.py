@@ -1,7 +1,7 @@
 {
     "name": "Contact Center - Webhook Debug",
     "summary": "Diagnóstico opcional de webhooks WAHA para desenvolvimento",
-    "version": "16.0.0.8.1",
+    "version": "16.0.0.27.0",
     "development_status": "Alpha",
     "license": "AGPL-3",
     "author": "Contact Center Contributors",

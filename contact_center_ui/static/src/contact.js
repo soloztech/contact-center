@@ -5,6 +5,7 @@ import { Dialog } from "@web/core/dialog/dialog";
 import { _t } from "@web/core/l10n/translation";
 import { useOwnedDialogs, useService } from "@web/core/utils/hooks";
 import { FormViewDialog } from "@web/views/view_dialogs/form_view_dialog";
+import { CommercialDocuments } from "./documents";
 
 export class ContactButton extends Component {
     setup() {
@@ -18,7 +19,7 @@ export class ContactButton extends Component {
 ContactButton.template = "contact_center_ui.ContactButton";
 ContactButton.props = { channelId: Number, canManage: Boolean, busy: Boolean, onChanged: Function };
 
-class ContactDialog extends Component {
+export class ContactDialog extends Component {
     setup() {
         this.title = _t("Gerenciar contato");
         this.orm = useService("orm");
@@ -154,5 +155,5 @@ class ContactDialog extends Component {
     }
 }
 ContactDialog.template = "contact_center_ui.ContactDialog";
-ContactDialog.components = { Dialog };
+ContactDialog.components = { Dialog, CommercialDocuments };
 ContactDialog.props = { ...ContactButton.props, close: Function };

@@ -1,0 +1,42 @@
+.o_cc_inbox {
+    .cc_link_preview {
+        background: #edf6f3;
+        border-inline-start: 3px solid #146b54;
+        border-radius: 6px;
+        padding: 5px 9px;
+        color: #155d4c;
+        overflow-wrap: anywhere;
+    }
+    .cc_download { color: inherit; padding: 6px; overflow-wrap: anywhere; }
+    .cc_download .cc_meta { display: block; }
+    .cc_more_content { flex-shrink: 0; font-size: 18px; }
+    .cc_interactive {
+        max-height: 90vh;
+        overflow: auto;
+        fieldset { display: grid; gap: 12px; min-width: 0; }
+        label.cc_multiselect {
+            display: flex;
+            align-items: center;
+            input { width: auto; }
+        }
+    }
+    .cc_poll {
+        display: grid;
+        gap: 6px;
+        margin: 8px 0;
+        button[aria-pressed] {
+            display: flex;
+            gap: 12px;
+            justify-content: space-between;
+            text-align: left;
+            border: 1px solid currentColor;
+            white-space: normal;
+            overflow-wrap: anywhere;
+            &:disabled { opacity: 1; }
+        }
+        button[aria-pressed=true] {
+            background: #146b54;
+            color: white;
+        }
+    }
+}

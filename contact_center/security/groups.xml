@@ -7,6 +7,9 @@
         <field name="name">Contact Center / Configuration</field>
         <field name="implied_ids" eval="[(4, ref('base.group_user'))]"/>
     </record>
+    <record id="group_manage_groups" model="res.groups">
+        <field name="name">Contact Center / Gerenciar grupos</field>
+    </record>
     <record id="rule_box" model="ir.rule">
         <field name="name">Contact Center | box</field>
         <field name="model_id" ref="model_cc_inbox"/>
@@ -56,5 +59,14 @@
         <field name="name">Contact Center | restricted address review</field>
         <field name="model_id" ref="model_cc_address_review"/>
         <field name="domain_force">[('box_id.company_id','in',company_ids),('box_id.active','=',True),('box_id.user_ids','in',[user.id])] if user.has_group('contact_center.group_agent') else [('id','=',False)]</field>
+    </record>
+    <record id="rule_quick_reply" model="ir.rule">
+        <field name="name">Contact Center | quick replies in assigned inboxes</field>
+        <field name="model_id" ref="model_cc_quick_reply"/>
+        <field name="domain_force">(
+            [('box_id.company_id','=',company_id), ('box_id.active','=',True), ('box_id.user_ids','in',[user.id])]
+            + ([] if user.has_group('contact_center.group_manager') else [('active','=',True)])
+            if user.has_group('contact_center.group_agent') else [('id','=',False)]
+        )</field>
     </record>
 </odoo>

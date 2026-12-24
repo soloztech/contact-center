@@ -32,6 +32,14 @@ class TestInbox(TransactionCase):
         rows = self.box.with_user(user).get_panel()["conversations"]
         return next(row for row in rows if row["id"] == self.ch.id)
 
+    def test_invalid_assignment_target(self):
+        self.act(self.a, "join")
+        for action in ("invite", "transfer"):
+            for target in ("no", str(self.b.id), float(self.b.id), True, None, self.a.id):
+                with self.subTest(action=action, target=target), self.assertRaises(AccessError):
+                    self.act(self.a, action, target)
+        self.assertEqual(self.row(self.a)["member_ids"], [self.a.id])
+
     def test_participation(self):
         self.assertFalse(self.first.author_id)
         self.assertEqual(self.first.author_guest_id, self.ch.cc_guest_id)
@@ -304,6 +312,105 @@ class TestInbox(TransactionCase):
         found = panel.get_panel(filters={"query": "AGENcia"})
         self.assertEqual([r["id"] for r in found["conversations"]], [old.id])
 
+    def test_latest_message_rule_on_results_and_focus(self):
+        panel = self.box.with_user(self.a)
+        self.env["ir.rule"].sudo().create({
+            "name": "Hide the last message",
+            "model_id": self.env.ref("mail.model_mail_message").id,
+            "domain_force": str([("id", "!=", self.first.id)]),
+        })
+        narrow = panel.get_panel(self.ch.id, filters={"query": "Help"})
+        self.assertFalse(narrow["total"])
+        self.assertEqual(narrow["focus"]["id"], self.ch.id)
+        self.assertFalse(narrow["focus"]["latest_id"])
+        self.assertFalse(narrow["focus"]["preview"])
+        row, = panel.get_panel(filters={"query": "Visitor"})["conversations"]
+        self.assertFalse(row["latest_id"])
+        self.assertFalse(row["preview"])
+
+    def test_search_after_box_access_changes(self):
+        panel = self.box.with_user(self.a)
+        second = self.box.copy({"name": "Second", "user_ids": [(6, 0, self.a.ids)]})
+        second._receive("other", "Other", "Ajuda urgente", "other-1")
+        self.box._receive("next", "Next", "Ajuda urgente", "next-1")
+        filters = {"query": "AJUDA"}
+        self.assertEqual(panel.get_panel(filters=filters)["total"], 2)
+        second.write({"user_ids": [(6, 0, self.b.ids)]})
+        result = panel.get_panel(filters=filters)
+        self.assertEqual(result["total"], 1)
+        self.assertEqual(result["counts"], {0: 1, self.box.id: 1})
+        self.assertEqual(panel.get_panel(filters={"query": "other"})["total"], 0)
+
+    def test_batch_search_respects_message_rules(self):
+        from unittest.mock import patch
+
+        other = self.box._receive("next", "Next", "Help too", "next-1")
+        self.env["ir.rule"].sudo().create({
+            "name": "Hide a specific note from search",
+            "model_id": self.env.ref("mail.model_mail_message").id,
+            "domain_force": str([("id", "!=", other.id)]),
+        })
+        # Keep two authorized rows after the rule, so the batch path actually runs.
+        self.box._receive("third", "Third", "Other", "third-1")
+        with patch.object(type(self.env.cr), "IN_MAX", 1):
+            data = self.box.with_user(self.a).get_panel(filters={"query": "Help"})
+        self.assertEqual([r["id"] for r in data["conversations"]], [self.ch.id])
+
+    def test_preview_prefilter_keeps_exact_results_and_permissions(self):
+        from unittest.mock import patch
+
+        panel = self.box.with_user(self.a)
+        for number, body in enumerate((
+            "Invoice 20%_PAID", "Café & chá", "two  spaces", "x" * 130 + "hidden", "Private note",
+        )):
+            last = self.box._receive(f"demo{number}", "Alice", body, f"key{number}")
+        expired = self.box._receive("expired", "Alice", "Private", "gone")
+        expired.sudo().write({"cc_expired": True, "cc_revoked": True, "body": False})
+        self.first.sudo().write({"cc_media_kind": "voice", "body": False})
+        self.env["ir.rule"].sudo().create({
+            "name": "Exclude private notes even if prefetched",
+            "model_id": self.env.ref("mail.model_mail_message").id,
+            "domain_force": str([("id", "!=", last.id)]),
+        })
+        for query in ("20%_paid", "cafe & cha", "two spaces", "VOZ", "expirada", "private", "hidden", "zzz"):
+            with self.subTest(query=query):
+                expected = panel.get_panel(filters={"query": query})
+                with patch.object(type(self.env.cr), "IN_MAX", 2):
+                    self.assertEqual(panel.get_panel(filters={"query": query}), expected)
+                if query == "expirada":
+                    self.assertEqual(expected["total"], 1)
+                if query in ("private", "hidden", "zzz"):
+                    self.assertEqual(expected["total"], 0)
+
+    def test_search_keeps_facets_for_matching_channels_only(self):
+        panel = self.box.with_user(self.a)
+        red = self.env["cc.label"].sudo().create({"name": "Red"})
+        self.act(self.a, "join")
+        self.act(self.a, "tag", red.id)
+        other = self.box.copy({"name": "Second", "user_ids": [(6, 0, self.a.ids)]})
+        other._receive("second", "Second", "Help", "id2")
+        filters = {"box": self.box.id, "unread": True}
+        expected = panel.get_panel(filters=filters)
+        hidden = self.box._receive("third", "Third", "Unrelated", "id3")
+        panel.perform(hidden.cc_channel_id.id, "tag", red.id)
+        found = panel.get_panel(filters=dict(filters, query="Help"))
+        self.assertEqual(found, expected)
+        self.assertEqual(found["counts"], {0: 2, self.box.id: 1, other.id: 1})
+
+    def test_unread_search_only_reads_candidate_previews(self):
+        from unittest.mock import patch
+
+        self.act(self.a, "read")
+        other = self.box._receive("second", "Second", "Help", "id2")
+        panel = self.box.with_user(self.a)
+        with patch.object(type(panel), "_panel_matches", wraps=panel._panel_matches) as match:
+            data = panel.get_panel(self.ch.id, filters={"query": "Help", "unread": True})
+        self.assertEqual([row[0] for row in match.call_args[0][0]], other.cc_channel_id.ids)
+        self.assertEqual((data["unread"], data["total"]), (1, 1))
+        self.assertEqual(data["conversations"][0]["id"], other.cc_channel_id.id)
+        self.assertFalse(data["focus"]["unread"])
+        self.assertEqual(data["focus"]["id"], self.ch.id)
+
     def test_panel_personal_unread_and_notes(self):
         a, b = self.box.with_user(self.a), self.box.with_user(self.b)
         self.act(self.a, "read")
@@ -322,6 +429,19 @@ class TestInbox(TransactionCase):
         self.assertTrue(a.get_panel()["conversations"][0]["archived"])
         self.box._receive("visitor", "Visitor", "Again", "id2")
         self.assertEqual(a.get_panel(filters={"unread": True})["total"], 1)
+
+    def test_unread_facets_exclude_read_channels(self):
+        panel = self.box.with_user(self.a)
+        self.act(self.a, "join")
+        self.act(self.a, "read")
+        message = self.box._receive("next", "Next", "Hello", "id2")
+        data = panel.get_panel(filters={"unread": True}, offset=50)
+        self.assertEqual((data["total"], data["unread"], data["offset"]), (1, 1, 0))
+        self.assertEqual(data["views"], {"all": 1, "queue": 1})
+        self.assertEqual(data["counts"], {0: 1, self.box.id: 1})
+        self.assertEqual(data["conversations"][0]["id"], message.cc_channel_id.id)
+        self.assertTrue(data["conversations"][0]["unread"])
+        self.assertEqual(panel.get_panel(filters={})["views"]["mine"], 1)
 
     def test_panel_facets_and_alternative_labels(self):
         panel = self.box.with_user(self.a)
@@ -563,3 +683,21 @@ class TestInbox(TransactionCase):
         self.assertIn("Simulação", box.delivery_notice)
         self.box.active = False
         self.assertIn("Caixa arquivada", box.delivery_notice)
+
+    def test_personal_flags_match_off_page_focus_and_counts(self):
+        a, b = self.box.with_user(self.a), self.box.with_user(self.b)
+        self.act(self.a, "read")
+        self.act(self.a, "archive")
+        other = self.box._receive("another", "Another", "Fresh", "next")
+        selected = a.get_panel(self.ch.id, filters={"query": "fresh"})
+        self.assertEqual((selected["total"], selected["unread"]), (1, 1))
+        self.assertEqual(selected["conversations"][0]["id"], other.cc_channel_id.id)
+        self.assertTrue(selected["focus"]["archived"])
+        self.assertFalse(selected["focus"]["unread"])
+        personal = a.get_panel(filters={"view": "archived"})
+        self.assertFalse(personal["conversations"][0]["unread"])
+        self.assertTrue(personal["conversations"][0]["archived"])
+        visible = b.get_panel(filters={"query": "Help", "view": "queue"})
+        self.assertEqual((visible["total"], visible["unread"]), (1, 1))
+        self.assertFalse(visible["conversations"][0]["archived"])
+        self.assertTrue(visible["conversations"][0]["unread"])

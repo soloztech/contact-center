@@ -4,19 +4,28 @@
 import re
 import time
 from dataclasses import dataclass, field
+from io import BytesIO
 from urllib.parse import quote, urlencode
 
 import requests
 
-from .gows import ack_state, group_key, jid, native, sent_id
+from .gows import ack_state, group_key, history_item, jid, native, sent_id
 
 
 class Unconfirmed(Exception):
     """A transport result that is unsafe to treat as success."""
 
 
+class TemporaryLookup(Unconfirmed):
+    """A failed GET. Only the manual media retry may use this distinction."""
+
+
 class MediaError(Exception):
     """Only an enumerated state leaves the HTTP boundary."""
+
+
+class TemporaryMediaError(MediaError):
+    """An interrupted GET. It may be retried once by an authorized operator."""
 
 
 class Missing(Unconfirmed):
@@ -30,15 +39,15 @@ class Client:
     owner: str
     api_key: str = field(repr=False)
 
-    def request(self, path, body=None, *, expected=dict):
+    def request(self, path, body=None, *, expected=dict, method=None):
         # No redirect (credentials must never leave the configured origin).
         try:
             response = requests.request(
-                "GET" if body is None else "POST",
+                method or ("GET" if body is None else "POST"),
                 self.origin + path,
                 headers={"X-Api-Key": self.api_key, "Accept": "application/json"},
                 json=body,
-                timeout=(3, 26 if body and "file" in body else 8),
+                timeout=(3, 105 if body and "file" in body else 32),
                 allow_redirects=False,
             )
             if (
@@ -47,10 +56,19 @@ class Client:
                 and path == "/api/sessions/" + self.session
             ):
                 raise Missing()
+            if (body is None and method in (None, "GET")
+                    and response.status_code in (408, 500, 502, 503, 504)
+                    and not response.headers.get("Retry-After")):
+                raise TemporaryLookup()
             if 200 <= response.status_code < 300:
+                if expected is None:
+                    return True
                 data = response.json()
                 if isinstance(data, expected):
                     return data
+        except (requests.Timeout, requests.ConnectionError, requests.exceptions.ChunkedEncodingError) as exc:
+            if body is None and method in (None, "GET") and not isinstance(exc, requests.exceptions.SSLError):
+                raise TemporaryLookup() from None
         except (requests.RequestException, ValueError):
             pass
         raise Unconfirmed()
@@ -112,18 +130,44 @@ class Client:
             "/api/" + quote(self.session, safe="") + "/chats/all/messages?" + params, expected=list
         )
 
+    def history_extension(self, ref, media):
+        # GOWS can look up just the ID, even when the path contains the chat.
+        # Compare the returned envelope with the admitted item before reading bytes.
+        chat = media["history"]["chat"]
+        identity = "false_" + chat + "_" + ref
+        path = "/api/{}/chats/{}/messages/{}?downloadMedia=true".format(
+            *(quote(v, safe="") for v in (self.session, chat, identity))
+        )
+        try:
+            me = self.verify()
+            row = self.request(path)
+            if self.verify().get("lid") != me.get("lid") or row["id"] != identity:
+                raise Unconfirmed()
+            item = history_item(row, me, self.owner, self.session)
+            actual = item and item.get("media")
+            if not actual or any(actual[k] != media[k] for k in (
+                "history", "kind", "mime", "size", "digest",
+            )):
+                raise Unconfirmed()
+            return actual["ext"]
+        except TemporaryLookup:
+            raise TemporaryMediaError("failed") from None
+        except (Unconfirmed, ValueError, KeyError, TypeError, AttributeError,
+                PermissionError, OverflowError):
+            raise MediaError("unavailable") from None
+
     def download(self, ref, ext, limit):
         if not re.fullmatch("[A-Za-z0-9_-]{1,200}", ref) or not re.fullmatch(
             "[a-zA-Z0-9]{1,8}", ext
         ):
             raise MediaError("failed")
         path = "/api/files/" + quote(self.session, safe="") + "/" + ref + "." + ext
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + 100
         try:
             with requests.get(
                 self.origin + path,
                 headers={"X-Api-Key": self.api_key, "Accept-Encoding": "identity"},
-                timeout=(3, 16),
+                timeout=(3, 40),
                 allow_redirects=False,
                 stream=True,
             ) as response:
@@ -131,6 +175,8 @@ class Client:
                     raise MediaError("expired")
                 if response.status_code == 413:
                     raise MediaError("too_large")
+                if response.status_code in (408, 500, 502, 503, 504) and not response.headers.get("Retry-After"):
+                    raise TemporaryMediaError("failed")
                 if (
                     response.status_code != 200
                     or response.headers.get("Content-Encoding", "identity") != "identity"
@@ -138,14 +184,18 @@ class Client:
                     raise MediaError("failed")
                 if int(response.headers.get("Content-Length", 0)) > limit:
                     raise MediaError("too_large")
-                data = bytearray()
+                data = BytesIO()
                 for chunk in response.iter_content(65536):
-                    if len(data) + len(chunk) > limit:
+                    if data.tell() + len(chunk) > limit:
                         raise MediaError("too_large")
                     if time.monotonic() > deadline:
                         raise MediaError("failed")
-                    data.extend(chunk)
-                return bytes(data)
+                    data.write(chunk)
+                return data.getvalue()
+        except requests.exceptions.SSLError:
+            raise MediaError("failed") from None
+        except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError):
+            raise TemporaryMediaError("failed") from None
         except (requests.RequestException, ValueError):
             raise MediaError("failed") from None
 
@@ -161,9 +211,16 @@ class Client:
             )
             reply = self.request(path)
         else:
-            method = "sendText"
+            method = payload.pop("_cc_interactive", "sendText")
+            if method not in ("sendText", "sendPoll", "sendLocation", "sendContactVcard"):
+                raise Unconfirmed()
             if "file" in payload:
-                if "convert" in payload:
+                mime = payload["file"]["mimetype"]
+                if mime in ("image/gif", "video/mp4"):
+                    method = "sendVideo"
+                elif mime == "image/webp":
+                    method = "sendSticker"
+                elif "convert" in payload:
                     method = "sendVoice"
                 elif payload["file"]["mimetype"].startswith("image/"):
                     method = "sendImage"
@@ -179,3 +236,26 @@ class Client:
             raise Unconfirmed()
         state = ack_state(reply["ack"]) if type(reply.get("ack")) is int else "accepted"
         return "sent" if group and state in ("delivered", "read", "played") else state
+
+    def message_action(self, action, chat, target, value):
+        """A mutation response identifies an operation, not proof of the final state."""
+        if action in ("vote", "list", "event", "link"):
+            from .interactive import send_action
+
+            return send_action(self, action, chat, value)
+        if action == "react":
+            data = dict(session=self.session, messageId=target, reaction=value)
+            result = self.request("/api/reaction", data, method="PUT")
+        else:
+            path = "/api/{}/chats/{}/messages/{}".format(
+                *(quote(part, safe="") for part in (self.session, chat, target))
+            )
+            if action == "edit":
+                result = self.request(path, dict(text=value, linkPreview=False), method="PUT")
+            elif action == "delete":
+                result = self.request(path, method="DELETE")
+            else:
+                raise ValueError("Unsupported action")
+        peer, _operation = sent_id(result["id"])
+        if peer != (group_key(chat) if chat.endswith("@g.us") else jid(chat)):
+            raise Unconfirmed()

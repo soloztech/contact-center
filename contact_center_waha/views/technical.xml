@@ -31,30 +31,60 @@
               groups="base.group_system" sequence="50"/>
 
     <record id="view_tech_pending" model="ir.ui.view">
-        <field name="name">Envios a verificar</field>
+        <field name="name">Envios e mídias a verificar</field>
         <field name="model">mail.message</field>
         <field name="priority">99</field>
         <field name="groups_id" eval="[(4, ref('base.group_system'))]"/>
         <field name="arch" type="xml">
-            <tree create="0" edit="0" delete="0" default_order="id desc">
-                <field name="id" string="ID"/>
-                <field name="date" string="Data"/>
-                <field name="cc_waha_id" string="Conexão"/>
-                <field name="cc_channel_id" string="Conversa"/>
-                <field name="cc_sender_id" string="Atendente"/>
-                <field name="cc_state" string="Estado" widget="badge"/>
-                <field name="cc_external_id" string="ID externo"/>
+            <tree create="0" edit="0" delete="0" default_order="create_date asc,id asc">
+                <field name="cc_review_box_id" options="{'no_open': True}"/>
+                <field name="id" string="ID local"/>
+                <field name="create_date" string="Registro local"/>
+                <field name="cc_review_minutes"/>
+                <field name="cc_state" string="Mensagem" widget="badge"
+                    decoration-danger="cc_state == 'failed'"
+                    decoration-warning="cc_state in ('pending','uncertain','unknown')"/>
+                <field name="cc_media_state" string="Arquivo" widget="badge"
+                    decoration-danger="cc_media_state in ('expired','failed')"
+                    decoration-warning="cc_media_state in ('pending','unavailable','too_large','unsupported')"/>
+                <field name="cc_review_hint"/>
+                <field name="cc_retry_capture" invisible="1"/>
+                <button name="action_cc_retry_capture" type="object" groups="base.group_system" string="Recuperar mídia" attrs='{"invisible":[("cc_retry_capture","=",False)]}'
+                    confirm="Tentar baixar novamente o mesmo arquivo? Esta é a única tentativa adicional."/>
+                <field name="cc_external_id" string="ID externo" optional="hide"/>
             </tree>
         </field>
     </record>
+    <record id="search_tech_pending" model="ir.ui.view">
+        <field name="name">Revisão de envios e mídia</field>
+        <field name="model">mail.message</field>
+        <field name="priority">99</field>
+        <field name="groups_id" eval="[(4, ref('base.group_system'))]"/>
+        <field name="arch" type="xml">
+            <search>
+                <field name="cc_review_box_id"/>
+                <field name="id" string="ID local"/>
+                <field name="cc_external_id" string="ID externo"/>
+                <filter name="pending" string="Envio pendente" domain="[('cc_state','=','pending')]"/>
+                <filter name="uncertain" string="Envio incerto" domain="[('cc_state','in',['uncertain','unknown'])]"/>
+                <filter name="failed" string="Envio falhou" domain="[('cc_state','=','failed')]"/>
+                <filter name="capture" string="Captura pendente" domain="[('cc_media_state','=','pending')]"/>
+                <filter name="expired" string="Arquivo expirado" domain="[('cc_media_state','=','expired')]"/>
+                <filter name="missing" string="Falha de captura" domain="[('cc_media_state','in',['failed','unavailable'])]"/>
+                <filter name="rejected" string="Limite ou formato" domain="[('cc_media_state','in',['too_large','unsupported'])]"/>
+                <separator/>
+                <filter name="date" string="Registro local" date="create_date"/>
+            </search>
+        </field>
+    </record>
     <record id="action_tech_pending" model="ir.actions.server">
-        <field name="name">Envios a verificar</field>
+        <field name="name">Envios e mídias a verificar</field>
         <field name="model_id" ref="contact_center.model_cc_inbox"/>
         <field name="groups_id" eval="[(4, ref('base.group_system'))]"/>
         <field name="state">code</field>
-        <field name="code">action = model._technical_list('contact_center_waha.view_tech_pending', [('cc_channel_id','!=',False),('cc_direction','=','out'),('cc_sender_id','!=',False),('cc_revoked','=',False),('cc_state','in',['pending','uncertain','unknown','failed'])])</field>
+        <field name="code">action = model._waha_review()</field>
     </record>
-    <menuitem id="menu_tech_pending" name="Envios a verificar" parent="menu_tech_waha" action="action_tech_pending"
+    <menuitem id="menu_tech_pending" name="Envios e mídias a verificar" parent="menu_tech_waha" action="action_tech_pending"
               groups="base.group_system" sequence="10"/>
 
     <record id="view_tech_delta" model="ir.ui.view">

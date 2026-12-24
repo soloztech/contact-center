@@ -29,6 +29,18 @@ class TestContacts(TransactionCase):
         )
         cls.single = Partner.create({"name": "Other customer"})
 
+    def test_panel_search_combines_name_shared_contact_and_preview(self):
+        self.person.name = "Visitor Santos"
+        self.ch.sudo().cc_partner_id = self.person
+        other = self.box._receive("demo:2", "Account", "Quote", "ref2").cc_channel_id
+        other.sudo().cc_partner_id = self.person
+        third = self.box._receive("demo:3", "Team", "Visitor", "ref3").cc_channel_id
+        self.box._receive("demo:4", "Unrelated", "Order", "ref4")
+        result = self.panel.get_panel(filters={"query": "visitor"})
+        self.assertEqual(result["total"], 3)
+        self.assertEqual(result["views"]["all"], 3)
+        self.assertEqual({c["id"] for c in result["conversations"]}, {self.ch.id, other.id, third.id})
+
     def test_person_company_and_unlink(self):
         cid = self.ch.id
         self.assertFalse(self.panel.contact_options(cid)["current"])

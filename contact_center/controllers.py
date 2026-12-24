@@ -1,9 +1,51 @@
 # License AGPL-3.0-or-later
-from odoo import http
+import werkzeug
+from werkzeug.formparser import FormDataParser, MultiPartParser
+
+from odoo import http, models
 from odoo.exceptions import AccessError, MissingError, UserError
 from odoo.http import request
 
 from .media import MAX_SEND
+
+
+# In 2.0.2, a long binary span can trigger a full buffer scan on every read.
+# Change only the chunk size for this route. Keep Werkzeug's parser and limits.
+_LEGACY = getattr(werkzeug, "__version__", "") == "2.0.2"
+if _LEGACY:
+    from werkzeug.formparser import exhaust_stream
+
+    @exhaust_stream
+    def _multipart(parser, stream, mimetype, content_length, options):
+        boundary = options.get("boundary", "").encode("ascii")
+        if not boundary:
+            raise ValueError("Missing boundary")
+        reader = MultiPartParser(
+            parser.stream_factory, parser.charset, parser.errors, cls=parser.cls,
+            max_form_memory_size=parser.max_form_memory_size, buffer_size=1024 * 1024,
+        )
+        form, files = reader.parse(stream, boundary, content_length)
+        return stream, form, files
+
+    class _UploadParser(FormDataParser):
+        parse_functions = {**FormDataParser.parse_functions, "multipart/form-data": _multipart}
+
+
+class IrHttp(models.AbstractModel):
+    _inherit = "ir.http"
+
+    @classmethod
+    def _pre_dispatch(cls, rule, args):
+        if rule.rule == "/contact-center/media/send":
+            # 16.0 lacks the per-route max_content_length option. Werkzeug 2.0
+            # also buffers long binary spans without CR/LF up to the form cap.
+            req = request.httprequest
+            form = getattr(req, "_HTTPRequest__wrapped", req)
+            form.max_content_length = form.max_form_memory_size = MAX_SEND + 65536
+            if (_LEGACY and (req.content_length or 0) > 1024 * 1024
+                    and form.form_data_parser_class is FormDataParser):
+                form.form_data_parser_class = _UploadParser
+        return super()._pre_dispatch(rule, args)
 
 
 class Media(http.Controller):
@@ -46,7 +88,7 @@ class Media(http.Controller):
             stream.public = False
             response = stream.get_response(
                 as_attachment=bool(download)
-                or msg.cc_media_kind not in ("voice", "audio", "image", "video", "pdf"),
+                or msg.cc_media_kind not in ("voice", "audio", "image", "video", "pdf", "gif", "ptv", "sticker"),
                 max_age=0,
             )
             response.headers.update(
@@ -67,7 +109,7 @@ class Media(http.Controller):
         files = req.files.getlist("file")
         if len(files) != 1 or not req.content_length or req.content_length > MAX_SEND + 65536:
             return request.make_json_response(
-                {"error": "Envie um arquivo de até 5 MiB."}, status=413
+                {"error": "Envie um arquivo de até 37 MiB."}, status=413
             )
         form = req.form
         try:
@@ -77,6 +119,7 @@ class Media(http.Controller):
                 panel._checked(cid)
                 content = {
                     "raw": files[0].read(MAX_SEND + 1),
+                    "note": form.get("note") == "1",
                     "name": files[0].filename,
                     "voice": form.get("voice") == "1",
                 }

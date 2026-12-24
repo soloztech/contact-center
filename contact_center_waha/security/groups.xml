@@ -1,7 +1,7 @@
 <odoo>
     <record id="group_waha" model="res.groups">
         <field name="name">Contact Center / WAHA configuration</field>
-        <field name="implied_ids" eval="[(4,ref('contact_center.group_manager'))]"/>
+        <field name="implied_ids" eval="[(4,ref('contact_center.group_manager')), (4,ref('contact_center.group_manage_groups'))]"/>
     </record>
     <record id="rule_server" model="ir.rule">
         <field name="name">WAHA server company</field>
