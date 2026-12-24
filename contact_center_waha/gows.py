@@ -177,6 +177,52 @@ def _group_receipt(data, info, own, envelope_ms, remote, ref):
     )
 
 
+def _ad_copy(value, limit):
+    if not isinstance(value, str):
+        return ""
+    # Respect plain-text rendering. Avoid bidi overrides and invalid JSONB characters.
+    value = re.sub(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ud800-\udfff]", " ", value[:limit])
+    return " ".join(value.split())
+
+
+def _ad_origin(message):
+    """Only the incoming message's own context, not quoted messages or link previews."""
+    if not message:
+        return
+    contexts = [item["contextInfo"] for key, item in message.items()
+                if key in ("extendedTextMessage", "imageMessage", "videoMessage", "documentMessage", "audioMessage")
+                and isinstance(item, dict) and isinstance(item.get("contextInfo"), dict)]
+    if len(contexts) != 1:
+        return
+    ctx = contexts[0]
+    ad = ctx.get("externalAdReply") or {}
+    if not isinstance(ad, dict) or ctx.get("isForwarded") or ctx.get("forwardingScore"):
+        return
+    explicit = ad.get("sourceType") == "ad"
+    if not (explicit or ad.get("showAdAttribution") is True
+            or ctx.get("entryPointConversionSource") in ("FB_Ads", "fb_ads", "fbads")):
+        return
+    ref = ad.get("sourceID")
+    confirmed = explicit and isinstance(ref, str) and bool(re.fullmatch(r"[1-9][0-9]{0,31}", ref))
+    # Keep only public publication links. Drop click identifiers, tracking parameters,
+    # redirect paths and remote images. Opening a card requires no external request.
+    raw = ad.get("sourceURL")
+    url = raw.partition("?")[0].partition("#")[0] if isinstance(raw, str) and len(raw) <= 2048 else ""
+    if re.fullmatch(r"https://(?:www\.)?instagram\.com/(?:p|reel)/[A-Za-z0-9_-]{1,80}/?", url):
+        platform = "Instagram"
+    elif re.fullmatch(r"https://(?:www\.)?facebook\.com/(?:reel|[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}/posts)"
+                      r"/[A-Za-z0-9_-]{1,100}/?", url):
+        platform = "Facebook"
+    else:
+        platform = url = ""
+    app = ad.get("sourceApp")
+    source = "Instagram" if app in ("instagram", "ig") else "Facebook" if app in ("facebook", "fb") else ""
+    if platform and source and platform != source:
+        return
+    return dict(confirmed=confirmed, platform=platform or source, url=url,
+                title=_ad_copy(ad.get("title"), 160), body=_ad_copy(ad.get("body"), 480))
+
+
 def _normalize(event, owner):
     from .interactive import incoming_card, incoming_vote
 
@@ -342,6 +388,12 @@ def _normalize(event, owner):
     if (data["_data"].get("Message") or {}).get("encEventResponseMessage"):
         return None
     body = data.get("body")
+    if action == "message.any" and not out and not group:
+        ad = _ad_origin(message)
+        if ad:
+            values["ad_origin"] = ad
+            if ad["confirmed"] and not data.get("hasMedia") and (body is None or isinstance(body, str) and not body.strip()):
+                body = "Contato pelo anúncio"
     if data.get("hasMedia"):
         if action != "message.any":
             return None

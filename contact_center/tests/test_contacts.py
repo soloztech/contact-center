@@ -1,4 +1,10 @@
 # License AGPL-3.0-or-later
+import base64
+from io import BytesIO
+from unittest.mock import patch
+
+from PIL import Image
+
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase, new_test_user
@@ -40,6 +46,27 @@ class TestContacts(TransactionCase):
         self.assertEqual(result["total"], 3)
         self.assertEqual(result["views"]["all"], 3)
         self.assertEqual({c["id"] for c in result["conversations"]}, {self.ch.id, other.id, third.id})
+
+    def test_local_avatar_requires_visible_contact_and_channel(self):
+        data = BytesIO()
+        Image.new("RGB", (190, 180), color="red").save(data, "PNG")
+        self.single.image_1920 = base64.b64encode(data.getvalue())
+        self.ch.sudo().cc_partner_id = self.single
+        self.env.invalidate_all()
+        with patch.object(type(self.env["ir.attachment"]), "_file_read", side_effect=AssertionError()):
+            row = self.panel.get_panel(filters={})["conversations"][0]
+            self.assertTrue(row["avatar"].startswith(f"/contact-center/avatar/{self.ch.id}/p"))
+        version = row["avatar"].rsplit("/", 1)[1]
+        self.assertEqual(self.panel._avatar_bytes(self.ch.id, version), self.single.image_128)
+        self.assertFalse(self.panel._avatar_bytes(self.ch.id, "old"))
+        with self.assertRaises(AccessError):
+            self.panel.with_user(self.other)._avatar_bytes(self.ch.id, version)
+        self.single.active = False
+        self.assertFalse(self.panel._avatar_bytes(self.ch.id, version))
+        self.assertNotIn("avatar", self.panel.get_panel(filters={})["conversations"][0])
+        self.single.active = True
+        self.ch.sudo().cc_partner_id = self.person
+        self.assertFalse(self.panel._avatar_bytes(self.ch.id, version))
 
     def test_person_company_and_unlink(self):
         cid = self.ch.id

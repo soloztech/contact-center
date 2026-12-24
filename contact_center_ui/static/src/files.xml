@@ -58,6 +58,7 @@
                             <small t-else="">Indisponível</small>
                         </div>
                         <p t-if="m.body" t-att-class="{cc_cut: !s.target}" t-esc="m.body"/>
+                        <t t-if="s.target and m.origin and !m.revoked" t-call="contact_center_ui.Origin"><t t-set="origin" t-value="m.origin"/></t>
                         <div class="cc_line cc_file_controls" t-if="file and (!s.target or m.id === s.target)">
                             <button class="cc_preview_file cc_outline" t-if="m.media.kind !== 'file'"
                                     t-att-aria-expanded="s.preview === m.id ? 'true' : 'false'"

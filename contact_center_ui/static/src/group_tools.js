@@ -41,7 +41,10 @@ class PeopleDialog extends Component {
                 : await this.orm.call("cc.inbox", "profile_photo", [id, member]);
             if (this.token !== token || this.props.channelId !== id) return;
             if (people) this.s.rows = result;
-            else this.s.photo = result;
+            else {
+                this.s.photo = result;
+                if (result && !member) this.props.onPhoto?.();
+            }
         } catch {
             if (this.token === token) this.s.error = _t("Dados indisponíveis. Confira o acesso à conversa.");
         } finally {

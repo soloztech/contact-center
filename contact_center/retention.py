@@ -304,7 +304,7 @@ class Message(models.Model):
         if media_only:
             values.update(cc_media_state="expired", cc_media_expired=True)
         else:
-            values.update(body="", cc_revoked=True, cc_expired=True, cc_quote_id=False,
+            values.update(body="", cc_origin=False, cc_revoked=True, cc_expired=True, cc_quote_id=False,
                           cc_quote_ref=False, cc_edited_at=False, cc_media_kind=False, cc_media_state=False)
             prefs = self.env["cc.preference"].search([("favorite_message_ids", "in", targets.ids)])
             if prefs:

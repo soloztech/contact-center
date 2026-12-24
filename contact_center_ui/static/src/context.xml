@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<templates xml:space="preserve">
+    <t t-name="contact_center_ui.Avatar" owl="1">
+        <span t-attf-class="cc_avatar cc_avatar_{{row.id % 4}}" aria-hidden="true">
+            <t t-esc="row.initials"/>
+            <img t-if="row.avatar" t-key="row.avatar" loading="lazy" decoding="async" alt=""
+                 t-att-src="row.avatar" t-on-error="ev => ev.target.hidden = true"/>
+        </span>
+    </t>
+    <t t-name="contact_center_ui.Origin" owl="1">
+        <div class="cc_origin">
+            <strong><i class="fa fa-bullhorn" aria-hidden="true"/>
+                <t t-if="origin.confirmed"> Anúncio de origem</t>
+                <t t-else=""> Possível origem em anúncio</t>
+            </strong>
+            <small t-if="origin.platform" t-esc="origin.platform"/>
+            <b t-if="origin.title" t-esc="origin.title"/>
+            <p t-if="origin.body and origin.body !== origin.title" t-esc="origin.body"/>
+            <a t-if="origin.url" t-att-href="origin.url" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">
+                Ver anúncio <i class="fa fa-external-link" aria-hidden="true"/>
+            </a>
+        </div>
+    </t>
+    <t t-name="contact_center_ui.Handle" owl="1">
+        <div class="cc_resize" role="separator" tabindex="0" aria-orientation="vertical" t-att-data-side="h.key"
+             t-att-aria-label="label" t-att-title="label + ' · Arraste ou use as setas. Duplo clique ou Enter para restaurar.'"
+             t-att-aria-valuenow="h.value" t-att-aria-valuemin="h.min" t-att-aria-valuemax="h.max"
+             t-on-pointerdown="ev => this.columns.drag(ev, h)" t-on-dblclick="() => this.columns.reset(h)"
+             t-on-keydown="ev => this.columns.keydown(ev, h)"/>
+    </t>
+    <t t-name="contact_center_ui.ContextPanel" owl="1">
+        <t t-set="row" t-value="props.row"/>
+        <section class="cc_context" aria-label="Detalhes da conversa" t-on-keydown="ev => ev.key === 'Escape' and !ev.target.closest('dialog') and props.close()">
+            <header class="cc_line cc_spaced">
+                <h2>Detalhes</h2>
+                <button class="cc_close_context" aria-label="Fechar detalhes" t-on-click="props.close"><i class="fa fa-times"/></button>
+            </header>
+            <div class="cc_profile">
+                <t t-call="contact_center_ui.Avatar"/>
+                <strong t-esc="row.contact ? row.contact.name : row.name"/>
+                <small t-if="row.contact and row.contact.parent" t-esc="row.contact.parent"/>
+                <small t-if="row.destination" t-esc="row.destination_label || row.destination"/>
+                <small t-if="row.kind === 'direct' and s.info and !s.info.current and !s.info.locked">Visitante · sem vínculo</small>
+                <div class="cc_profile_actions">
+                    <ContactButton t-if="row.kind === 'direct'" channelId="row.id" canManage="!!(row.member and !row.resolved)"
+                                   busy="props.busy" onChanged="props.changed"/>
+                    <ProfilePhoto t-if="row.can_photo" channelId="row.id" name="row.name" group="row.kind === 'group'"
+                                  busy="props.busy" onPhoto="props.photo"/>
+                </div>
+            </div>
+            <div class="cc_sections">
+                <div t-if="s.failed" class="cc_error" role="alert">Falha ao consultar o contato.
+                    <button t-on-click="load">Tentar novamente</button>
+                </div>
+                <t t-if="row.kind === 'direct'">
+                    <details class="cc_origin_section" t-on-toggle="ev => this.s.originOpen = ev.target.open">
+                        <summary><i class="fa fa-bullhorn"/> Origem da conversa</summary>
+                        <div t-if="s.originOpen" class="cc_detail_content">
+                            <small t-if="!s.origin">Consultando…</small>
+                            <small t-elif="s.origin.error">Não foi possível consultar a origem.</small>
+                            <t t-elif="s.origin.value">
+                                <small>Última referência · <t t-esc="stamp(s.origin.value.date)"/></small>
+                                <t t-call="contact_center_ui.Origin"><t t-set="origin" t-value="s.origin.value"/></t>
+                            </t>
+                            <small t-else="">Sem referência de anúncio nesta conversa.</small>
+                        </div>
+                    </details>
+                    <details t-if="leads and s.info and s.info.can_lead" class="cc_leads_section"
+                             t-on-toggle="ev => this.s.crm = ev.target.open">
+                        <summary><i class="fa fa-handshake-o"/> CRM da conversa</summary>
+                        <div class="cc_detail_content" t-if="s.crm">
+                            <small class="d-block mb-2">Leads e oportunidades vinculados a esta conversa</small>
+                            <t t-component="leads" t-key="row.id" channelId="row.id" name="row.contact ? row.contact.name : row.name"/>
+                        </div>
+                    </details>
+                    <CommercialDocuments t-if="s.info and s.info.current and s.info.documents" panel="true"
+                        channelId="row.id" partnerId="s.info.current.id" documents="s.info.documents"/>
+                    <small class="cc_link_hint" t-if="s.info and !s.info.current and !s.info.locked">Vincule um contato para consultar os documentos comerciais disponíveis.</small>
+                </t>
+                <button class="cc_detail_link" t-on-click="props.gallery" t-att-disabled="props.busy"><i class="fa fa-folder-open-o"/> Arquivos</button>
+                <button class="cc_detail_link" t-on-click="props.movements" t-att-disabled="props.busy"><i class="fa fa-history"/> Movimentações</button>
+            </div>
+        </section>
+    </t>
+</templates>

@@ -43,6 +43,8 @@ class TestCommercialDocuments(TransactionCase):
         for model in ("account.move", "sale.order", "crm.lead"):
             with self.assertRaises(AccessError):
                 support.sudo().commercial_documents(*self.link, model)
+            with self.assertRaises(AccessError):
+                support.sudo().recent_documents(*self.link, model)
         for invalid in ("res.partner", "mail.message", ["sale.order"], True):
             with self.assertRaises(AccessError):
                 self.panel.commercial_documents(*self.link, invalid)
@@ -51,6 +53,10 @@ class TestCommercialDocuments(TransactionCase):
                 self.panel.commercial_documents(*self.link, "sale.order", invalid)
 
     def test_only_installed_apps_and_fresh_link(self):
+        with patch.object(type(self.panel), "_contact_search", side_effect=AssertionError("unexpected suggestions")):
+            summary = self.panel.contact_options(self.ch.id, summary=True)
+        self.assertEqual(summary["current"]["id"], self.person.id)
+        self.assertNotIn("rows", summary)
         options = self.panel.contact_options(self.ch.id)
         models = {m for m in ("account.move", "sale.order", "crm.lead") if m in self.panel._document_types()}
         if not models:
@@ -91,6 +97,7 @@ class TestCommercialDocuments(TransactionCase):
             "domain_force": str([("id", "!=", b.id)]),
         })
         self.assertEqual(self.panel.env[model].search(listing["domain"]), a)
+        self.assertEqual([r["id"] for r in self.panel.recent_documents(*self.link, model)], [a.id])
         for denied in (b, sibling, lead):
             with self.assertRaises(AccessError):
                 self.panel.sudo().commercial_documents(*self.link, model, denied.id)

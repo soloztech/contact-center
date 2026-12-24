@@ -2,6 +2,7 @@
 import base64
 import os
 from contextlib import nullcontext
+from datetime import timedelta
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -9,6 +10,7 @@ from unittest.mock import patch
 import requests
 from PIL import Image
 
+from odoo import fields
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.sql_db import db_connect
 from odoo.tests.common import new_test_user
@@ -137,6 +139,76 @@ class TestGroupTools(WahaCase):
                 self.panel.profile_photo(self.channel.id)
             self.assertTrue(self.http.called)
 
+    def _mock_local_photo(self):
+        data = BytesIO()
+        Image.new("RGB", (320, 160), color="red").save(data, "PNG")
+        encoded = base64.b64encode(data.getvalue()).decode()
+
+        def get(path, **kw):
+            if path.endswith("/picture") or path.startswith("/api/contacts/profile-picture?"):
+                return dict(cc_photo=encoded)
+            return self.get(path, **kw)
+
+        self.http.side_effect = get
+
+    def test_group_avatar_requires_policy_and_expires_without_http(self):
+        self._mock_local_photo()
+        cid = self.channel.id
+        self.panel.profile_photo(cid)
+        self.http.reset_mock()
+        url = self.panel.get_panel(filters={})["conversations"][0]["avatar"]
+        version = url.rsplit("/", 1)[1]
+        with Image.open(BytesIO(base64.b64decode(self.panel._avatar_bytes(cid, version)))) as thumb:
+            self.assertEqual(thumb.size, (96, 48))
+        cache = self.env["cc.waha.avatar"]
+        with self.assertRaises(AccessError):
+            cache.with_user(self.agent).search([])
+        with patch.dict(os.environ, {"CC_WAHA_PHOTOS_" + self.route.route_id.upper(): "0"}):
+            self.assertNotIn("avatar", self.panel.get_panel(filters={})["conversations"][0])
+            with self.assertRaises(AccessError):
+                self.panel._avatar_bytes(cid, version)
+        with patch.object(fields.Datetime, "now", return_value=fields.Datetime.now() + timedelta(days=2)):
+            self.assertFalse(self.panel._avatar_bytes(cid, version))
+            self.assertNotIn("avatar", self.panel.get_panel(filters={})["conversations"][0])
+            cache._expire_avatars()
+        self.assertFalse(cache.sudo().search([("channel_id", "=", cid)]))
+        self.http.assert_not_called()
+
+    def test_cached_photo_cannot_follow_route_or_disabled_group(self):
+        self._mock_local_photo()
+        cid = self.channel.id
+        self.panel.profile_photo(cid)
+        version = self.panel.get_panel(filters={})["conversations"][0]["avatar"].rsplit("/", 1)[1]
+        self.http.reset_mock()
+        self.route.allow_send = False
+        self.assertFalse(self.panel._avatar_bytes(cid, version))
+        self.assertNotIn("avatar", self.panel.get_panel(filters={})["conversations"][0])
+        self.box.group_policy = "none"
+        with self.assertRaises(AccessError):
+            self.panel._avatar_bytes(cid, version)
+        self.http.assert_not_called()
+
+    def test_direct_avatar_version_revocation_and_link(self):
+        self._mock_local_photo()
+        ch = self.process(self.event(alt=None)).cc_channel_id
+        self.panel.profile_photo(ch.id)
+        row = self.panel.get_panel(filters={"kind": "direct"})["conversations"][0]
+        version = row["avatar"].rsplit("/", 1)[1]
+        self.assertTrue(self.panel._avatar_bytes(ch.id, version))
+        self.assertFalse(self.panel._avatar_bytes(self.channel.id, version))
+        self.panel.profile_photo(ch.id)
+        self.assertFalse(self.panel._avatar_bytes(ch.id, version))
+        version = self.panel.get_panel(filters={"kind": "direct"})["conversations"][0]["avatar"].rsplit("/", 1)[1]
+        partner = self.env["res.partner"].create({"name": "Local contact"})
+        ch.sudo().cc_partner_id = partner
+        self.assertFalse(self.panel._avatar_bytes(ch.id, version))
+        self.panel.profile_photo(ch.id)
+        self.assertFalse(partner.image_128)
+        self.assertNotIn("avatar", self.panel.get_panel(filters={"kind": "direct"})["conversations"][0])
+        self.box.write({"user_ids": [(3, self.agent.id)]})
+        with self.assertRaises(AccessError):
+            self.panel._avatar_bytes(ch.id, version)
+
     def test_photo_never_returns_a_remote_url(self):
         key = self.panel.group_people(self.channel.id, photo=True)[0]["key"]
         data = BytesIO()
@@ -150,6 +222,7 @@ class TestGroupTools(WahaCase):
             response.headers = {}
             response.raw = BytesIO(data.getvalue())
             photo = self.panel.profile_photo(self.channel.id, key)
+            self.assertFalse(self.env["cc.waha.avatar"].sudo().search([("channel_id", "=", self.channel.id)]))
             with Image.open(BytesIO(base64.b64decode(photo))) as image:
                 self.assertEqual((image.format, image.size), ("JPEG", (384, 192)))
             self.assertIs(fetch.call_args[1]["allow_redirects"], False)

@@ -1,11 +1,17 @@
 {
     "name": "Contact Center - CRM",
-    "version": "18.0.0.17.0",
+    "version": "18.0.0.30.0",
     "development_status": "Alpha",
     "category": "Productivity/Discuss",
     "license": "AGPL-3",
     "depends": ["contact_center_ui", "crm"],
-    "data": ["views/actions.xml"],
+    "data": ["security/ir.model.access.csv", "views/actions.xml"],
+    "assets": {
+        "web.assets_backend": [
+            "contact_center_crm/static/src/lead_panel.js",
+            "contact_center_crm/static/src/lead_panel.xml",
+        ],
+    },
     "auto_install": False,
     "installable": True,
 }

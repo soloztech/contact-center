@@ -168,6 +168,7 @@ class Channel(models.Model):
         external_source=False,
         participant=False,
         media_kind=False,
+        ad_origin=False,
     ):
         self.ensure_one()
         if not self.env.su:
@@ -193,6 +194,7 @@ class Channel(models.Model):
                 "cc_media_kind": media_kind,
                 "cc_external_id": native_id,
                 "cc_external_source": external_source,
+                "cc_origin": ad_origin,
                 "cc_state": False
                 if internal
                 else "received"
@@ -278,6 +280,8 @@ class Message(models.Model):
     )
     cc_quote_ref = fields.Char(copy=False, index="btree_not_null", groups="base.group_system")
     cc_quote_id = fields.Many2one("mail.message", copy=False, ondelete="set null")
+    # Bounded, display-only metadata. Fetched with the authorized message page.
+    cc_origin = fields.Json(copy=False)
     cc_revoked = fields.Boolean(copy=False)
     cc_edited_at = fields.Datetime(copy=False)
     cc_external_source = fields.Selection(

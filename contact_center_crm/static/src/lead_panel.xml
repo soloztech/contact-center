@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<templates xml:space="preserve">
+    <t t-name="contact_center_crm.LeadLabel" owl="1">
+        <strong class="d-block text-break" t-esc="row.name"/>
+        <small class="text-muted text-break">
+            <t t-if="row.kind === 'lead'">Lead</t><t t-else="">Oportunidade</t>
+            #<t t-esc="row.id"/><t t-if="row.stage"> · <t t-esc="row.stage"/></t>
+        </small>
+    </t>
+    <t t-name="contact_center_crm.LeadPanel" owl="1">
+        <div class="cc_crm_panel" t-att-aria-busy="s.busy ? 'true' : 'false'">
+            <p t-if="s.error" class="text-danger text-break mb-2" role="alert" t-esc="s.error"/>
+            <t t-if="s.data">
+                <div t-foreach="s.data.linked" t-as="row" t-key="row.id" class="border-bottom pb-2 mb-2">
+                    <button type="button" class="btn btn-link text-start p-0" t-att-disabled="s.busy"
+                            t-on-click="() => this.open(row.id)">
+                        <t t-call="contact_center_crm.LeadLabel"/>
+                    </button>
+                    <t t-if="s.data.edit">
+                        <div t-if="s.mode === row.id" class="mt-1">
+                            <small>Remover o vínculo desta conversa? O registro continua no CRM.</small>
+                            <div class="d-flex gap-2 flex-wrap mt-1">
+                                <button type="button" class="btn btn-outline-danger btn-sm" t-att-disabled="s.busy"
+                                        t-on-click="() => this.refresh('set_crm_link', row.id, false)">Confirmar desvínculo</button>
+                                <button type="button" class="btn btn-secondary btn-sm" t-att-disabled="s.busy"
+                                        t-on-click="() => this.choose()">Cancelar</button>
+                            </div>
+                        </div>
+                        <button t-else="" type="button" class="d-block btn btn-link btn-sm text-muted p-0 mt-1"
+                                t-on-click="() => this.choose(row.id)" t-att-disabled="s.busy">Desvincular</button>
+                    </t>
+                </div>
+                <p t-if="!s.data.linked.length" class="small text-muted mb-2">Nenhum vínculo visível nesta conversa.</p>
+                <div t-if="s.data.edit and !s.mode" class="d-flex flex-wrap gap-2">
+                    <button t-if="s.data.create" type="button" class="btn btn-primary btn-sm"
+                            t-att-disabled="s.busy" t-on-click="() => this.choose('create')">Criar lead</button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" t-att-disabled="s.busy"
+                            t-on-click="() => this.choose('search')">Vincular existente</button>
+                </div>
+                <t t-if="s.data.edit and (s.mode === 'search' or s.mode === 'create')">
+                    <t t-set="create" t-value="s.mode === 'create'"/>
+                    <form class="mb-2" t-on-submit.prevent="() => create ? this.refresh('create_crm_lead', s.input.trim()) : this.refresh()">
+                        <label class="d-block">
+                            <small t-if="create">Título do lead</small>
+                            <small t-else="">Nome, telefone ou #ID do CRM</small>
+                            <input type="text" class="form-control my-1" t-att-maxlength="create ? 120 : 100"
+                                   t-model="s.input" t-att-disabled="s.busy"/>
+                        </label>
+                        <div class="d-flex gap-2 flex-wrap">
+                            <button type="submit" class="btn btn-primary btn-sm"
+                                    t-att-disabled="s.busy or s.input.trim().length &lt; (create ? 1 : 2)">
+                                <t t-if="create">Criar e vincular</t><t t-else="">Buscar</t>
+                            </button>
+                            <button type="button" class="btn btn-secondary btn-sm" t-att-disabled="s.busy"
+                                    t-on-click="() => this.choose()">Cancelar</button>
+                        </div>
+                    </form>
+                    <t t-if="s.searched and s.searched === s.input.trim()">
+                        <small t-if="!s.data.options.length" class="text-muted">Nenhum registro disponível.</small>
+                        <div t-foreach="s.data.options" t-as="row" t-key="row.id" class="border-top pt-2 mt-2">
+                            <t t-call="contact_center_crm.LeadLabel"/>
+                            <button type="button" class="d-block btn btn-outline-primary btn-sm mt-1" t-att-disabled="s.busy"
+                                    t-on-click="() => this.refresh('set_crm_link', row.id, true)">Vincular</button>
+                        </div>
+                        <small t-if="s.data.options.length === 10">Exibindo até dez registros. Refine a busca.</small>
+                    </t>
+                </t>
+            </t>
+            <small t-if="s.busy" role="status">Consultando o CRM…</small>
+            <button t-elif="!s.data" type="button" class="btn btn-secondary btn-sm"
+                    t-on-click="() => { this.choose(); this.refresh(); }">Atualizar</button>
+        </div>
+    </t>
+</templates>

@@ -126,13 +126,15 @@ class Inbox(models.Model):
         )
 
     @api.model
-    def contact_options(self, channel_id, query="", related_to=False):
+    def contact_options(self, channel_id, query="", related_to=False, summary=False):
         self = self.with_context({}, allowed_company_ids=[self.env.company.id])
         ch = self._contact_channel(channel_id)
         if not isinstance(query, str) or len(query) > 80 or "\0" in query:
             raise ValidationError(_("Invalid search."))
         current = self._linked_contacts(ch).get(ch.id)
         locked = bool(ch.sudo().cc_partner_id and not current)
+        if summary:
+            return {"current": self._contact_label(current) if current else False, "locked": locked}
         manage = not locked and self._can_manage_contact(ch)
         phone = self._contact_phone(ch) if manage else ""
         anchor = False
