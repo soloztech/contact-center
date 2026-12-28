@@ -99,6 +99,7 @@ export async function upload(id, attempt) {
     form.append("voice", attempt.voice ? "1" : "0");
     form.append("note", attempt.videoNote ? "1" : "0");
     form.append("reply_to", attempt.reply_to || "");
+    if (attempt.provider) form.append("provider", attempt.provider);
     for (const key of ["key", "text", "destination"]) form.append(key, attempt[key]);
     const response = await fetch("/contact-center/media/send", {
         method: "POST", body: form, credentials: "same-origin", redirect: "error",
@@ -113,8 +114,30 @@ export async function upload(id, attempt) {
     }
 }
 
-export function checkAttachment(draft, file) {
-    if (!file.size || file.size > 37 * 1024 * 1024) return _t("Envie um arquivo de até 37 MiB.");
+const formats = {
+    image: ["jpg", "jpeg", "png"], audio: ["ogg", "mp3", "opus", "m4a"],
+    gif: ["gif"], sticker: ["webp"], video: ["mp4"],
+    file: ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "zip", "rar", "7z", "csv", "txt"],
+};
+
+const ceiling = 37 * 1024 * 1024;
+export function maxSend(box) {
+    return Math.min(box?.max_send ?? ceiling, ceiling);
+}
+
+function limitLabel(bytes) {
+    return bytes % 1048576 ? bytes.toLocaleString() + " bytes" : bytes / 1048576 + " MiB";
+}
+
+export function checkAttachment(draft, file, box, kind) {
+    const limit = maxSend(box);
+    if (!file.size || file.size > limit) return _t("Tamanho inválido. Limite por arquivo") + " · " + limitLabel(limit);
+    if (box) {
+        const ext = file.name?.toLowerCase().match(/\.([^.]+)$/)?.[1];
+        if (!kind && ["image/jpeg", "image/png"].includes(file.type)) kind = "image";
+        kind ||= Object.keys(formats).find(k => formats[k].includes(ext));
+        if (!box.capabilities.includes(kind)) return _t("Formato não suportado nesta caixa.");
+    }
     if ((file.type === "image/webp" || /\.webp$/i.test(file.name)) && file.size > 500 * 1024) return _t("Figurinha acima de 500 KiB.");
     if (draft.body.length > 1024) return _t("Reduza a legenda para até 1.024 caracteres antes de anexar.");
 }
@@ -130,7 +153,7 @@ export async function uploadFiles(id, draft, nextKey, send = upload) {
         await send(id, attempt);
         if (!draft.more?.length) return;
         const file = draft.more.shift();
-        const next = { file, key: nextKey(), text: "", reply_to: false, destination: attempt.destination };
+        const next = { file, key: nextKey(), text: "", reply_to: false, destination: attempt.destination, provider: attempt.provider };
         Object.assign(draft, { file, body: "", replyTo: false, videoNote: false, attempt: next });
     }
 }
@@ -157,6 +180,12 @@ export class MediaInput extends Component {
             }
         }, () => [this.props.draft.file, this.preview.el]);
     }
+    get accept() {
+        const caps = this.props.box.capabilities;
+        return Object.keys(formats).filter(k => caps.includes(k) || (k === "video" && caps.includes("ptv")))
+            .flatMap(k => formats[k].map(ext => "." + ext)).join(",");
+    }
+    get limit() { return limitLabel(maxSend(this.props.box)); }
     get image() {
         return ["image/png", "image/jpeg"].includes(this.props.draft.file?.type);
     }
@@ -165,7 +194,7 @@ export class MediaInput extends Component {
     get names() { return this.props.draft.more.map(f => f.name).join(", "); }
     select(file, voice = false) {
         if (!file) return;
-        const error = checkAttachment(this.props.draft, file);
+        const error = checkAttachment(this.props.draft, file, this.props.box, voice ? "voice" : undefined);
         if (error) return this.notify.add(error, { type: "warning" });
         attachFile(this.props.draft, file, voice);
     }
@@ -176,14 +205,14 @@ export class MediaInput extends Component {
         if (!more.length && ["image/jpeg", "image/png"].includes(file.type)) return this.props.onImage(file);
         const draft = this.props.draft;
         if (draft.file || draft.recording) return;
+        const box = this.props.box;
+        const note = !more.length && /\.mp4$/i.test(file.name) && !box.capabilities.includes("video");
         for (const item of [file, ...more]) {
-            const problem = checkAttachment(draft, item);
+            const problem = checkAttachment(draft, item, box, note ? "ptv" : undefined);
             if (problem) return this.notify.add(item.name + " · " + problem, { type: "warning" });
-            if (!/\.(jpg|jpeg|png|gif|webp|mp4|m4a|mp3|ogg|opus|pdf|docx?|xlsx?|pptx?|odt|ods|odp|zip|rar|7z|csv|txt)$/i.test(item.name)) {
-                return this.notify.add(_t("Formato não suportado") + " · " + item.name, { type: "warning" });
-            }
         }
         attachFile(draft, file);
+        draft.videoNote = note;
         draft.more = more;
     }
     remove() {
@@ -191,7 +220,7 @@ export class MediaInput extends Component {
     }
     async record() {
         const draft = this.props.draft;
-        if (draft.recording || draft.file || draft.body.trim()) return;
+        if (draft.recording || draft.file || draft.body.trim() || !this.props.box.capabilities.includes("voice")) return;
         draft.recording = true;
         const request = this.request = {};
         try {
@@ -238,4 +267,4 @@ export class MediaInput extends Component {
     }
 }
 MediaInput.template = "contact_center_ui.MediaInput";
-MediaInput.props = { draft: Object, busy: Boolean, onImage: Function };
+MediaInput.props = { box: Object, draft: Object, busy: Boolean, onImage: Function };

@@ -1,6 +1,6 @@
 # License AGPL-3.0-or-later
 """T25. Run once via odoo shell --no-http in an isolated cc_bench_outage.
-Install contact_center_waha (sync). Drop this DB after use: real commits, real
+Install contact_center_whatsapp_waha (sync). Drop this DB after use: real commits, real
 postcommit callbacks. Signed fixtures only. All provider HTTP is intercepted.
 Simulated sender, restarts, history, TTL and file replies. A: retries survive
 a 30 min outage. B: queue lost halfway through, history incomplete. C: 6 h
@@ -284,7 +284,7 @@ def retry_lookup(db, conn, user):
 
 def delayed_media(db, conn, user, kind, filename, mime):
     """History contains no media URL. The file service comes back just before expiry."""
-    raw = (Path("/cc/contact_center_waha/tests/fixtures") / filename).read_bytes()
+    raw = (Path("/cc/contact_center_whatsapp_waha/tests/fixtures") / filename).read_bytes()
     ref = kind.upper()
     row = payload(ref, START + (92000 if kind == "voice" else 92001))
     file_url = ORIGIN + "/api/files/fixture/" + ref + ".bin"
@@ -403,7 +403,7 @@ def resume(db, conn, user):
     check(len(rows) == len(expected) and set(refs) == expected, "missing or duplicate after restart")
     texts = expected - {"B2", "LOOKUP", "VOICE", "VIDEO", "RETRY", "TTL", "INTERRUPTED"}
     check(all(refs[ref]._cc_text() == ref for ref in texts), "restored text differs")
-    fixtures = Path("/cc/contact_center_waha/tests/fixtures")
+    fixtures = Path("/cc/contact_center_whatsapp_waha/tests/fixtures")
     for ref, raw in (("B2", PDF), ("LOOKUP", PDF), ("VOICE", (fixtures / "voice.ogg").read_bytes()),
                      ("VIDEO", (fixtures / "clip.mp4").read_bytes())):
         file = refs[ref]._cc_file()
@@ -457,7 +457,7 @@ def fixture(db, phase):
         return conn, user
     check(db.cr.dbname == "cc_bench_outage" and
           not db["cc.inbox"].with_context(active_test=False).search_count([]), "fresh lab DB only")
-    groups = ["base.group_system", "contact_center.group_agent", "contact_center_waha.group_waha"]
+    groups = ["base.group_system", "contact_center.group_agent", "contact_center_whatsapp_waha.group_waha"]
     user = db["res.users"].with_context(no_reset_password=True).create(dict(
         name="Outage", login="outage", groups_id=[(6, 0, [db.ref(g).id for g in groups])],
     ))

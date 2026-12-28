@@ -157,7 +157,7 @@ class Inbox(models.Model):
             channel="root.contact_center",
             priority=5 if family == "media" else 10,
             identity_key=f"cc:{provider}:{family}:{self.id}:{record_id}",
-            description=f"Contact Center · {FAMILIES[family]}",
+            description=f"Central de Atendimento · {FAMILIES[family]}",
         )._cc_run_job(provider, family, record_id)
         return True
 

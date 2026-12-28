@@ -1,5 +1,5 @@
 {
-    "name": "Contact Center - Invoicing",
+    "name": "Central de Atendimento - Faturamento",
     "version": "16.0.0.17.0",
     "development_status": "Alpha",
     "category": "Productivity/Discuss",

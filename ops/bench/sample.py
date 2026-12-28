@@ -2,7 +2,7 @@
 """Replay a numeric, de-identified workload in a fresh cc_sample lab only.
 
 Run with odoo shell --no-http, no cron, no egress. Pass /tmp/sample.json.
-No legacy modules, source identifiers, addresses, names, bodies or actual files.
+Use only synthetic records and file contents.
 People: [key, commercial key, company, opportunities, orders, customer invoices].
 Channels: [box, group, person or 0, inbound, outbound, unknown, safe single files,
 other links, financial links]. Only the safe singles receive a synthetic PDF.

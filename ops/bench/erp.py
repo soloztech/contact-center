@@ -1,7 +1,7 @@
 # License AGPL-3.0-or-later
 """Run via odoo shell --no-http on a disposable cc_bench_erp* database only.
 
-Install sale, account, contact_center_ui, contact_center_waha,
+Install sale, account, contact_center_ui, contact_center_whatsapp_waha,
 contact_center_debug, contact_center_queue_job and queue_job. Run the same DB
 on localhost:8164 (2 workers, no cron, OCA runner, root:2,root.contact_center:1).
 Use a private network without egress. The internal proxy, http://proxy on ports

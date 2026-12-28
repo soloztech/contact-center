@@ -7,12 +7,11 @@ import os
 from urllib.parse import urlsplit
 
 from odoo import _, api, fields, models
-from odoo.addons.contact_center_waha.gows import BASE_EVENTS, EVENTS, REACTION_EVENTS, jid
-from odoo.addons.contact_center_waha.transport import Client, Missing, Unconfirmed
+from odoo.addons.contact_center_whatsapp_waha.gows import EVENTS, jid
+from odoo.addons.contact_center_whatsapp_waha.transport import Client, Missing, Unconfirmed
 from odoo.exceptions import AccessError, UserError
 
-VOTE_EVENTS = EVENTS + ("poll.vote", "poll.vote.failed")
-INTERACTIVE_EVENTS = VOTE_EVENTS + ("event.response", "event.response.failed")
+INTERACTIVE_EVENTS = EVENTS + ("poll.vote", "poll.vote.failed", "event.response", "event.response.failed")
 ADMIN = "contact_center_waha_manager.group_provision"
 _logger = logging.getLogger(__name__)
 
@@ -117,8 +116,7 @@ class Manager(models.Model):
             or not hooks[0]["hmac"].get("key")
             or not isinstance(hooks[0].get("events"), list)
             or not all(isinstance(e, str) for e in hooks[0]["events"])
-            or set(hooks[0]["events"])
-            not in (set(BASE_EVENTS), set(REACTION_EVENTS), set(EVENTS), set(VOTE_EVENTS), set(INTERACTIVE_EVENTS))
+            or set(hooks[0]["events"]) not in (set(EVENTS), set(INTERACTIVE_EVENTS))
         ):
             raise UserError(
                 _("Webhook differs. Review manually; other consumers were not modified.")

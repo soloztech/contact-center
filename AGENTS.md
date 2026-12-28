@@ -1,17 +1,15 @@
-# Contact Center — projeto novo
+# Contact Center
 
-Leia o [README](README.md) antes de implementar um fluxo. O legado está em
-`../contact-center-old/`; preserve seus arquivos, alterações locais e worktrees.
+Leia o [README](README.md) antes de implementar um fluxo.
 
-- Odoo 16, UI própria e processamento síncrono do webhook são decisões do operador.
-- Construir fluxos completos e pequenos, com comprovação funcional na homologação.
-- Reutilizar os modelos nativos do Odoo e portar código do legado somente quando o
-  fluxo exigir, incluindo seus testes de comportamento e avisos de licença.
-- O código novo deve funcionar sem importar ou carregar arquivos da pasta antiga.
-- A entrada aplica o evento na requisição HTTP, sem inbox intermediária ou fila de
-  recebimento. Preservar autenticação, transação, deduplicação e isolamento.
-- Todas as funcionalidades anteriores são o objetivo final; uma entrega parcial não
-  pode ser apresentada como substituição completa do produto anterior.
+- Use os modelos nativos da série Odoo deste repositório e a interface própria.
+- Mantenha o núcleo independente dos provedores. Cada conector define suas
+  capacidades e revalida acesso, identidade e destino no servidor.
+- Processe a entrada na requisição HTTP por padrão. Preserve autenticação,
+  isolamento, transação e deduplicação. A fila é opcional.
+- Trabalhe em incrementos pequenos, com os testes de comportamento e os
+  avisos de licença aplicáveis. Informe o escopo comprovado e as pendências.
+- Execute testes em bases descartáveis sem credenciais ou envios reais.
 
-Para homologação ou implantação, ler as regras do [Odoo 16](../../AGENTS.md) e da
-[operação](../../../AGENTS.md). Este projeto novo não autoriza produção ou restauração.
+Para homologação ou implantação, consulte as regras do [Odoo](../../AGENTS.md)
+e da [operação](../../../AGENTS.md). Este projeto não autoriza produção ou restauração.

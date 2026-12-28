@@ -12,6 +12,18 @@ QUnit.module("Contact Center media", () => {
         assert.ok(checkAttachment(draft, { size: 512001, name: "sticker.webp" }));
     });
 
+    QUnit.test("per-inbox limits distinguish file, image, voice and audio", assert => {
+        const draft = { body: "" };
+        const box = { capabilities: ["file", "voice"], max_send: 32 };
+        assert.notOk(checkAttachment(draft, { size: 32, name: "x.PDF" }, box));
+        assert.ok(checkAttachment(draft, { size: 33, name: "x.pdf" }, box));
+        assert.ok(checkAttachment(draft, { size: 12, name: "x.jpg" }, box));
+        assert.ok(checkAttachment(draft, { size: 12, name: "x.ogg" }, box));
+        assert.notOk(checkAttachment(draft, { size: 12, name: "voz" }, box, "voice"));
+        box.max_send = 80 * 1024 * 1024;
+        assert.ok(checkAttachment(draft, { size: box.max_send, name: "x.pdf" }, box));
+    });
+
     QUnit.test("recover partial selection without resending the first attachment", async assert => {
         const [file, second, third] = ["a", "b", "c"].map(name => new File(["x"], name));
         const draft = { file, more: [second, third], body: "caption", replyTo: 9,

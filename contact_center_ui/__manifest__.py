@@ -1,7 +1,7 @@
 {
-    "name": "Contact Center - Inbox",
+    "name": "Central de Atendimento - Caixa de entrada",
     "summary": "Caixas de atendimento, participantes e histórico de conversas",
-    "version": "16.0.0.30.0",
+    "version": "16.0.0.34.3",
     "development_status": "Alpha",
     "category": "Productivity/Discuss",
     "license": "AGPL-3",

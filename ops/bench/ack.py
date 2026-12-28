@@ -1,7 +1,7 @@
 # License AGPL-3.0-or-later
-"""T14. Isolate direct receipts without HTTP, on disposable cc_bench_ack or cc_bench_ack_old.
+"""T14. Isolate direct receipts without HTTP, on disposable cc_bench_ack.
 
-Install contact_center_waha in an empty offline lab. Debug is optional.
+Install contact_center_whatsapp_waha in an empty offline lab. Debug is optional.
 Run via odoo shell --no-http. Real commits, no outgoing requests. Drop after use.
 CPU and wall time include commit and callbacks. SQL counts the primary cursor only.
 """
@@ -47,7 +47,7 @@ def receive(registry, payload, debug):
 
 
 def main(db):
-    assert db.cr.dbname in ("cc_bench_ack", "cc_bench_ack_old")
+    assert db.cr.dbname == "cc_bench_ack"
     assert not db["cc.inbox"].with_context(active_test=False).search_count([])
     agent = db["res.users"].with_context(no_reset_password=True).create(dict(
         name="Bench", login="bench", groups_id=[(6, 0, [db.ref("contact_center.group_agent").id])],

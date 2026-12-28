@@ -1,13 +1,13 @@
 {
-    "name": "Contact Center - WAHA Session Manager",
+    "name": "Central de Atendimento - Gestão de sessões WAHA",
     "summary": "Provisionamento e pareamento delegado de sessões GOWS",
-    "version": "16.0.0.17.0",
+    "version": "16.0.0.33.1",
     "development_status": "Alpha",
     "category": "Productivity/Discuss",
     "installable": True,
     "license": "AGPL-3",
     "author": "Contact Center Contributors",
-    "depends": ["contact_center_waha", "web"],
+    "depends": ["contact_center_whatsapp_waha", "web"],
     "data": ["views/config.xml"],
     "assets": {
         "web.assets_backend": [

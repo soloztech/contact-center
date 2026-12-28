@@ -7,14 +7,14 @@ navegador, certificados e logs. Nunca execute os roteiros nas bases de uso.
 
 Instale núcleo, interface, WAHA, gestor, CRM, Vendas e Faturamento com as
 dependências. Use processamento direto. Para medir sem diagnóstico, deixe
-`contact_center_debug` desinstalado nas duas revisões. A comparação
-separada de perfis em `erp.py` exige também OCA e executor.
+`contact_center_debug` desinstalado. A comparação separada de perfis em
+`erp.py` exige também OCA e executor.
 
 ## Busca em escala
 
 Use `panel_scale.py` no shell das bases isoladas `cc_scale_small` e
 `cc_scale_large`. O roteiro gera 10 mil e 100 mil canais, respectivamente.
-Execute a mesma versão do roteiro nas duas revisões, sobre a mesma base
+Execute o mesmo roteiro nas condições em comparação, sobre a mesma base
 por série e tamanho. Compare o hash de cada resposta antes de comparar
 tempos. Teste lista, busca ampla, busca específica e busca sem resultados.
 A base menor inclui leitor restrito e quatro leitores simultâneos.
@@ -22,27 +22,23 @@ A base menor inclui leitor restrito e quatro leitores simultâneos.
 ## Não lidas e concorrência
 
 Em shell isolado com os módulos já instalados e nenhuma caixa, use
-`cc_test_unread` e execute `unread.py`. O mesmo roteiro aceita
-`cc_test_unread_old` com o código da 0.23.0 para comparação. Há uma
+`cc_test_unread` e execute `unread.py`. Há uma
 gravação concorrente de nota e mensagem, quatro leitores, duas empresas e
 10.001 conversas. Cada leitor confronta as páginas e o contador com os
 IDs esperados. A consulta a `pg_stat_database` mede a variação de arquivos
-temporários nessa base. Na nova versão, ao fim, uma revogação concorrente
+temporários nessa base. Ao fim, uma revogação concorrente
 deve impedir a mudança de prioridade. Em ambos os conflitos forçados o
 PostgreSQL pode registrar erro de serialização. Confira os marcadores
-`CC_RACE`, `CC_SCOPE`, `CC_TIMES`, `CC_REVOCATION_OK` (nova versão)
+`CC_RACE`, `CC_SCOPE`, `CC_TIMES`, `CC_REVOCATION_OK`
 e `CC_UNREAD_OK` e descarte a base.
 
 ## T14 · recibos diretos
 
-Em `cc_bench_ack` e `cc_bench_ack_old`, uma base limpa por revisão, use
-`ack.py` no shell sem HTTP com o código da revisão em teste e o mesmo
-gerador montado em `/cc/ops/bench`. Confira `CC_ACK_OK`. São 100 recibos de
+Em `cc_bench_ack`, use `ack.py` no shell sem HTTP com o gerador montado
+em `/cc/ops/bench`. Confira `CC_ACK_OK`. São 100 recibos de
 avanço e a repetição dos mesmos IDs por condição após cinco aquecimentos,
 sem diagnóstico. Se estiver instalado, o ensaio mede também os modos
-Erros e Completo. No 18, compare revisões a partir da 0.27.0, que já usam
-`search_fetch` para a rota.
-As medidas de tempo incluem as operações
+Erros e Completo. As medidas de tempo incluem as operações
 após o commit. O contador SQL só cobre o cursor principal.
 
 ## T14 · carga concorrente e exibição
@@ -92,7 +88,7 @@ Use `CC_PHASE=varied` para testar deslocamentos de 0, 50, 100, 150 e
 200 ms nas cinco janelas com 4 eventos/s, com oito textos por janela.
 Mantenha uma série ativa por vez e os demais ensaios parados.
 Para comparar código sob a mesma carga, use `CC_PHASE=mixed` com o mesmo
-gerador nas duas revisões. O diagnóstico fica em Erros. São quatro janelas
+gerador em cada execução. O diagnóstico fica em Erros. São quatro janelas
 de 40 ciclos a 0, 4, 4 e 0 eventos/s, com deslocamentos de 0 e 125 ms nas
 janelas com eventos. O pico agenda mais 400 em cinco segundos. Ao todo são
 394 recibos, 32 textos, seis PDFs, 24 reações e 24 votos. Confira cada
@@ -123,7 +119,7 @@ Em `B-late` um item antes ausente volta à origem. Verifique a rejeição
 da prévia desatualizada, 121 itens únicos e nenhum novo download de PDF.
 A partir da 0.26, confira também os dois registros `CC_OUTAGE` de voz e
 vídeo. Cada um deve recuperar os bytes privados aos 86.399 s simulados.
-Os arquivos sintéticos estão em `contact_center_waha/tests/fixtures`.
+Os arquivos sintéticos estão em `contact_center_whatsapp_waha/tests/fixtures`.
 
 Execute `outage.py` via shell do Odoo em `cc_bench_outage` sem servidor
 HTTP. O emissor, as respostas do provedor e os intervalos são simulados.
@@ -201,3 +197,18 @@ O primeiro POST deve preceder a primeira operação, e a última operação
 deve terminar antes do horário do último evento normal. Cada etapa
 interrompe o teste em caso de falha. Descarte os bancos e logs após a
 conferência dos agregados.
+
+## WhatsApp
+
+Execute via shell Odoo sem HTTP e sem cron, com os dois novos conectores,
+sem diagnóstico, em bases descartáveis sem acesso externo e sem dados reais.
+Os scripts simulam o transporte e usam asserções Python. Execute sem `-O`.
+
+* `whatsapp_ingest.py` mede entrada, ecos, repetições e recibos em uma base
+  `cc_test_*` e desfaz a transação. O tempo não inclui commit.
+* `whatsapp_reactions.py` exige `cc_bench_whatsapp` sem caixas. Confere em
+  outro cursor a reserva antes da chamada, inclusive após timeout.
+* `whatsapp_sales.py` exige `cc_test_trade` com Vendas. Mede criação de
+  orçamentos em paralelo com entrada sustentada e em rajada, incluindo commit.
+
+Os dois últimos gravam dados. Descarte banco e filestore após o ensaio.

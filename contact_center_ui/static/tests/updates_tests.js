@@ -36,6 +36,8 @@ QUnit.module("Contact Center updates", () => {
             { preview: "Edited" }, { latest_id: 4 }, { blocked: true }]) {
             assert.notOk(unchangedThread(old, { ...old, ...patch }, rows));
         }
+        const live = { ...old, box: { provider: "a" }, destination: "same" };
+        assert.notOk(unchangedThread(live, { ...live, box: { provider: "b" } }, rows));
         assert.notOk(unchangedThread(old, old, []));
     });
 

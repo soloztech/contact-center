@@ -15,7 +15,7 @@
                 <strong class="cc_grow cc_cut" t-else="" t-esc="props.name"/>
                 <button type="button" t-on-click="close" autofocus="autofocus">Fechar</button>
             </div>
-            <p t-if="s.loading" role="status">Consultando o WhatsApp…</p>
+            <p t-if="s.loading" role="status">Consultando a conta…</p>
             <p t-if="s.error" role="alert" t-esc="s.error"/>
             <t t-if="s.rows">
                 <small t-if="props.draft">Somente participantes com número confirmado. Apague a marcação para cancelar a menção.</small>

@@ -58,13 +58,13 @@ export class Communication extends Component {
             if (action === "presence") s.note = _t("Último estado conhecido") + " · " + this.status[result];
             else if (action === "labels") s.labels = result;
             else if (action === "import_label") s.note = _t("Marcador adicionado à conversa no Odoo.");
-            else if (action === "labels_add") s.note = _t("Etiqueta confirmada no WhatsApp.");
+            else if (action === "labels_add") s.note = _t("Etiqueta confirmada na conta da caixa.");
             else if (action === "seen") {
                 s.message = "";
-                s.note = _t("Pedido de leitura aceito pela WAHA.");
-            } else s.note = _t("Sinal aceito pela WAHA.") + " " + this.status[action];
+                s.note = _t("Pedido de leitura aceito.");
+            } else s.note = _t("Sinal aceito.") + " " + this.status[action];
         } catch (error) {
-            s.error = error.data?.message || _t("Sem confirmação. Confira o WhatsApp antes de repetir.");
+            s.error = error.data?.message || _t("Sem confirmação. Confira a conta da caixa antes de repetir.");
         } finally {
             s.busy = false;
         }

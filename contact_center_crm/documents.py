@@ -3,7 +3,7 @@ from odoo import _, api, fields, models, release
 from odoo.exceptions import AccessError, ValidationError
 
 from odoo.addons.contact_center.documents import _id
-from odoo.addons.contact_center.inbox import CHANNEL
+from odoo.addons.contact_center.inbox import CHANNEL, _relative
 
 
 class LeadLink(models.Model):
@@ -14,6 +14,7 @@ class LeadLink(models.Model):
 
     channel_id = fields.Many2one(CHANNEL, required=True, ondelete="cascade")
     lead_id = fields.Many2one("crm.lead", required=True, ondelete="cascade", index=True)
+    pending_episode_id = fields.Many2one("cc.episode", ondelete="set null", copy=False)
 
     _sql_constraints = [
         ("channel_lead", "unique(channel_id, lead_id)", "Registro já vinculado à conversa."),
@@ -22,6 +23,65 @@ class LeadLink(models.Model):
 
 class Inbox(models.Model):
     _inherit = "cc.inbox"
+
+    crm_reader_ids = fields.Many2many(
+        "res.users", "cc_crm_reader_rel", "box_id", "user_id",
+        string="Consulta de conversas pelo CRM", groups="base.group_system",
+        check_company=True, copy=False, domain=[("share", "=", False)],
+        help="Requer o grupo Consulta pelo CRM e leitura do lead. Não inclui a pessoa na equipe.",
+    )
+
+    @api.model
+    def crm_history(self, lead_id, channel_id=False, before=False):
+        """Read a page of direct conversations without delegating inbox access."""
+        self = self._crm_scope()
+        user = self.env.user
+        if not user.active or user.share or not user.has_group("contact_center_crm.group_crm_reader"):
+            raise AccessError(_("Consulta pelo CRM indisponível."))
+        lead = self._crm_record(lead_id)
+        # Links and history are private. Check the explicit grant on every page,
+        # never infer a conversation from a CRM contact or a caller-supplied ID.
+        channels = self.env["cc.crm.link"].sudo().with_context(active_test=False).search([
+            ("lead_id", "=", lead.id),
+            ("channel_id.cc_is_group", "=", False),
+            ("channel_id.cc_box_id.active", "=", True),
+            ("channel_id.cc_box_id.company_id", "=", lead.company_id.id),
+            ("channel_id.cc_box_id.crm_reader_ids", "in", [user.id]),
+        ]).channel_id
+        if channel_id is False and before is False:
+            channel_id = channels[:1].id
+        elif not _id(channel_id) or channel_id not in channels.ids:
+            raise AccessError(_("Conversa indisponível."))
+        result = dict(
+            channels=[dict(id=c.id, box=c.cc_box_id.name, name=c.name) for c in channels],
+            channel_id=channel_id, messages=[], before=False,
+        )
+        if not channel_id:
+            return result
+        messages = self.env["mail.message"].sudo()
+        domain = [
+            ("cc_channel_id", "=", channel_id), ("model", "=", CHANNEL), ("res_id", "=", channel_id),
+            ("cc_direction", "in", ("in", "out")),
+            ("cc_state", "in", ("received", "accepted", "sent", "delivered", "read", "played")),
+            ("is_internal", "=", False), ("cc_revoked", "=", False), ("cc_expired", "=", False),
+            ("cc_media_expired", "=", False), ("cc_media_state", "!=", "expired"),
+        ]
+        if before is not False:
+            anchor = _id(before) and messages.search(domain + [("id", "=", before)], limit=1)
+            if not anchor:
+                raise AccessError(_("Histórico indisponível."))
+            domain += _relative(anchor, "<")
+        page = messages.search(domain, order="date desc, id desc", limit=51)
+        if len(page) > 50:
+            page = page[:50]
+            result["before"] = page[-1].id
+        result["messages"] = [
+            dict(id=m.id, date=fields.Datetime.to_string(m.date), direction=m.cc_direction,
+                 body=m._cc_text() or (_("Anexo") if m.cc_media_kind else ""))
+            for m in page
+        ]
+        return result
+
 
     @api.model
     def _document_types(self):

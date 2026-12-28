@@ -11,8 +11,8 @@ from .media import MAX_SEND
 
 # In 2.0.2, a long binary span can trigger a full buffer scan on every read.
 # Change only the chunk size for this route. Keep Werkzeug's parser and limits.
-_LEGACY = getattr(werkzeug, "__version__", "") == "2.0.2"
-if _LEGACY:
+_WERKZEUG_202 = getattr(werkzeug, "__version__", "") == "2.0.2"
+if _WERKZEUG_202:
     from werkzeug.formparser import exhaust_stream
 
     @exhaust_stream
@@ -42,7 +42,7 @@ class IrHttp(models.AbstractModel):
             req = request.httprequest
             form = getattr(req, "_HTTPRequest__wrapped", req)
             form.max_content_length = form.max_form_memory_size = MAX_SEND + 65536
-            if (_LEGACY and (req.content_length or 0) > 1024 * 1024
+            if (_WERKZEUG_202 and (req.content_length or 0) > 1024 * 1024
                     and form.form_data_parser_class is FormDataParser):
                 form.form_data_parser_class = _UploadParser
         return super()._pre_dispatch(rule, args)
@@ -62,14 +62,17 @@ class Media(http.Controller):
                     ("id", "=", message_id),
                     ("cc_channel_id", "!=", False),
                     ("cc_revoked", "=", False),
-                    ("cc_media_state", "=", "ready"),
+                    ("cc_media_state", "in", ["ready", "linked"]),
                 ],
                 limit=1,
             )
             if not msg:
                 return request.not_found()
             request.env["cc.inbox"]._checked(msg.cc_channel_id.id)
-            attachment = msg._cc_file()
+            if msg.cc_media_state == "linked":
+                attachment = msg._cc_original_files().get(msg.id, {}).get(attachment_id)
+            else:
+                attachment = msg._cc_file()
             if not attachment or attachment.id != attachment_id:
                 return request.not_found()
             attachment.check("read")
@@ -131,6 +134,7 @@ class Media(http.Controller):
                         "key": form["key"],
                         "text": form.get("text", "").strip(),
                         "destination": form["destination"],
+                        **({"provider": form["provider"]} if "provider" in form else {}),
                         "reply_to": int(form.get("reply_to") or 0) or False,
                     },
                 )

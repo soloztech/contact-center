@@ -1,5 +1,5 @@
 {
-    "name": "Contact Center - Sales",
+    "name": "Central de Atendimento - Vendas",
     "version": "16.0.0.17.0",
     "development_status": "Alpha",
     "category": "Productivity/Discuss",

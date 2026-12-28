@@ -2,12 +2,12 @@
 <templates xml:space="preserve">
     <t t-name="contact_center_ui.GroupParticipants" owl="1">
         <button class="cc_open_group cc_outline" t-att-disabled="props.busy" t-on-click="open">
-            <i class="fa fa-users" aria-hidden="true"/> Participantes do WhatsApp
+            <i class="fa fa-users" aria-hidden="true"/> Participantes do grupo
         </button>
         <dialog class="cc_group_people" t-ref="people" aria-labelledby="cc_people_title" t-on-cancel.prevent="close">
             <header class="cc_line">
                 <div class="cc_grow">
-                    <h2 id="cc_people_title">Participantes do WhatsApp</h2>
+                    <h2 id="cc_people_title">Participantes do grupo</h2>
                     <small t-esc="props.name"/>
                 </div>
                 <button class="cc_close_group cc_outline" t-on-click="close">Fechar</button>
@@ -50,6 +50,7 @@
         <t t-set="f" t-value="state.filter"/>
         <t t-set="r" t-value="results"/>
         <t t-set="c" t-value="r.current"/>
+        <t t-set="routeKey" t-value="c and c.id + ':' + c.box.provider"/>
         <div class="o_action o_cc_inbox" t-ref="ccRoot" t-att-data-screen="state.screen === 'chat' and !c ? 'list' : state.screen" t-att-aria-busy="state.busy ? 'true' : 'false'">
             <Movements t-if="c and state.movements === c.id" t-key="c.id" channelId="c.id"
                        name="c.contact ? c.contact.name : c.name" priorities="follow.priorities"
@@ -68,10 +69,11 @@
                             <option t-foreach="availableBoxes" t-as="entry" t-key="entry.id" t-att-value="entry.id" t-att-selected="entry.id.toString() === state.start.box" t-esc="entry.name"/>
                         </select>
                     </label>
-                    <label>Telefone com DDI e DDD
-                        <input type="tel" t-model="state.start.phone" placeholder="+55 (DDD) número" required="required" maxlength="40" t-att-disabled="state.busy"/>
+                    <t t-set="phone" t-value="availableBoxes.some(b => b.id.toString() === state.start.box and b.address_type === 'phone')"/>
+                    <label><t t-if="phone">Telefone com DDI e DDD</t><t t-else="">Destino</t>
+                        <input t-att-type="phone ? 'tel' : 'text'" t-model="state.start.phone" t-att-placeholder="phone ? '+55 (DDD) número' : 'Identificador do contato'" required="required" t-att-maxlength="phone ? 40 : 256" t-att-disabled="state.busy"/>
                     </label>
-                    <small>Vamos conferir o número e abrir o atendimento. Se houver histórico, ele será mantido. Nada será enviado nesta etapa.</small>
+                    <small>Vamos conferir o destino e abrir o atendimento. Se houver histórico, ele será mantido. Nada será enviado nesta etapa.</small>
                     <p t-if="state.start.error" role="alert" t-esc="state.start.error"/>
                     <div class="cc_line">
                         <button type="button" class="cc_outline" t-att-disabled="state.busy" t-on-click="() => this.startDialog.el.close()">Cancelar</button>
@@ -337,6 +339,7 @@
                         <t t-set="canPost" t-value="c.member and !c.resolved"/>
                         <t t-set="draft" t-value="state.drafts[c.id]"/>
                         <t t-set="live" t-value="c.mode === 'live'"/>
+                        <t t-set="caps" t-value="c.box.capabilities"/>
                         <div class="cc_panel cc_chat_head" t-att-class="{cc_compact: !state.mobileTools}">
                             <div class="cc_line">
                                 <button class="cc_mobile cc_outline" t-on-click="() => state.screen = 'list'">Voltar</button>
@@ -385,11 +388,11 @@
                                         t-att-disabled="state.busy" t-on-click="() => this.perform(c.pinned ? 'unpin' : 'pin')">
                                     <i class="fa fa-thumb-tack" aria-hidden="true"/>
                                 </button>
-                                <Communication t-if="live and canPost and c.destination and !c.blocked and c.box.communication"
-                                    t-key="c.id + ':' + c.destination + ':' + c.box.communication.token"
+                                <Communication t-if="live and canPost and c.destination and !c.blocked and c.box.communication?.features?.length"
+                                    t-key="routeKey + ':' + c.destination + ':' + c.box.communication.token"
                                     conversation="c" messages="state.messages" busy="!!(state.busy or (draft and draft.recording))"/>
-                                <GroupParticipants t-if="c.kind === 'group' and ['receive', 'reply'].includes(c.group_mode)"
-                                    t-key="c.id" channelId="c.id" name="c.name" busy="!!(state.busy or (draft and draft.recording))"/>
+                                <GroupParticipants t-if="c.kind === 'group' and caps.includes('participants') and ['receive', 'reply'].includes(c.group_mode)"
+                                    t-key="routeKey" channelId="c.id" name="c.name" busy="!!(state.busy or (draft and draft.recording))"/>
                                 <button class="cc_outline cc_open_files" t-att-disabled="state.busy or (draft and draft.recording)"
                                         t-on-click="() => state.gallery = c.id">
                                     <i class="fa fa-folder-open-o" aria-hidden="true"/> Arquivos
@@ -466,8 +469,9 @@
                                 <t t-set="prev" t-value="state.messages[msg_index - 1]"/>
                                 <t t-set="same" t-value="this.continues(prev, msg)"/>
                                 <t t-set="internal" t-value="msg.direction === 'note'"/>
-                                <t t-set="replyable" t-value="live and canPost and draft and !draft.note and !c.blocked and msg.quotable and !internal"/>
-                                <t t-set="forwardable" t-value="live and canPost and draft and !draft.note and !draft.recording and !c.blocked and msg.forwardable"/>
+                                <t t-set="canCheck" t-value="live and msg.can_check and caps.includes('receipts')"/>
+                                <t t-set="replyable" t-value="live and canPost and draft and !draft.note and !c.blocked and msg.quotable and caps.includes('reply') and !internal"/>
+                                <t t-set="forwardable" t-value="live and canPost and draft and !draft.note and !draft.recording and !c.blocked and msg.forwardable and caps.includes('forward')"/>
                                 <t t-set="file" t-value="msg.media and msg.media.state === 'ready' and msg.media.id"/>
                                 <span class="cc_day" t-if="msg.day and (!prev or msg.day !== prev.day)" t-esc="msg.day"/>
                                 <span class="cc_day cc_episode" t-if="prev and msg.episode_id and prev.episode_id and prev.episode_id !== msg.episode_id">
@@ -482,10 +486,15 @@
                                         <t t-else="">
                                             <blockquote t-if="msg.quote" t-esc="msg.quote"/>
                                             <MediaCard t-if="msg.media" t-key="msg.id + ':' + msg.media.id" messageId="msg.id" media="msg.media"/>
+                                            <a t-foreach="msg.original_files || []" t-as="original" t-key="original.id"
+                                               class="cc_line cc_download" t-att-download="original.name" referrerpolicy="no-referrer"
+                                               t-attf-href="/contact-center/media/{{msg.id}}/{{original.id}}?download=1">
+                                                <i class="fa fa-download" aria-hidden="true"/> <bdi class="cc_cut" t-esc="original.name"/>
+                                            </a>
                                             <span class="cc_body" t-if="msg.body" t-esc="msg.body"/>
                                             <t t-if="msg.origin and !msg.revoked" t-call="contact_center_ui.Origin"><t t-set="origin" t-value="msg.origin"/></t>
                                             <div t-if="msg.rsvp" class="cc_poll" role="status" t-esc="msg.rsvp"/>
-                                            <Vote t-if="msg.poll" t-key="msg.id" conversation="c" message="msg"
+                                            <Vote t-if="msg.poll" t-key="routeKey + ':' + msg.id" conversation="c" message="msg"
                                                 busy="!!(state.busy || (draft and (draft.note || draft.recording)))" refresh="refreshSoon"/>
                                         </t>
                                         <small class="cc_stamp">
@@ -527,8 +536,8 @@
                                                 <small t-if="reaction.authors.length > 1" t-esc="reaction.authors.length"/>
                                             </button>
                                         </div>
-                                        <div class="cc_recovery" t-if="live and !msg.revoked and (msg.can_resume or (msg.can_check and !ticks[msg.state]))">
-                                            <button t-if="msg.can_check" t-att-disabled="state.busy" t-on-click="() => this.perform('check', msg.id)">Verificar envio</button>
+                                        <div class="cc_recovery" t-if="live and !msg.revoked and (msg.can_resume or (canCheck and !ticks[msg.state]))">
+                                            <button t-if="canCheck" t-att-disabled="state.busy" t-on-click="() => this.perform('check', msg.id)">Verificar envio</button>
                                             <button t-if="msg.can_resume" t-att-disabled="state.busy" t-on-click="() => this.perform('resume', msg.id)">Retomar envio</button>
                                         </div>
                                     </div>
@@ -560,7 +569,7 @@
                                             <DropdownItem t-if="file" onSelected="() => this.download(msg)">
                                                 <i class="fa fa-download fa-fw" aria-hidden="true"/> Baixar
                                             </DropdownItem>
-                                            <DropdownItem t-if="live and msg.can_check and ticks[msg.state]" onSelected="() => this.perform('check', msg.id)">
+                                            <DropdownItem t-if="canCheck and ticks[msg.state]" onSelected="() => this.perform('check', msg.id)">
                                                 <i class="fa fa-check fa-fw" aria-hidden="true"/> Verificar envio
                                             </DropdownItem>
                                         </Dropdown>
@@ -617,10 +626,11 @@
                                 <button t-att-disabled="state.busy" t-on-click="() => draft.replyTo = false">Cancelar resposta</button>
                             </div>
                             <div t-if="canPost and draft" class="cc_line cc_entry">
-                                <Interactive t-if="live and !draft.note and !c.blocked and c.box.interactive and !draft.file and !draft.recording and !draft.replyTo"
-                                    t-key="c.id" conversation="c" busy="state.busy || imagePaste.state.pending" refresh="refreshSoon"/>
-                                <MediaInput t-if="live and !draft.note and !c.blocked"
-                                    t-key="c.id" draft="draft" busy="state.busy || imagePaste.state.pending"
+                                <t t-set="canText" t-value="!live or draft.note or draft.file or caps.includes('text')"/>
+                                <Interactive t-if="live and !draft.note and !c.blocked and c.destination and !draft.file and !draft.recording and !draft.replyTo"
+                                    t-key="routeKey" conversation="c" busy="state.busy || imagePaste.state.pending" refresh="refreshSoon"/>
+                                <MediaInput box="c.box" t-if="live and !draft.note and !c.blocked and c.destination"
+                                    t-key="routeKey" draft="draft" busy="state.busy || imagePaste.state.pending"
                                     onImage="imagePaste.prepare"/>
                                 <small t-if="imagePaste.state.pending and !imagePaste.state.replacement" role="status">Conferindo imagem…</small>
                                 <dialog t-if="imagePaste.state.replacement" class="cc_action_dialog cc_replace_image"
@@ -633,9 +643,9 @@
                                         <button type="button" class="cc_primary" t-on-click="imagePaste.accept">Substituir</button>
                                     </div>
                                 </dialog>
-                                <GroupMention t-if="c.mentions and live and !draft.note and !draft.file and !draft.recording and !c.blocked"
-                                    t-key="c.id" channelId="c.id" draft="draft" busy="!!(state.busy or imagePaste.state.pending)"/>
-                                <button t-if="!draft.voice and !draft.recording" type="button" class="cc_quick_toggle"
+                                <GroupMention t-if="c.mentions and caps.includes('mentions') and live and !draft.note and !draft.file and !draft.recording and !c.blocked"
+                                    t-key="routeKey" channelId="c.id" draft="draft" busy="!!(state.busy or imagePaste.state.pending)"/>
+                                <button t-if="canText and !draft.voice and !draft.recording" type="button" class="cc_quick_toggle"
                                         title="Respostas rápidas (/)" aria-label="Respostas rápidas"
                                         t-att-aria-expanded="quick.state.open ? 'true' : 'false'"
                                         t-att-disabled="state.busy || imagePaste.state.pending" t-on-click="quick.toggle">
@@ -646,9 +656,9 @@
                                           t-on-selectionchange="quick.check" t-on-click="quick.check" t-on-keyup="quick.check"
                                           t-att-aria-controls="quick.state.open ? 'cc_quick_list' : false" aria-autocomplete="list"
                                           t-att-aria-activedescendant="quick.state.rows.length ? 'cc_q_' + quick.state.rows[quick.state.selected].id : false"
-                                          t-if="!draft.voice and !draft.recording" class="cc_grow" rows="1" t-model="draft.body" aria-label="Rascunho" aria-keyshortcuts="Alt+M" t-att-maxlength="draft.file ? 1024 : 8000" t-att-disabled="state.busy"
-                                          t-att-placeholder="draft.file ? 'Legenda opcional' : draft.note ? 'Somente para a equipe' : live ? 'Mensagem ou cole uma imagem' : 'Simulação sem envio real'"/>
-                                <button class="cc_primary cc_send" t-att-disabled="state.busy || draft.saveState === 'conflict' || quick.state.inserting || imagePaste.state.pending || draft.recording || (!draft.body.trim() and !draft.file) || (c.blocked and !draft.note) || !!(quoted and (quoted.revoked || !quoted.quotable))" t-on-click="submit">
+                                          t-if="(canText or draft.body or caps.includes('image')) and !draft.voice and !draft.recording" class="cc_grow" rows="1" t-model="draft.body" aria-label="Rascunho" aria-keyshortcuts="Alt+M" t-att-maxlength="draft.file ? 1024 : 8000" t-att-disabled="state.busy"
+                                          t-att-placeholder="draft.file ? 'Legenda opcional' : draft.note ? 'Somente para a equipe' : !live ? 'Simulação sem envio real' : !canText ? 'Cole uma imagem' : caps.includes('image') ? 'Mensagem ou cole uma imagem' : 'Mensagem'"/>
+                                <button t-if="canText" class="cc_primary cc_send" t-att-disabled="state.busy || (draft.replyTo and !caps.includes('reply')) || draft.saveState === 'conflict' || quick.state.inserting || imagePaste.state.pending || draft.recording || (!draft.body.trim() and !draft.file) || ((c.blocked or (live and !c.destination)) and !draft.note) || !!(quoted and (quoted.revoked || !quoted.quotable))" t-on-click="submit">
                                     <t t-if="draft.note">Anotar</t><t t-elif="live and c.kind === 'group'">Enviar ao grupo</t><t t-elif="live">Enviar</t><t t-else="">Simular envio</t>
                                 </button>
                             </div>
@@ -661,7 +671,7 @@
                     <t t-set="h" t-value="layout.handles.details"/><t t-set="label" t-value="'Largura dos detalhes'"/>
                 </t>
                 <button t-if="layout.open and !layout.dock" class="cc_scrim" tabindex="-1" aria-label="Voltar à conversa" t-on-click="toggleContext"/>
-                <ContextPanel t-if="layout.open" t-key="c.id + ':' + (c.contact and [c.contact.id, c.contact.parent_id, c.contact.commercial].join('/')) + ':' + c.member"
+                <ContextPanel t-if="layout.open" t-key="routeKey + ':' + (c.contact and [c.contact.id, c.contact.parent_id, c.contact.commercial].join('/')) + ':' + c.member"
                     row="c" busy="!!(state.busy or (state.drafts[c.id] and state.drafts[c.id].recording))"
                     revision="state.messages" close.bind="toggleContext" changed.bind="contactChanged" photo="refreshListSoon"
                     gallery="() => state.gallery = c.id" movements="() => state.movements = c.id"/>

@@ -51,7 +51,10 @@
     </t>
     <t t-name="contact_center_ui.MediaInput" owl="1">
         <t t-set="d" t-value="props.draft"/>
-        <div class="cc_line cc_upload" t-att-class="{cc_selected: d.file or d.recording}">
+        <t t-set="caps" t-value="props.box.capabilities"/>
+        <t t-set="types" t-value="accept"/>
+        <t t-set="voice" t-value="mic and caps.includes('voice')"/>
+        <div t-if="d.recording or d.file or types or voice" class="cc_line cc_upload" t-att-class="{cc_selected: d.file or d.recording}">
             <t t-if="d.recording">
                 <span class="cc_grow"><i class="fa fa-circle text-danger"/> Gravando · até 2 min</span>
                 <button class="cc_outline" t-on-click="() => this.stop(false)">Parar</button>
@@ -81,8 +84,8 @@
                 </t>
                 <span t-else="" class="cc_cut cc_grow" t-esc="d.file.name"/>
                 <small t-esc="size"/>
-                <label t-if="video" class="cc_line">
-                    <input type="checkbox" t-model="d.videoNote" t-att-disabled="props.busy"/> Nota de vídeo
+                <label t-if="video and caps.includes('ptv')" class="cc_line">
+                    <input type="checkbox" t-model="d.videoNote" t-att-disabled="props.busy or !caps.includes('video')"/> Nota de vídeo
                 </label>
                 <small t-if="d.more?.length" role="status" class="cc_batch">
                     Mais <t t-esc="d.more.length"/> · legenda e citação no primeiro
@@ -92,12 +95,11 @@
                         aria-label="Remover arquivo"><i class="fa fa-times" aria-hidden="true"/> Remover</button>
             </t>
             <t t-else="">
-                <input type="file" multiple="multiple" t-ref="picker" class="d-none" t-on-change="pick"
-                       accept="application/pdf,image/jpeg,image/png,audio/ogg,audio/mpeg,audio/mp4,.opus,.m4a,.mp4,.gif,.webp,.txt,.csv,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.zip,.rar,.7z"/>
-                <button aria-label="Anexar" title="Fotos, áudio, MP4, GIF, figurinha WebP ou documentos. Até 37 MiB por arquivo. Cole PNG ou JPEG no campo de mensagem." t-on-click="() => this.picker.el.click()" t-att-disabled="props.busy">
+                <input t-if="types" type="file" multiple="multiple" t-ref="picker" class="d-none" t-on-change="pick" t-att-accept="types"/>
+                <button t-if="types" aria-label="Anexar" t-attf-title="Anexar · até {{limit}} por arquivo" t-on-click="() => this.picker.el.click()" t-att-disabled="props.busy">
                     <i class="fa fa-paperclip" aria-hidden="true"/>
                 </button>
-                <button t-if="mic" aria-label="Gravar voz" title="Gravar voz" t-on-click="record" t-att-disabled="props.busy || !!d.body.trim()">
+                <button t-if="voice" aria-label="Gravar voz" title="Gravar voz" t-on-click="record" t-att-disabled="props.busy || !!d.body.trim()">
                     <i class="fa fa-microphone" aria-hidden="true"/>
                 </button>
             </t>

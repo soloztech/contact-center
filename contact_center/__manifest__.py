@@ -1,6 +1,6 @@
 {
-    "name": "Contact Center",
-    "version": "16.0.0.30.0",
+    "name": "Central de Atendimento",
+    "version": "16.0.0.34.3",
     "development_status": "Alpha",
     "category": "Productivity/Discuss",
     "license": "AGPL-3",

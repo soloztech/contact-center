@@ -27,7 +27,8 @@
         <field name="view_mode">tree,form</field>
     </record>
     <!-- One actionless root: optional modules contribute their own entries. -->
-    <menuitem id="menu_root" name="Contact Center" sequence="45"/>
+    <menuitem id="menu_root" name="Central de Atendimento" sequence="45"
+              web_icon="contact_center,static/description/icon.png"/>
     <menuitem id="admin_root" name="Configuração" parent="menu_root" sequence="80" groups="group_manager"/>
     <menuitem id="menu_technical" name="Técnico" parent="menu_root" sequence="90" groups="base.group_system"/>
     <menuitem id="menu_records" name="Registros da Central" parent="menu_technical" sequence="20" groups="base.group_system"/>

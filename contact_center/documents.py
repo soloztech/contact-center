@@ -162,11 +162,41 @@ class Inbox(models.Model):
     def _document_route(self, ch, partner):
         raise UserError(_("Esta caixa não permite o envio de documentos."))
 
+    def _check_document_phone(self, partner, phone):
+        # Match the international number exactly. A second holder may be outside
+        # the operator's portfolio. Check existence only, never disclose who.
+        matching = {
+            value for value in (partner.phone, partner.mobile)
+            if value and re.fullmatch(r"\+?[0-9 .()-]+", value)
+            and re.sub(r"\D", "", value) == phone[1:]
+        }
+        if not matching:
+            raise UserError(_("Confira o telefone com DDI e o titular do documento."))
+        values = list(matching | {phone, phone[1:]})
+        numbers = ["|", ("mobile", "in", values), ("phone", "in", values)]
+        if "phone_sanitized" in partner._fields:
+            numbers = ["|", ("phone_sanitized", "=", phone)] + numbers
+        if partner.sudo().search([
+            ("id", "!=", partner.id), ("company_id", "in", [False, self.env.company.id]),
+            ("type", "=", "contact"), ("partner_share", "=", True),
+        ] + numbers, limit=1):
+            raise UserError(_("Telefone ambíguo. Revise o cadastro antes de compartilhar."))
+
     def _document_attempt(self, key):
-        return False
+        return self.env["mail.message"].sudo().search([
+            ("cc_sender_id", "=", self.env.uid), ("cc_send_key", "=", key),
+        ], limit=1)
 
     def _send_document_file(self, ch, key, destination, filename, raw):
-        raise UserError(_("Esta caixa não permite o envio de documentos."))
+        # The document route and snapshot are validated by _pdf_details.
+        # Reuse the normal send path to avoid connector-specific PDF transports.
+        if not self._can_send_documents(ch):
+            raise UserError(_("Esta caixa não permite o envio de documentos."))
+        self.sudo(False).perform(ch.id, "send", dict(
+            key=key, destination=destination, text="", upload=dict(raw=raw, name=filename),
+        ))
+        self.env["mail.message"].flush_model(["cc_sender_id", "cc_send_key"])
+        return self._document_attempt(key).ensure_one()
 
     def _pdf_report(self, doc):
         definition = self._document_types().get(doc._name)

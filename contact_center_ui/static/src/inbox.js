@@ -22,7 +22,7 @@ import { useTextDraft } from "./drafts";
 import { useImagePaste } from "./image_paste";
 import { useQuickReplies } from "./quick_replies";
 import { ForwardDialog } from "./forward";
-import { MediaCard, MediaInput, uploadFiles, mediaLabel, mediaUrl } from "./media";
+import { MediaCard, MediaInput, checkAttachment, uploadFiles, mediaLabel, mediaUrl } from "./media";
 
 function filters() {
     return {
@@ -185,7 +185,8 @@ class Inbox extends Component {
             const c = this.state.current;
             const msg = this.state.messages.find(m => m.id === f.message.id);
             if (!c?.member || c.id !== f.source || c.resolved || c.blocked || c.mode !== "live"
-                || !msg?.forwardable || msg.body !== f.message.body || msg.media?.id !== f.message.media?.id) {
+                || c.box.provider !== f.provider || !c.box.capabilities.includes("forward") || !msg?.forwardable
+                || msg.body !== f.message.body || msg.media?.id !== f.message.media?.id) {
                 f.close();
             }
         }, () => [this.state.current, this.state.messages]);
@@ -333,7 +334,7 @@ class Inbox extends Component {
     }
 
     get availableBoxes() {
-        return this.state.boxes.filter(box => box.can_start);
+        return this.state.boxes.filter(box => box.can_start && box.capabilities.includes("start"));
     }
 
     newConversation() {
@@ -350,7 +351,7 @@ class Inbox extends Component {
         if (this.background) {
             await this.background;
         }
-        if (s.busy || !form.box || !form.phone.trim()) {
+        if (s.busy || !form.phone.trim() || !this.availableBoxes.some(box => String(box.id) === form.box)) {
             return;
         }
         form.error = "";
@@ -390,7 +391,10 @@ class Inbox extends Component {
         if (next_wake > 0) {
             this.wakeTimer = setTimeout(this.refreshListSoon, Math.min(next_wake * 1000 + 250, 2e9));
         }
+        const byId = new Map(boxes.map(box => [box.id, box]));
+        for (const box of boxes) box.capabilities ??= [];
         const decorate = row => {
+            const box = byId.get(row.box_id);
             const member = row.member_ids.includes(me);
             const views = ["all"];
             if (s.filter.agent && row.member_ids.includes(s.filter.agent)) views.push("agent");
@@ -403,10 +407,10 @@ class Inbox extends Component {
             }
             return {
                 ...row, ...dateParts(row.date), member,
-                mode: row.read_only ? "observe" : boxes.find(box => box.id === row.box_id).mode,
+                mode: row.read_only ? "observe" : box.mode,
                 views: row.archived ? ["archived"] : row.snoozed_until ? ["snoozed"] : views,
                 wake: row.snoozed_until && dateParts(row.snoozed_until).stamp,
-                box: boxes.find(box => box.id === row.box_id),
+                box,
                 labels: labels.filter(label => row.tag_ids.includes(label.id)),
                 initials: row.kind === "group" ? "#" :
                     (row.contact?.name || row.name).trim().split(/\s+/).slice(0, 2).map(word => word[0]).join("").toUpperCase(),
@@ -483,6 +487,7 @@ class Inbox extends Component {
     async refreshReceipts() {
         const { current, messages } = this.state;
         if (current?.kind !== "direct") return true;
+        if (!current.box.capabilities.includes("receipts")) return false;
         const pending = messages.filter(m => m.direction === "out" && !m.revoked && (
             ["accepted", "sent", "delivered"].includes(m.state) ||
             (m.state === "read" && ["voice", "audio"].includes(m.media?.kind))
@@ -510,7 +515,7 @@ class Inbox extends Component {
         const c = this.state.current;
         const d = this.state.drafts[c?.id];
         if (!d || d.note || d.replyTo || d.file || d.recording || !c?.latest_id ||
-            !c.destination || c.blocked || !c.box.interactive || c.mode !== "live") return;
+            !c.destination || c.blocked || !c.box.capabilities.includes("link") || c.mode !== "live") return;
         const urls = d.body.match(/https?:\/\/[^\s]+/gi);
         const url = urls?.[0];
         if (!url || urls.length !== 1 || url.length > 2048 || d.noPreview === url ||
@@ -611,7 +616,7 @@ class Inbox extends Component {
             s.hasOlder = more;
             s.current = row;
             if (!passive) s.screen = "chat";
-            if (action === "send" && row.mode === "live" && messages.at(-1)?.can_check) {
+            if (action === "send" && row.mode === "live" && row.box.capabilities.includes("receipts") && messages.at(-1)?.can_check) {
                 this.refreshSoon();
             }
             if (loaded) s.drafts[id] = loaded;
@@ -727,13 +732,13 @@ class Inbox extends Component {
 
     about() {
         this.notification.add(_t("Versão Alpha. Caixas reais enviam mensagens de verdade."),
-            { title: "Contact Center 0.24.0", type: "info" });
+            { title: _t("Central de Atendimento"), type: "info" });
     }
 
     reply(msg) {
         const s = this.state;
         const draft = s.drafts[s.current?.id];
-        if (s.busy || !draft || draft.note || !msg.quotable) return;
+        if (s.busy || !draft || draft.note || !msg.quotable || !s.current.box.capabilities.includes("reply")) return;
         draft.replyTo = msg.id;
         this.input.el?.focus();
     }
@@ -759,12 +764,12 @@ class Inbox extends Component {
         const draft = this.state.drafts[c?.id];
         return c?.member && !c.resolved && !c.blocked && c.mode === "live" && c.destination
             && draft && !draft.note && !draft.recording && !msg.revoked && msg.direction !== "note"
-            && msg["can_" + action];
+            && c.box.capabilities.includes(action) && msg["can_" + action];
     }
 
-    validInteraction({ channelId, destination, message, action }) {
+    validInteraction({ channelId, provider, destination, message, action }) {
         const c = this.state.current;
-        if (c?.id !== channelId || c.destination !== destination) return false;
+        if (c?.id !== channelId || c.box.provider !== provider || c.destination !== destination) return false;
         const msg = this.state.messages.find(m => m.id === message.id);
         if (!msg || msg.revoked || msg.body !== message.body || msg.media?.id !== message.media?.id) {
             return false;
@@ -780,7 +785,7 @@ class Inbox extends Component {
         const s = this.state;
         if (s.busy || !s.current || s.interaction) return;
         const interaction = {
-            channelId: s.current.id, destination: s.current.destination, message, action,
+            channelId: s.current.id, provider: s.current.box.provider, destination: s.current.destination, message, action,
             text: message.body, key: operationKey(),
             mine: message.reactions?.find(r => r.mine)?.emoji,
         };
@@ -796,7 +801,7 @@ class Inbox extends Component {
             if (this.background) await this.background;
             if (s.interaction !== a || !this.validInteraction(a)) return;
             const result = await this.orm.call("cc.inbox", "message_action", [
-                a.channelId, a.message.id, a.action, value, a.key, a.action === "react" ? null : a.message.body,
+                a.channelId, a.message.id, a.action, value, a.key, a.action === "react" ? null : a.message.body, a.provider,
             ]);
             const warning = !["accepted", "pending", "confirmed"].includes(result);
             this.notification.add(this.actionStatus[result] || this.actionStatus.unknown, {
@@ -813,12 +818,13 @@ class Inbox extends Component {
     }
 
     forward(msg) {
-        if (!this.state.busy && this.state.current) {
+        if (!this.state.busy && msg.forwardable && this.state.current?.box.capabilities.includes("forward")) {
             const source = this.state.current.id;
+            const provider = this.state.current.box.provider;
             const close = this.addDialog(ForwardDialog, {
-                source, message: msg, requestKey: operationKey(),
+                source, provider, message: msg, requestKey: operationKey(),
             }, { onClose: () => { this.forwarding = null; } });
-            this.forwarding = { source, message: msg, close };
+            this.forwarding = { source, provider, message: msg, close };
         }
     }
 
@@ -845,6 +851,16 @@ class Inbox extends Component {
                 return this.notification.add(_t("Figurinha e nota de vídeo não admitem legenda."), { type: "warning" });
             }
             const mentions = mentionsFor(draft);
+            const { capabilities } = current.box;
+            if ((!draft.file && !capabilities.includes("text")) || (draft.replyTo && !capabilities.includes("reply"))
+                || (mentions.length && !capabilities.includes("mentions"))) {
+                return this.notification.add(_t("Essa ação não está disponível nesta caixa."), { type: "warning" });
+            }
+            if (draft.file) {
+                const kind = draft.voice ? "voice" : draft.videoNote ? "ptv" : undefined;
+                const problem = checkAttachment(draft, draft.file, current.box, kind);
+                if (problem) return this.notification.add(problem, { type: "warning" });
+            }
             if (draft.file && mentions.length) {
                 return this.notification.add(_t("Remova a menção ou o anexo para enviar."), { type: "warning" });
             }
@@ -852,7 +868,8 @@ class Inbox extends Component {
             const attempt = draft.attempt;
             if (!attempt || attempt.link_url !== link?.url || attempt.text !== text || attempt.reply_to !== draft.replyTo || attempt.file !== (draft.file || undefined)
                 || !!attempt.videoNote !== !!draft.videoNote || JSON.stringify(mentions) !== JSON.stringify(attempt.mentions || [])) {
-                draft.attempt = { text, key: operationKey(), reply_to: draft.replyTo, destination: current.destination };
+                draft.attempt = { text, key: operationKey(), reply_to: draft.replyTo,
+                    destination: current.destination, provider: current.box.provider };
                 if (draft.file) Object.assign(draft.attempt, { file: draft.file, voice: draft.voice, videoNote: draft.videoNote });
                 else if (mentions.length) draft.attempt.mentions = mentions;
                 else if (link) draft.attempt.link_url = link.url;

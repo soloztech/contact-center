@@ -9,7 +9,7 @@ QUnit.module("Contact Center clipboard", hooks => {
     class Composer extends Component {
         setup() {
             this.state = useState({
-                current: { id: 1, member: true, mode: "live", destination: "test" },
+                current: { id: 1, member: true, mode: "live", destination: "test", box: { capabilities: ["image"] } },
                 drafts: { 1: { body: "Olá!", mode: "live", replyTo: 7 } },
             });
             this.notification = { add: () => this.warned = true };
@@ -66,6 +66,14 @@ QUnit.module("Contact Center clipboard", hooks => {
         await work;
         assert.notOk(draft.file);
         inbox.state.current.member = true;
+        const switched = paste(image);
+        inbox.state.current.box.provider = "other";
+        await switched;
+        assert.notOk(draft.file);
+        inbox.state.current.box.capabilities = ["file"];
+        await paste(image);
+        assert.notOk(draft.file);
+        inbox.state.current.box.capabilities = ["image"];
         await paste(image, image);
         assert.notOk(draft.file);
         await paste(new Blob(["invalid"], { type: "image/png" }));

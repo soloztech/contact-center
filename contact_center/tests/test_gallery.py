@@ -1,10 +1,15 @@
 # License AGPL-3.0-or-later
 from datetime import datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from werkzeug.wrappers import Response
 
 from odoo.exceptions import AccessError, ValidationError
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase, new_test_user
 
+from .. import controllers
 from ..gallery import PAGE
 
 PDF = dict(
@@ -31,6 +36,75 @@ class TestGallery(TransactionCase):
         if content:
             msg._cc_attach(content)
         return msg
+
+    def test_original_files_recheck_both_owners_without_claiming_them(self):
+        source = self.box.sudo().create(dict(name="Source", user_ids=[(4, self.reader.id)]))
+        restricted = self.box.sudo().create(dict(name="Restricted"))
+        File = self.env["ir.attachment"].sudo()
+
+        def attach(owner, name, **kw):
+            return File.create(dict(name=name, res_model=owner._name, res_id=owner.id, raw=PDF["raw"], **kw))
+
+        visible = attach(source, "original.pdf")
+        same = attach(self.first, "message.pdf")
+        local = attach(self.ch, "channel.pdf")
+        hidden = attach(restricted, "hidden.pdf")
+        cross = attach(self.add("Other", content=None), "other.pdf")
+        unlinked = attach(source, "unlinked.pdf")
+        files = visible | same | local | hidden | cross
+        self.first.write(dict(attachment_ids=[(6, 0, files.ids)]))
+
+        def row():
+            return next(m for m in self.panel.get_messages(self.ch.id) if m["id"] == self.first.id)
+
+        self.assertNotIn("original_files", row())
+        self.first.cc_media_state = "linked"
+        self.assertFalse(row()["media"])
+        self.assertCountEqual(row()["original_files"], [
+            {"id": f.id, "name": f.name} for f in (visible | same | local)
+        ])
+        self.assertFalse(self.first._cc_file())
+        self.assertFalse(self.panel.get_files(self.ch.id)["items"])
+        req = SimpleNamespace(env=self.panel.env, not_found=lambda: Response(status=404))
+        with patch.object(controllers, "request", req), patch.object(
+            type(self.env["ir.binary"]), "_get_stream_from"
+        ) as get_stream:
+            stream = get_stream.return_value
+            stream.type = "data"
+            stream.get_response.return_value = Response(status=200)
+            download = controllers.Media().content
+            response = download(self.first.id, visible.id)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("no-store", response.headers["Cache-Control"])
+            stream.get_response.assert_called_once_with(as_attachment=True, max_age=0)
+            for file in (hidden, cross, unlinked):
+                self.assertEqual(download(self.first.id, file.id).status_code, 404)
+            source.user_ids = False
+            self.assertNotIn(visible.id, [f["id"] for f in row()["original_files"]])
+            self.assertEqual(download(self.first.id, visible.id).status_code, 404)
+            self.box.user_ids = False
+            self.assertEqual(download(self.first.id, local.id).status_code, 404)
+            get_stream.assert_called_once()
+        self.assertEqual((visible.res_model, visible.res_id), (source._name, source.id))
+        self.assertFalse(visible.access_token or visible.public)
+
+    def test_original_files_exclude_unsafe_sources_and_expired_history(self):
+        owner = self.reader.partner_id
+        values = dict(name="owner.pdf", raw=PDF["raw"], res_model=owner._name, res_id=owner.id)
+        files = self.env["ir.attachment"].sudo().create([
+            dict(values, public=True), dict(values, access_token="private-bearer"),
+            dict(values, res_id=2147483647), dict(values, res_field="deleted_field"),
+        ])
+        self.first.write(dict(cc_media_state="linked", attachment_ids=[(6, 0, files.ids)]))
+        self.assertNotIn("original_files", self.panel.get_messages(self.ch.id)[0])
+        valid = self.env["ir.attachment"].sudo().create(values)
+        self.first.write({"attachment_ids": [(4, valid.id)]})
+        self.assertEqual(self.panel.get_messages(self.ch.id)[0]["original_files"],
+                         [{"id": valid.id, "name": valid.name}])
+        for flag in ("cc_expired", "cc_media_expired", "cc_revoked"):
+            self.first.write({flag: True})
+            self.assertNotIn("original_files", self.panel.get_messages(self.ch.id)[0])
+            self.first.write({flag: False})
 
     def test_context_seeks_before_recent_page_and_preserves_read_state(self):
         ordered = [self.add(str(i), content=None) for i in range(12)]

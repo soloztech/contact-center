@@ -1,11 +1,56 @@
 # License AGPL-3.0-or-later
 """Only local, authorized thumbnails. Never fetch profile photos to render a page."""
 import base64
+from io import BytesIO
+from urllib.parse import urlsplit
+
+import requests
+from PIL import Image
+from urllib3.exceptions import HTTPError
 
 from odoo import http, models
 from odoo.exceptions import AccessError, MissingError
 from odoo.http import request
 from odoo.tools.mimetypes import guess_mimetype
+
+
+PICTURE_LIMIT = 1024 * 1024
+
+
+def picture(result, field, host):
+    """Validate relay bytes and direct CDN responses identically. No remote markup."""
+    try:
+        if "cc_photo" in result:
+            encoded = result["cc_photo"]
+            if not encoded:
+                return False
+            if not isinstance(encoded, str) or len(encoded) > 4 * ((PICTURE_LIMIT + 2) // 3):
+                raise ValueError()
+            raw = base64.b64decode(encoded, validate=True)
+        else:
+            url = result.get(field)
+            if not url:
+                return False
+            parsed = urlsplit(url)
+            if parsed.scheme != "https" or parsed.netloc != host:
+                raise ValueError()
+            with requests.get(url, stream=True, timeout=(3, 5), allow_redirects=False,
+                              headers={"Accept-Encoding": "identity"}) as response:
+                if (response.status_code != 200
+                        or response.headers.get("Content-Encoding", "identity") != "identity"):
+                    raise ValueError()
+                raw = response.raw.read(PICTURE_LIMIT + 1)
+        if len(raw) > PICTURE_LIMIT:
+            raise ValueError()
+        with Image.open(BytesIO(raw), formats=["JPEG", "PNG"]) as image:
+            if image.width * image.height > 4_000_000:
+                raise ValueError()
+            image.thumbnail((384, 384))
+            out = BytesIO()
+            image.convert("RGB").save(out, format="JPEG", quality=85)
+        return base64.b64encode(out.getvalue()).decode()
+    except (requests.RequestException, HTTPError, OSError, ValueError, Image.DecompressionBombError):
+        raise ValueError() from None
 
 
 class Inbox(models.Model):

@@ -46,8 +46,9 @@ class Inbox(models.Model):
     )
 
     def _group_sources(self):
-        """Connectors map authorized inbox IDs to their local directory adapter."""
-        return {}
+        """Use the same route as the panel, including a read-only directory."""
+        return {bid: adapter for bid, (adapter, _live) in self._routes().items()
+                if getattr(adapter, "_cc_group_source", False)}
 
     def _require_group_manager(self):
         self.ensure_one()
@@ -191,12 +192,9 @@ class Inbox(models.Model):
     @api.model
     def set_group_access(self, box_id, key, mode, policy, configured, offset=0, channel_id=False):
         box, source, channel = self._group_scope(box_id, offset, channel_id)
-        return box._set_group(source, key, mode, policy, configured, offset, channel)
-
-    def _set_group(self, source, key, mode, policy, configured, offset, channel):
         if not isinstance(key, str) or not key or len(key) > 512 or mode not in ("off", "receive", "reply"):
             raise ValidationError(_("Opção de grupo inválida."))
-        if self.group_policy != policy:
+        if box.group_policy != policy:
             raise UserError(_("A política da caixa mudou. Atualize a lista de grupos."))
         if policy == "none" and mode != "off":
             raise AccessError(_("A recepção de grupos está desativada nesta caixa."))
@@ -204,8 +202,8 @@ class Inbox(models.Model):
             raise UserError(_("Para bloquear grupos, escolha Todos, exceto selecionados na caixa."))
         if mode == "reply" and not source._can_send():
             raise AccessError(_("Envio indisponível nesta caixa."))
-        group = self._group_record(key)
-        aliases = self.env["cc.alias"].sudo().search([("box_id", "=", self.id), ("key", "=", key)])
+        group = box._group_record(key)
+        aliases = box.env["cc.alias"].sudo().search([("box_id", "=", box.id), ("key", "=", key)])
         ch = aliases.channel_id
         if (channel and (ch != channel or not group)) or (ch and not ch.cc_is_group):
             raise AccessError(_("O grupo não corresponde à conversa."))
@@ -214,22 +212,21 @@ class Inbox(models.Model):
         # Reading or blocking an existing group needs no remote call.
         if channel and mode != "off" and configured in ("off", "auto"):
             name = source._cc_group_name(key)
-        elif not group or (mode != "off" and not channel and (
-                configured in ("off", "auto") or offset != -1)):
+        elif not group or (mode != "off" and not channel):
             page, _more = source._cc_group_page(offset)
             if key not in page:
                 raise UserError(_("Grupo ausente da página verificada. Atualize a lista."))
             name = page[key]
         else:
             name = group.name
-        self._lock_team_access()
+        box._lock_team_access()
         vals = dict(name=name, mode=mode)
         if mode != "off" and (not group or group_mode(policy, configured) == "off"):
             vals["since"] = fields.Datetime.now()
         if group:
             group.write(vals)
         else:
-            group = self.env["cc.group"].sudo().create(dict(vals, box_id=self.id, key=key))
+            group = box.env["cc.group"].sudo().create(dict(vals, box_id=box.id, key=key))
             source._cc_bind_group(group)
         if ch:
             ch._cc_lock(change=True)
@@ -237,5 +234,5 @@ class Inbox(models.Model):
                 ch.name = name
         if mode != "reply":
             source._cc_cancel_groups(group, ch)
-        self._notify_agents()
-        return self._group_row(key, name, mode, ch.id or False)
+        box._notify_agents()
+        return box._group_row(key, name, mode, ch.id or False)

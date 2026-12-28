@@ -1,5 +1,5 @@
 # License AGPL-3.0-or-later
-"""Run via odoo shell --no-http on a fresh disposable cc_test_unread[_old].
+"""Run via odoo shell --no-http on a fresh disposable cc_test_unread.
 
 Commits 10,000 synthetic note threads and one conversation with a real ORM
 write conflict. No network or external credentials. Drop the DB afterwards.
@@ -24,7 +24,7 @@ FIRST_ID = 10000000
 
 def setup(db):
     cr = db.cr
-    assert cr.dbname in ("cc_test_unread", "cc_test_unread_old")
+    assert cr.dbname == "cc_test_unread"
     assert not db["cc.inbox"].with_context(active_test=False).search_count([])
     companies = [db.company.id, db["res.company"].create({"name": "Other lab"}).id]
     group = db.ref("contact_center.group_agent").id
