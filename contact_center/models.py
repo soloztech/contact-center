@@ -169,6 +169,8 @@ class Channel(models.Model):
         participant=False,
         media_kind=False,
         ad_origin=False,
+        connection=False,
+        generation=False,
     ):
         self.ensure_one()
         if not self.env.su:
@@ -195,6 +197,8 @@ class Channel(models.Model):
                 "cc_external_id": native_id,
                 "cc_external_source": external_source,
                 "cc_origin": ad_origin,
+                "cc_connection_id": connection and connection.id,
+                "cc_generation": generation,
                 "cc_state": False
                 if internal
                 else "received"
@@ -207,7 +211,7 @@ class Channel(models.Model):
 
     def _cc_reject(self):
         if not self.env.su and self.sudo().mapped("cc_box_id"):
-            raise AccessError(_("Use the Contact Center panel."))
+            raise AccessError(_("Use o painel da Central de Atendimento."))
 
     def message_post(self, **kwargs):
         self._cc_reject()
@@ -247,7 +251,7 @@ class Membership(models.Model):
 
     def _cc_reject(self):
         if not self.env.su and self.sudo().channel_id.mapped("cc_box_id"):
-            raise AccessError(_("Use the Contact Center panel."))
+            raise AccessError(_("Use o painel da Central de Atendimento."))
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -314,7 +318,7 @@ class Message(models.Model):
     )
 
     def _cc_controls(self):
-        return {}
+        return dict(forwardable=False, quotable=False, can_check=False, can_resume=False)
 
     def init(self):
         super().init()
@@ -442,7 +446,8 @@ class AddressReview(models.Model):
         # Normally one PN and one LID. If orphaned updates conflict too,
         # hold every affected address, not just the previously known one.
         first, *others = sorted(keys)
-        for other in others:
+        # A single disputed identity has no proven counterpart to pair with it.
+        for other in others or [first]:
             if not self.search_count(
                 [
                     ("box_id", "=", box.id),

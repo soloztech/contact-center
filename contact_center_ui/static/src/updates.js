@@ -9,6 +9,7 @@ export function mergeRefresh(pending, incoming) {
 
 export function unchangedThread(before, after, messages) {
     return Boolean(before && after && before.latest_id && messages.at(-1)?.id === before.latest_id &&
+        before.box?.provider === after.box?.provider &&
         ["id", "box_id", "episode_id", "member", "latest_id", "preview", "mode", "blocked",
             "destination", "group_mode"].every(key => before[key] === after[key]));
 }

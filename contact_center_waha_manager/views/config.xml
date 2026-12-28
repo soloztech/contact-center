@@ -1,12 +1,12 @@
 <odoo>
     <record id="group_provision" model="res.groups">
-        <field name="name">Contact Center / WAHA provisioning</field>
-        <field name="implied_ids" eval="[(4,ref('contact_center_waha.group_waha'))]"/>
+        <field name="name">Central de Atendimento / Provisionamento da WAHA</field>
+        <field name="implied_ids" eval="[(4,ref('contact_center_whatsapp_waha.group_waha'))]"/>
     </record>
     <record id="manager_form" model="ir.ui.view">
         <field name="name">cc.waha.connection.manager</field>
         <field name="model">cc.waha.connection</field>
-        <field name="inherit_id" ref="contact_center_waha.conn_form"/>
+        <field name="inherit_id" ref="contact_center_whatsapp_waha.conn_form"/>
         <field name="arch" type="xml">
             <xpath expr="//sheet" position="inside">
                 <group string="Gestão de sessão" groups="contact_center_waha_manager.group_provision">

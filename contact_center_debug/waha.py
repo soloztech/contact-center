@@ -13,8 +13,8 @@ from time import perf_counter
 
 from odoo import SUPERUSER_ID, _, api, fields, http, models
 from odoo.addons.contact_center.inbox import CHANNEL
-from odoo.addons.contact_center_waha.controllers import Webhook
-from odoo.addons.contact_center_waha.gows import EVENTS, jid
+from odoo.addons.contact_center_whatsapp_waha.controllers import Webhook
+from odoo.addons.contact_center_whatsapp_waha.gows import EVENTS, is_bot_chat, jid
 from odoo.exceptions import AccessError
 from odoo.http import request
 
@@ -93,6 +93,8 @@ def _details(conn, event, normalized):
     raw = data["_data"]
     info = raw if event["event"] == "message.ack" else raw["Info"]
     peer = info["Chat"]
+    if is_bot_chat(peer):
+        return dict(reason="Conversa de bot fora do escopo", detail="Somente metadados")
     if info["IsGroup"] is True:
         group = conn._group(peer)
         if (
@@ -196,7 +198,9 @@ def _snapshot(trace, status, elapsed):
         elif level == "full" and not trace.get("queued"):
             details = _details(conn, event, trace.get("event", {}))
             if details:
-                values.update(details, event_ref=_text(event.get("id")))
+                values.update(details)
+                if "archive" in details:
+                    values["event_ref"] = _text(event.get("id"))
                 if msg:
                     channel = msg.cc_channel_id
                     values["channel_name"] = _text(channel.with_context(prefetch_fields=False).name)

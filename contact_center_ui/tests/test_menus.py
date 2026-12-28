@@ -36,7 +36,7 @@ class TestMenus(TransactionCase):
                         [
                             "contact_center",
                             "contact_center_ui",
-                            "contact_center_waha",
+                            "contact_center_whatsapp_waha",
                             "contact_center_waha_manager",
                             "contact_center_debug",
                         ],

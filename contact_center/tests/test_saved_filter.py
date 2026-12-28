@@ -191,6 +191,11 @@ class TestSavedFilter(TransactionCase):
         self.assertEqual(self.panel.get_panel(filters=dict(args, query="agencia"))["total"], 1)
         self.assertFalse(self.panel.get_panel(filters=dict(args, query="outro"))["total"])
 
+    def test_personal_criteria_round_trip(self):
+        criteria = dict(self.criteria, drafts=True, reminders=True)
+        self.panel.save_filter("Personal", criteria)
+        self.assertEqual(self.panel.list_filters()[0]["criteria"], criteria)
+
     def test_agent_criteria_types_and_access(self):
         for value in [0, True, -1, 2**31, str(self.b.id), [self.b.id], None]:
             with self.subTest(value=value), self.assertRaises(ValidationError):
@@ -211,6 +216,7 @@ class TestSavedFilter(TransactionCase):
             dict(query=""), dict(domain=[]), dict(channel_id=1), dict(user_id=self.b.id),
             dict(view="invalid"), dict(box=True), dict(kind="any"), dict(tags=[False]),
             dict(tags=self.label.ids * 2), dict(unread=1), dict(due="true"),
+            dict(drafts="yes"), dict(reminders=1),
             dict(start=False), dict(end="2026-02-30"), dict(start="2026-07-02", end="2026-07-01"),
         ):
             with self.subTest(change=change), self.assertRaises(ValidationError):

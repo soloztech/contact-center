@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <templates xml:space="preserve">
     <t t-name="contact_center_ui.Interactive" owl="1">
-        <button type="button" class="cc_more_content" t-on-click="open"
-                title="Enviar enquete, localização, contato e mais" aria-label="Mais opções de envio"
+        <t t-set="options" t-value="kinds"/>
+        <button t-if="options.length" type="button" class="cc_more_content" t-on-click="open"
+                title="Mais opções de envio" aria-label="Mais opções de envio"
                 t-att-disabled="busy or !props.conversation.destination">
             <i class="fa fa-plus-circle" aria-hidden="true"/>
         </button>
@@ -16,12 +17,12 @@
                 <fieldset t-att-disabled="busy">
                     <label>Tipo
                         <select t-model="state.kind" t-on-change="reset">
-                            <option value="poll">Enquete</option>
-                            <option value="location">Localização</option>
-                            <option value="contact">Contato</option>
-                            <option t-if="props.conversation.latest_id" value="event">Convite de evento</option>
-                            <option t-if="props.conversation.latest_id and props.conversation.kind !== 'group'" value="list">Lista interativa</option>
-                            <option t-if="props.conversation.latest_id" value="link">Link com prévia personalizada</option>
+                            <option t-if="options.includes('poll')" value="poll">Enquete</option>
+                            <option t-if="options.includes('location')" value="location">Localização</option>
+                            <option t-if="options.includes('contact')" value="contact">Contato</option>
+                            <option t-if="options.includes('event')" value="event">Convite de evento</option>
+                            <option t-if="options.includes('list')" value="list">Lista interativa</option>
+                            <option t-if="options.includes('link')" value="link">Link com prévia personalizada</option>
                         </select>
                     </label>
                     <label>
@@ -39,9 +40,9 @@
                         <label>Opções, uma por linha
                             <textarea rows="4" t-model="form.options" required="required" maxlength="1400"/>
                         </label>
-                        <small t-if="kind === 'poll'">A enquete soma os votos por opção. Use de 2 a 12 opções com até 100 caracteres cada.</small>
+                        <small t-if="kind === 'poll'">Use de 2 a <t t-esc="props.conversation.box.poll_limit || 12"/> opções com até 100 caracteres cada.</small>
                         <small t-else="">A pessoa toca em Escolher e responde com uma opção. Até 10 opções de 24 caracteres.</small>
-                        <label t-if="kind === 'poll'" class="cc_multiselect">
+                        <label t-if="kind === 'poll' and props.conversation.box.capabilities.includes('poll_multiple')" class="cc_multiselect">
                             <input type="checkbox" t-model="form.multiple"/> Permitir várias respostas
                         </label>
                     </t>
@@ -82,7 +83,7 @@
                 <div class="cc_line">
                     <button type="button" class="cc_outline" t-att-disabled="busy"
                             t-on-click="() => this.dialog.el.close()">Cancelar</button>
-                    <button type="submit" class="cc_primary" t-att-disabled="busy or destination !== props.conversation.destination">Enviar</button>
+                    <button type="submit" class="cc_primary" t-att-disabled="busy or !options.includes(kind) or destination !== props.conversation.destination">Enviar</button>
                 </div>
             </form>
         </dialog>
@@ -93,14 +94,15 @@
             <small t-if="poll.multiple">Várias respostas</small>
             <small t-else="">Uma resposta</small>
             <button t-foreach="poll.options" t-as="item" t-key="item.name" type="button"
-                    t-att-disabled="!poll.can_vote or props.busy or send.state.pending"
+                    t-att-disabled="!canVote or props.busy or send.state.pending"
                     t-att-aria-pressed="selected.includes(item.name) ? 'true' : 'false'"
                     t-on-click="() => this.toggle(item.name)">
-                <bdi t-esc="item.name"/><strong t-esc="item.votes"/>
+                <bdi t-esc="item.name"/><strong t-if="!poll.untracked" t-esc="item.votes"/>
             </button>
+            <small t-if="poll.untracked">Confira os votos no WhatsApp.</small>
             <small t-if="poll.failed" role="status">Alguns votos não puderam ser confirmados.</small>
-            <small t-if="poll.can_vote">O voto é da conta de WhatsApp da caixa.</small>
-            <button t-if="poll.can_vote and changed" type="button" class="cc_primary"
+            <small t-if="canVote">O voto é da conta da caixa.</small>
+            <button t-if="canVote and changed" type="button" class="cc_primary"
                     t-att-disabled="props.busy or send.state.pending" t-on-click="vote">
                 <t t-if="selected.length">Confirmar voto</t><t t-else="">Retirar voto</t>
             </button>

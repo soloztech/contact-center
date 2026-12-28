@@ -1,6 +1,6 @@
 <odoo>
     <record id="group_debug" model="res.groups">
-        <field name="name">Contact Center / Webhook Debug</field>
+        <field name="name">Central de Atendimento / Diagnóstico de webhooks</field>
     </record>
     <record id="rule_event" model="ir.rule">
         <field name="name">Contact Center | privileged diagnostics within assigned inboxes</field>

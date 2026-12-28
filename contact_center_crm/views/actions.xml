@@ -1,12 +1,54 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
+    <record id="group_crm_reader" model="res.groups">
+        <field name="name">Central de Atendimento / Consulta pelo CRM</field>
+        <field name="implied_ids" eval="[(4, ref('base.group_user'))]"/>
+    </record>
+    <record id="action_crm_history" model="ir.actions.client">
+        <field name="name">Consultar histórico</field>
+        <field name="tag">contact_center_crm.history</field>
+    </record>
+    <record id="lead_history_form" model="ir.ui.view">
+        <field name="name">crm.lead.form.cc.history</field>
+        <field name="model">crm.lead</field>
+        <field name="inherit_id" ref="crm.crm_lead_view_form"/>
+        <field name="arch" type="xml">
+            <div name="button_box" position="inside">
+                <button class="oe_stat_button" icon="fa-history" type="action"
+                        groups="contact_center_crm.group_crm_reader" string="Consultar histórico"
+                        name="%(action_crm_history)d" invisible="not id"/>
+            </div>
+        </field>
+    </record>
     <record id="action_opportunity" model="ir.actions.server">
-        <field name="name">Contact Center · Conversas</field>
+        <field name="name">Central de Atendimento · Conversas</field>
         <field name="binding_model_id" ref="crm.model_crm_lead"/>
         <field name="binding_view_types">form</field>
         <field name="model_id" ref="crm.model_crm_lead"/>
         <field name="groups_id" eval="[(4, ref('contact_center.group_agent'))]"/>
         <field name="state">code</field>
         <field name="code">action = env["cc.inbox"].document_conversations(model._name, record.id)</field>
+    </record>
+    <record id="inbox_form_crm" model="ir.ui.view">
+        <field name="name">cc.inbox.form.crm</field>
+        <field name="model">cc.inbox</field>
+        <field name="inherit_id" ref="contact_center.inbox_form"/>
+        <field name="arch" type="xml">
+            <sheet position="inside">
+                <group string="CRM" groups="base.group_system">
+                    <field name="crm_reader_ids" widget="many2many_tags"
+                           domain="[('share','=',False),('company_ids','in',[company_id])]"
+                           options="{'no_create': True, 'no_open': True}"/>
+                    <field name="crm_intake_user_id" domain="[('id', 'in', user_ids)]"
+                           options="{'no_create': True, 'no_open': True}"/>
+                    <div class="text-muted" colspan="2">
+                        Vazio desativa a criação automática. Uma nova mensagem direta que abre
+                        atendimento na caixa com envio ativo cria um lead se a conversa ainda
+                        não tiver vínculo. O primeiro atendente com acesso ao CRM que entrar
+                        no atendimento assume o lead.
+                    </div>
+                </group>
+            </sheet>
+        </field>
     </record>
 </odoo>

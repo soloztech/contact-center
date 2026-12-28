@@ -48,7 +48,7 @@ class TestPolicy(unittest.TestCase):
             self.call(method, path, body)
         self.assertEqual(self.remote.call_count, previous)
 
-    def test_legacy_queries_and_default_text(self):
+    def test_allowed_queries_and_reserved_text(self):
         for path in ("/api/sessions/demo", ROOT + "/new-message-id", ROOT + "/lids/pn/990000000002",
                      ROOT + "/groups?exclude=participants&sortBy=id&sortOrder=asc&limit=100&offset=0",
                      "/api/contacts/check-exists?phone=990000000002&session=demo",

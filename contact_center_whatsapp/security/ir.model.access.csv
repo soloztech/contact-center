@@ -1,0 +1,5 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_cc_whatsapp_server,cc.whatsapp.server,model_cc_whatsapp_server,base.group_system,1,1,1,0
+access_early_receipt,cc.whatsapp.receipt,model_cc_whatsapp_receipt,base.group_system,1,0,0,0
+access_whatsapp_recovery,cc.whatsapp.recovery,model_cc_whatsapp_recovery,base.group_system,1,1,1,1
+access_whatsapp_reaction,cc.whatsapp.reaction,model_cc_whatsapp_reaction,base.group_system,1,0,0,0

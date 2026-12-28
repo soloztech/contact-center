@@ -156,7 +156,7 @@ class Inbox(models.Model):
         return False
 
     def _cc_execute(self, provider, family, record_id):
-        raise UserError(_("Unknown Contact Center provider."))
+        raise UserError(_("Provedor desconhecido na Central de Atendimento."))
 
     def _eligible(self):
         self.ensure_one()
@@ -194,6 +194,14 @@ class Inbox(models.Model):
             self.env["cc.address.review"]._block(self, keys)
             raise AddressConflict(_("Conflicting addresses. Outbound delivery blocked for review."))
         missing = keys - existing
+        # An isolated, unclaimed identity cannot acquire a channel. Reviews
+        # of conflicting pairs keep their existing receipt and revocation rules.
+        if missing:
+            reviews = self.env["cc.address.review"].sudo().search([
+                ("box_id", "=", self.id), ("reviewed_at", "=", False), ("first_key", "in", list(missing)),
+            ])
+            if any(r.first_key == r.second_key for r in reviews):
+                raise AddressConflict(_("Address awaiting review."))
         if ch and missing:
             ch._cc_bind(missing)
         return ch, addresses, bool(missing)
@@ -241,12 +249,15 @@ class Inbox(models.Model):
         participant=False,
         media_kind=False,
         ad_origin=False,
+        connection=False,
+        generation=False,
     ):
         """Trusted adapter only: remote and native_id are scoped, normalized keys."""
         self.ensure_one()
         if (
             not self.env.su
             or not self.active
+            or (connection and connection.box_id != self)
             or (group and self.group_policy == "none")
             or not remote
             or not native_id
@@ -283,6 +294,8 @@ class Inbox(models.Model):
         )
         metadata = dict(
             native_id=native_id,
+            connection=connection,
+            generation=generation,
             participant=participant,
             media_kind=media_kind,
             ad_origin=ad_origin if inbound and not group else False,
@@ -348,14 +361,17 @@ class Inbox(models.Model):
                            ("snoozed_until", "!=", False)]
             values.update(remind_at=False, remind_episode_id=False, snoozed_until=False)
             self.env["cc.preference"].search(domain).write(values)
+            if (not ep and not late and not group and connection and occurred_at and origin == "live"
+                    and self.env.context.get("cc_refresh") is not BATCH_REFRESH):
+                self._on_inbound_open(msg)
         # Late arrivals can change the history without replacing the preview.
         self._notify_agents(list_only=not late and not learned)
         return msg
 
-    def _delivery_modes(self):
-        return {box.id: "simulation" for box in self}
+    def _on_inbound_open(self, msg):
+        """Extend a new interaction opened by a live, direct, dated incoming message."""
 
-    def _send_text(self, ch, value):
+    def _simulate_text(self, ch, value):
         # A connector must explicitly opt into sending. A stale client cannot
         # turn a simulation into a delivery (or report a live send as simulated).
         self._validate_text(value)
@@ -401,7 +417,8 @@ class Inbox(models.Model):
     def get_panel(self, focus_id=False, filters=None, offset=0, draft_ids=None):
         self = self.with_context(active_test=True)
         boxes = self._authorized()
-        modes = boxes._delivery_modes()
+        routes = boxes._routes()
+        modes = boxes._delivery_modes(routes)
         pool = {b.id: b._eligible() for b in boxes}
         users = (
             self.env["res.users"]
@@ -490,7 +507,8 @@ class Inbox(models.Model):
             **page,
             boxes=[
                 dict(id=b.id, name=b.name, mode=modes[b.id], user_ids=pool[b.id].ids,
-                     can_manage_groups=b.id in group_boxes and self.env.user in pool[b.id])
+                     can_manage_groups=b.id in group_boxes and self.env.user in pool[b.id],
+                     **b._delivery_options(routes))
                 for b in boxes
             ],
             agents=[dict(id=u.id, name=u.name) for u in users],
@@ -528,10 +546,14 @@ class Inbox(models.Model):
             raise ValidationError(_("Invalid history window."))
         msgs = self.env["mail.message"].search(domain, order="date desc,id desc", limit=limit)
         media = msgs._cc_page_media()
+        originals = msgs._cc_original_files()
         favorites = self._favorite_ids(ch, msgs)
         return [
             dict(
                 **_message_row(m, media),
+                **({"original_files": [
+                    {"id": f.id, "name": f.name} for f in originals[m.id].values()
+                ]} if m.id in originals else {}),
                 favorite=m.id in favorites,
                 episode_id=m.cc_episode_id.id or False,
                 external_source=m.cc_external_source,

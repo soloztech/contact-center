@@ -3,8 +3,8 @@ import base64
 import os
 from unittest.mock import patch
 
-from odoo.addons.contact_center_waha.gows import EVENTS
-from odoo.addons.contact_center_waha.transport import Client, Missing, Unconfirmed
+from odoo.addons.contact_center_whatsapp_waha.gows import EVENTS
+from odoo.addons.contact_center_whatsapp_waha.transport import Client, Missing, Unconfirmed
 from odoo.exceptions import AccessError, UserError
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase, new_test_user
@@ -18,7 +18,7 @@ class TestPairing(TransactionCase):
         cls.admin = new_test_user(
             cls.env, login="provision", groups="contact_center_waha_manager.group_provision"
         )
-        cls.tech = new_test_user(cls.env, login="setup", groups="contact_center_waha.group_waha")
+        cls.tech = new_test_user(cls.env, login="setup", groups="contact_center_whatsapp_waha.group_waha")
         cls.op, cls.other = [
             new_test_user(cls.env, login=name, groups="contact_center.group_agent")
             for name in ("delegate", "reader")
@@ -173,14 +173,15 @@ class TestPairing(TransactionCase):
         with self.assertRaises(UserError):
             self.box.with_user(self.op)._pair_route(self.conn.id)._pair_qr()
 
-    def test_legacy_webhook_keeps_its_exact_subscription(self):
+    def test_incomplete_webhook_blocks_pairing_without_modifying_session(self):
         self.conn.action_provision()
         events = self.remote["config"]["webhooks"][0]["events"]
-        events.remove("message.ack.group")
-        events.remove("message.reaction")
-        self.conn.action_start_pairing()
-        self.assertNotIn("message.reaction", events)
-        self.assertEqual(self.posts, ["/api/sessions", "/api/sessions/demo/start"])
+        for name in ("message.ack.group", "message.reaction"):
+            events.remove(name)
+            with self.assertRaises(UserError):
+                self.conn.action_start_pairing()
+            self.assertNotIn(name, events)
+        self.assertEqual(self.posts, ["/api/sessions"])
 
     def test_vote_subscription_is_opt_in_and_never_rewritten(self):
         flag = "CC_WAHA_INTERACTIVE_" + self.conn.route_id.upper()
@@ -195,7 +196,8 @@ class TestPairing(TransactionCase):
         with self.assertRaises(UserError):
             self.conn.action_provision()
         events.remove("event.response.failed")
-        self.conn.action_provision()
+        with self.assertRaises(UserError):
+            self.conn.action_provision()
         events.remove("poll.vote.failed")
         with self.assertRaises(UserError):
             self.conn.action_provision()

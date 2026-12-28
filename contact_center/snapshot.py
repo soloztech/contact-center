@@ -1,5 +1,6 @@
 # License AGPL-3.0-or-later
 """Keep a private PDF version and recheck access before the external effect."""
+import hashlib
 from collections import defaultdict
 
 from odoo import _, api, fields, models
@@ -35,6 +36,18 @@ class Message(models.Model):
     cc_snapshot_id = fields.Many2one(
         "cc.document.snapshot", groups="base.group_system", copy=False, ondelete="restrict",
     )
+
+    def _cc_attach(self, content):
+        # A provider echo can arrive on another route or under a new device alias.
+        # Never recreate a private commercial PDF as a conversation attachment.
+        if (self.env.su and self.cc_direction == "out" and self.cc_external_id and not self.cc_sender_id
+                and content["kind"] in ("pdf", "file") and self.env["ir.attachment"].search([
+                    ("checksum", "=", hashlib.sha1(content["raw"]).hexdigest()),
+                    ("res_model", "=", "cc.document.snapshot"),
+                ], limit=1)):
+            self.cc_media_state = "unavailable"
+            return
+        return super()._cc_attach(content)
 
     def _cc_file(self):
         self.ensure_one()

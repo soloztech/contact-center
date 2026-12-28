@@ -2,18 +2,18 @@
 """One private attachment per media message, no provider URLs or extra filestore."""
 
 import re
+from collections import defaultdict
 from datetime import timedelta
 from io import BytesIO
 
 from odoo import _, fields, models
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, MissingError, ValidationError
 from odoo.tools import html2plaintext
 from PIL import Image
 
 from .inbox import CHANNEL
 
-# WAHA JSON is limited to 50 MiB including base64. GOWS uses 128 MiB gRPC frames.
-# Leave room for metadata on both transports.
+# Application ceilings. Adapters can impose lower transport limits.
 MAX_SEND = 37 * 1024 * 1024
 MAX_RECEIVE = 127 * 1024 * 1024
 TYPES = {
@@ -215,6 +215,7 @@ class Message(models.Model):
     cc_media_state = fields.Selection(
         [
             ("pending", "Recebendo"),
+            ("linked", "Anexos de origem"),
             ("ready", "Disponível"),
             ("unavailable", "Sem arquivo"),
             ("too_large", "Acima do limite"),
@@ -255,6 +256,50 @@ class Message(models.Model):
         ):
             return files
         return self.env["ir.attachment"]
+
+    def _cc_original_files(self):
+        """Read-only links. Never pass a document owner's file to _cc_file or retention."""
+        linked = self.filtered(
+            lambda m: m.cc_media_state == "linked" and not m.cc_media_kind
+            and not (m.cc_revoked or m.cc_expired or m.cc_media_expired)
+            and m.cc_channel_id and m.model == CHANNEL and m.res_id == m.cc_channel_id.id
+        )
+        if not linked:
+            return {}
+        linked = linked.with_context({}, allowed_company_ids=[self.env.company.id])
+        # Attachment.check skips missing owners. Check existence and record rules
+        # per model first, then the attachment and any protected binary field.
+        owners = defaultdict(set)
+        candidates = {}
+        for f in linked.attachment_ids.sudo():
+            if (f.type != "binary" or f.public or f.access_token or not f.checksum
+                    or not f.res_id or not f.res_model or f.res_model not in linked.env
+                    or f.res_model in ("cc.document.snapshot", "ir.attachment")):
+                continue
+            model = linked.env[f.res_model]
+            field = model._fields.get(f.res_field)
+            if model._transient or model._abstract or (f.res_field and (not field or field.type != "binary")):
+                continue
+            owners[f.res_model].add(f.res_id)
+            candidates[f.id] = (f.res_model, f.res_id)
+        visible = set()
+        for model, ids in owners.items():
+            try:
+                docs = linked.env[model].with_context(active_test=False).search([("id", "in", list(ids))])
+                visible.update((model, rid) for rid in docs.ids)
+            except (AccessError, MissingError):
+                continue
+        sources = linked._cc_readable_sources([fid for fid, owner in candidates.items() if owner in visible])
+        result = {}
+        for msg in linked:
+            for fid in msg.attachment_ids.ids:
+                if fid not in sources:
+                    continue
+                model, rid = candidates[fid]
+                if (model == CHANNEL and rid != msg.cc_channel_id.id) or (model == "mail.message" and rid != msg.id):
+                    continue
+                result.setdefault(msg.id, {})[fid] = sources[fid]
+        return result
 
     def _cc_page_media(self):
         """Assemble metadata only for media on a single visible history page."""

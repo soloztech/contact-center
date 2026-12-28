@@ -34,7 +34,7 @@ class TestDebug(TransactionCase):
                 new_test_user(
                     cls.env,
                     login="dbg_" + name,
-                    groups="contact_center.group_agent,contact_center_waha.group_waha," + groups,
+                    groups="contact_center.group_agent,contact_center_whatsapp_waha.group_waha," + groups,
                 )
             )
         cls.admin, cls.agent, cls.plain, cls.outside = cls.users
@@ -130,6 +130,18 @@ class TestDebug(TransactionCase):
         with self.assertRaises(AccessError):
             row.with_user(self.admin).read(["payload"])
 
+    def test_bot_message_and_receipt_only_record_the_reason(self):
+        for event in (self.event(), self.receipt()):
+            raw = event["payload"]["_data"]
+            raw.get("Info", raw)["Chat"] = "990000000099@bot"
+            trace = dict(level="full", connection=self.route, raw=json.dumps(event).encode())
+            with patch.object(type(self.events), "_schedule") as schedule:
+                _snapshot(trace, 204, 2.0)
+            values, _level = schedule.call_args.args
+            self.assertEqual(values["result"], "ignored")
+            self.assertIn("bot", values["reason"])
+            self.assertFalse({"archive", "external_ref", "event_ref", "chat", "sender"} & values.keys())
+
     def test_sanitized_archive_and_inline_data(self):
         event = self.event()
         event.update(headers={"X-Webhook-Hmac": "PRIVATE"}, metadata={"secret": "PRIVATE"})
@@ -183,10 +195,11 @@ class TestDebug(TransactionCase):
         payload = event["payload"]
         payload["from"] = "12077701@g.us"
         payload["_data"]["Info"].update(IsGroup=True, Chat=payload["from"])
-        self.env["cc.waha.group"].sudo().create(dict(
-            connection_id=self.route.id, name="Team", jid=payload["from"],
+        policy = self.env["cc.group"].sudo().create(dict(
+            box_id=self.box.id, name="Team", key="whatsapp:pn:990000000001:group:12077701",
             mode="receive", since="2020-01-01 00:00:00",
         ))
+        self.route._cc_bind_group(policy)
         self.assertIn("archive", _details(self.route, event, {}))
         self.box.group_policy = "none"
         self.assertFalse(_details(self.route, event, {}))

@@ -1,0 +1,32 @@
+<odoo>
+    <record id="recovery_form" model="ir.ui.view">
+        <field name="name">cc.whatsapp.recovery.form</field>
+        <field name="model">cc.whatsapp.recovery</field>
+        <field name="arch" type="xml">
+            <form string="Conferir histórico">
+                <div role="alert" class="alert alert-info">
+                    Confira uma conversa individual existente por até uma hora nas últimas 24 horas.
+                    A prévia usa o histórico disponível no servidor e não solicita arquivos.
+                    Cada aplicação recupera textos e até uma mídia recebida que possa ser verificada.
+                    Itens sem identificação suficiente ficam de fora. A origem pode ter lacunas.
+                </div>
+                <group>
+                    <field name="connection_id" force_save="1" invisible="1"/>
+                    <field name="box_id" string="Caixa" options="{'no_open': True}"/>
+                    <field name="channel_id" string="Conversa" options="{'no_create': True, 'no_open': True}"
+                           domain="[('cc_box_id','=',box_id),('cc_is_group','=',False)]"/>
+                    <field name="start" string="De"/>
+                    <field name="stop" string="Até"/>
+                    <field name="fingerprint" invisible="1"/>
+                </group>
+                <field name="summary" nolabel="1"/>
+                <footer>
+                    <button name="action_preview" type="object" class="btn-primary" string="Conferir"/>
+                    <button name="action_apply" type="object" string="Recuperar" invisible="not fingerprint"
+                            confirm="Recuperar os textos e até um arquivo? Mensagens sem resposta poderão retornar à fila."/>
+                    <button string="Fechar" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+</odoo>

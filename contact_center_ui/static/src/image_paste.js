@@ -36,7 +36,7 @@ export function useImagePaste(inbox) {
 
     function eligible(channel, draft) {
         return channel?.member && !channel.resolved && !channel.blocked && channel.mode === "live"
-            && channel.destination && draft?.mode === "live" && !draft.note && !draft.recording
+            && channel.destination && channel.box.capabilities.includes("image") && draft?.mode === "live" && !draft.note && !draft.recording
             && !draft.voice && !inbox.state.busy;
     }
 
@@ -45,7 +45,7 @@ export function useImagePaste(inbox) {
         if (request !== job) return false;
         const { current, drafts, screen } = inbox.state;
         const draft = drafts[current?.id];
-        if (current?.id !== request.id || current.destination !== request.destination
+        if (current?.id !== request.id || current.box.provider !== request.provider || current.destination !== request.destination
             || screen !== request.screen || !eligible(current, draft)
             || draft !== request.draft || draft.file !== request.previous) {
             cancel();
@@ -58,7 +58,7 @@ export function useImagePaste(inbox) {
         if (!job || !valid(job)) return;
         const { draft, file } = job;
         // The operator may have kept typing while the browser decoded the image.
-        const error = checkAttachment(draft, file);
+        const error = checkAttachment(draft, file, inbox.state.current.box, "image");
         if (error) warn(error);
         else attachFile(draft, file);
         cancel();
@@ -88,11 +88,11 @@ export function useImagePaste(inbox) {
             warn(_t("Anexe imagens apenas em uma resposta com envio de anexos habilitado."));
             return;
         }
-        const error = checkAttachment(draft, source);
+        const error = checkAttachment(draft, source, current.box, "image");
         if (error) return warn(error);
 
         const request = job = {
-            draft, previous: draft.file, id: current.id, destination: current.destination, screen,
+            draft, previous: draft.file, id: current.id, provider: current.box.provider, destination: current.destination, screen,
         };
         state.pending = true;
         try {

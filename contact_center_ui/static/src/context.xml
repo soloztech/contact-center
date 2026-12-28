@@ -44,7 +44,7 @@
                 <div class="cc_profile_actions">
                     <ContactButton t-if="row.kind === 'direct'" channelId="row.id" canManage="!!(row.member and !row.resolved)"
                                    busy="props.busy" onChanged="props.changed"/>
-                    <ProfilePhoto t-if="row.can_photo" channelId="row.id" name="row.name" group="row.kind === 'group'"
+                    <ProfilePhoto t-if="row.can_photo and row.box.capabilities.includes('photo')" channelId="row.id" name="row.name" group="row.kind === 'group'"
                                   busy="props.busy" onPhoto="props.photo"/>
                 </div>
             </div>

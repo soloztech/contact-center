@@ -97,15 +97,6 @@ class TestPersonal(TransactionCase):
         self.assertFalse(self.panel.get_panel(filters={"drafts": True})["total"])
         self.assertFalse(self.box.with_user(self.b).get_panel(filters={"drafts": True})["total"])
 
-    def test_saved_criteria_backwards_compatible(self):
-        base = dict(view="all", box=0, tags=[], kind="", start="", end="", unread=False, due=False)
-        self.panel.save_filter("Old", base)
-        criteria = dict(base, reminders=True, drafts=True)
-        self.panel.save_filter("Both", criteria)
-        self.assertEqual([r["criteria"] for r in self.panel.list_filters()], [criteria, base])
-        with self.assertRaises(ValidationError):
-            self.panel.save_filter("Unsafe", dict(base, drafts="yes"))
-
     def test_append_and_late_hint(self):
         with patch.object(type(self.box), "_notify_agents") as notify:
             self.box._receive("first", "", "Message", "new")

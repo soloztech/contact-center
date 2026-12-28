@@ -2,7 +2,7 @@
     <record id="connection_debug" model="ir.ui.view">
         <field name="name">cc.waha.connection.debug</field>
         <field name="model">cc.waha.connection</field>
-        <field name="inherit_id" ref="contact_center_waha.conn_form"/>
+        <field name="inherit_id" ref="contact_center_whatsapp_waha.conn_form"/>
         <field name="arch" type="xml">
             <field name="allow_send" position="after">
                 <field name="debug_level" groups="contact_center_debug.group_debug"
@@ -150,7 +150,7 @@
         <field name="search_view_id" ref="events_search"/>
     </record>
     <menuitem id="menu_events_media" action="events_media" groups="group_debug"
-              parent="contact_center_waha.menu_tech_waha" sequence="50"/>
+              parent="contact_center_whatsapp_waha.menu_tech_waha" sequence="50"/>
     <record id="events_receipts" model="ir.actions.act_window">
         <field name="name">Recibos de entrega</field>
         <field name="res_model">cc.debug.event</field>
@@ -159,5 +159,5 @@
         <field name="search_view_id" ref="events_search"/>
     </record>
     <menuitem id="menu_events_receipts" action="events_receipts" groups="group_debug"
-              parent="contact_center_waha.menu_tech_waha" sequence="60"/>
+              parent="contact_center_whatsapp_waha.menu_tech_waha" sequence="60"/>
 </odoo>

@@ -95,7 +95,7 @@
 
     <data noupdate="1">
         <record id="cron_inbox_retention" model="ir.cron">
-            <field name="name">Contact Center · Expirar conteúdo por caixa</field>
+            <field name="name">Central de Atendimento · Expirar conteúdo por caixa</field>
             <field name="user_id" ref="base.user_root"/>
             <field name="model_id" ref="model_cc_inbox"/>
             <field name="state">code</field>

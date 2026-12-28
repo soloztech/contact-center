@@ -3,7 +3,7 @@ from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase, new_test_user
 
-from ..inbox import CHANNEL
+from ..inbox import CHANNEL, AddressConflict
 
 
 @tagged("post_install", "-at_install")
@@ -686,3 +686,21 @@ class TestInbox(TransactionCase):
         self.assertEqual((visible["total"], visible["unread"]), (1, 1))
         self.assertFalse(visible["conversations"][0]["archived"])
         self.assertTrue(visible["conversations"][0]["unread"])
+
+    def test_unassigned_address_held_until_review(self):
+        Review = self.env["cc.address.review"].sudo()
+        key = "demo:lid:42"
+        Review._block(self.box, {key})
+        Review._block(self.box, {key})
+        held = Review.search([("box_id", "=", self.box.id)])
+        self.assertEqual(len(held), 1)
+        for remote, aliases in ((key, ()), ("visitor", (key,)), ("demo:pn:1", (key,))):
+            with self.assertRaises(AddressConflict):
+                self.box._receive(remote, "Unknown", "Pending", "pending", aliases=aliases)
+        self.assertFalse(self.env["cc.alias"].sudo().search([("key", "=", key)]))
+        self.assertEqual(self.box._receive("visitor", "Visitor", "Hello", "again").cc_channel_id, self.ch)
+        other = self.env["cc.inbox"].sudo().create({"name": "Separate"})
+        self.assertTrue(other._receive(key, "Other", "Hello", "separate"))
+        self.a.sudo().write({"groups_id": [(4, self.env.ref("contact_center.group_manager").id)]})
+        held.with_user(self.a).action_keep_separate()
+        self.assertTrue(self.box._receive(key, "Visitor", "Hello", "pending"))

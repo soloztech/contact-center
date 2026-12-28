@@ -1,6 +1,7 @@
 /** @odoo-module **/
 
 import { Component, onWillStart, useState } from "@odoo/owl";
+import { maxSend } from "./media";
 import { Dialog } from "@web/core/dialog/dialog";
 import { Pager } from "@web/core/pager/pager";
 import { useService } from "@web/core/utils/hooks";
@@ -25,7 +26,11 @@ export class ForwardDialog extends Component {
             const page = await this.orm.call("cc.inbox", "get_panel", [
                 false, { view: "mine", query: s.term }, offset,
             ]);
-            const boxes = new Map(page.boxes.filter(b => b.mode === "live").map(b => [b.id, b.name]));
+            const media = this.props.message.media;
+            const kind = media?.kind === "pdf" ? "file" : media?.kind || "text";
+            const boxes = new Map(page.boxes.filter(b => b.mode === "live" && b.provider === this.props.provider
+                && b.capabilities?.includes("forward")
+                && b.capabilities.includes(kind) && (!media || media.size <= maxSend(b))).map(b => [b.id, b.name]));
             const choices = page.conversations
                 .filter(r => r.id !== this.props.source && boxes.has(r.box_id)
                     && !r.read_only && !r.blocked && r.destination)
@@ -63,4 +68,4 @@ export class ForwardDialog extends Component {
 }
 ForwardDialog.template = "contact_center_ui.ForwardDialog";
 ForwardDialog.components = { Dialog, Pager };
-ForwardDialog.props = { source: Number, message: Object, requestKey: String, close: Function };
+ForwardDialog.props = { source: Number, provider: String, message: Object, requestKey: String, close: Function };

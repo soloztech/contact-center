@@ -1,6 +1,6 @@
 <odoo noupdate="1">
     <record id="cron_cleanup" model="ir.cron">
-        <field name="name">Contact Center · Expirar diagnósticos após 30 dias</field>
+        <field name="name">Central de Atendimento · Expirar diagnósticos após 30 dias</field>
         <field name="model_id" ref="model_cc_debug_event"/>
         <field name="user_id" ref="base.user_root"/>
         <field name="state">code</field>

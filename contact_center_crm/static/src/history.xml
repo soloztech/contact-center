@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<templates xml:space="preserve">
+    <t t-name="contact_center_crm.HistoryDialog" owl="1">
+        <Dialog title="'Histórico de conversas'" size="'lg'">
+            <t t-set="page" t-value="s.page"/>
+            <p t-if="!page" role="alert">Histórico indisponível. Confira o vínculo e as permissões.</p>
+            <p t-elif="!page.channels.length">Nenhuma conversa disponível para consulta.</p>
+            <t t-else="">
+                <label class="form-label" for="cc_crm_history_channel">Conversa · somente leitura</label>
+                <select id="cc_crm_history_channel" class="form-select mb-2" t-att-disabled="s.busy"
+                        t-on-change="ev => this.load(+ev.target.value, [false])">
+                    <option t-foreach="page.channels" t-as="c" t-key="c.id" t-att-value="c.id"
+                            t-att-selected="c.id === page.channel_id"><t t-esc="c.box"/> · <t t-esc="c.name"/></option>
+                </select>
+                <p t-if="s.busy" role="status">Consultando…</p>
+                <p t-elif="!page.messages.length">Nenhuma mensagem disponível.</p>
+                <div t-if="!s.busy" t-foreach="page.messages" t-as="m" t-key="m.id" class="border-bottom py-2">
+                    <small class="text-muted">
+                        <t t-esc="m.date"/> · <t t-if="m.direction === 'in'">Entrada</t><t t-else="">Saída</t>
+                    </small>
+                    <div class="text-break" style="white-space: pre-wrap" t-esc="m.body"/>
+                </div>
+            </t>
+            <t t-set-slot="footer">
+                <button t-if="s.page and s.cursors.length > 1" class="btn btn-secondary" t-att-disabled="s.busy"
+                        t-on-click="() => this.load(s.page.channel_id, s.cursors.slice(0, -1))">Mais recentes</button>
+                <button t-if="s.page and s.page.before" class="btn btn-secondary" t-att-disabled="s.busy"
+                        t-on-click="() => this.load(s.page.channel_id, s.cursors.concat(s.page.before))">Mais antigas</button>
+                <button class="btn btn-primary" t-on-click="props.close">Fechar</button>
+            </t>
+        </Dialog>
+    </t>
+</templates>

@@ -12,13 +12,13 @@ function useSend(component) {
         state,
         async submit(destination, data) {
             const { busy, conversation: c, refresh } = component.props;
-            if (busy || state.pending || !destination || c.destination !== destination) return false;
+            if (busy || state.pending || !destination || c.destination !== destination || !c.box.capabilities.includes(data.kind)) return false;
             const bytes = crypto.getRandomValues(new Uint8Array(16));
             const key = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
             state.pending = true;
             try {
-                await orm.call("cc.inbox", "send_interactive", [c.id, destination, key, data]);
-                notification.add(_t("Envio solicitado. Aguarde a confirmação do WhatsApp."), { type: "info" });
+                await orm.call("cc.inbox", "send_interactive", [c.id, destination, key, data, c.box.provider]);
+                notification.add(_t("Envio solicitado. Aguarde a confirmação."), { type: "info" });
             } catch (error) {
                 notification.add(error.data?.message || _t("Envio incerto. Confira a conversa antes de repetir."),
                     { type: "warning", sticky: true });
@@ -37,7 +37,15 @@ export class Interactive extends Component {
         this.send = useSend(this);
         this.dialog = useRef("dialog");
         this.file = useRef("file");
-        this.state = useState({ kind: "poll", form: {}, reading: false, error: "" });
+        this.state = useState({ kind: "", form: {}, reading: false, error: "" });
+    }
+
+    get kinds() {
+        const c = this.props.conversation;
+        return ["poll", "location", "contact", "event", "list", "link"].filter(kind =>
+            c.box.capabilities.includes(kind) && (c.latest_id || !["event", "list", "link"].includes(kind))
+            && (kind !== "poll" || c.kind === "group" || !c.box.capabilities.includes("poll_group"))
+            && (kind !== "list" || c.kind !== "group"));
     }
 
     get busy() {
@@ -45,9 +53,9 @@ export class Interactive extends Component {
     }
 
     open() {
-        if (this.busy) return;
+        if (this.busy || !this.kinds.length) return;
         this.destination = this.props.conversation.destination;
-        this.state.kind = "poll";
+        this.state.kind = this.kinds[0];
         this.reset();
         this.dialog.el.showModal();
     }
@@ -63,10 +71,15 @@ export class Interactive extends Component {
     async submit() {
         if (this.busy) return;
         const { kind, form } = this.state;
+        if (!this.kinds.includes(kind)) return;
         const data = { kind, title: form.title, description: form.description };
         if (kind === "poll" || kind === "list") {
             data.options = form.options.split("\n").map(s => s.trim()).filter(Boolean);
-            data.multiple = form.multiple;
+            if (kind === "poll" && data.options.length > (this.props.conversation.box.poll_limit || 12)) {
+                this.state.error = _t("Reduza o número de opções da enquete.");
+                return;
+            }
+            data.multiple = form.multiple && this.props.conversation.box.capabilities.includes("poll_multiple");
         } else if (kind === "contact") {
             data.phone = form.phone.replace(/[\s().-]/g, "");
         } else if (kind === "location") {
@@ -117,6 +130,11 @@ export class Vote extends Component {
         return this.state.selection || this.props.message.poll.selected;
     }
 
+    get canVote() {
+        const { message, conversation } = this.props;
+        return message.poll.can_vote && conversation.mode === "live" && conversation.box.capabilities.includes("vote");
+    }
+
     get changed() {
         const old = this.props.message.poll.selected;
         return old.length !== this.selected.length || this.selected.some(name => !old.includes(name));
@@ -131,7 +149,7 @@ export class Vote extends Component {
 
     async vote() {
         const { message, conversation } = this.props;
-        if (!this.changed || !message.poll.can_vote) return;
+        if (!this.changed || !this.canVote) return;
         if (await this.send.submit(conversation.destination, {
             kind: "vote", votes: [...this.selected], message_id: message.id,
         })) this.state.selection = null;

@@ -20,14 +20,17 @@ class Media(http.Controller):
                     ("id", "=", message_id),
                     ("cc_channel_id", "!=", False),
                     ("cc_revoked", "=", False),
-                    ("cc_media_state", "=", "ready"),
+                    ("cc_media_state", "in", ["ready", "linked"]),
                 ],
                 limit=1,
             )
             if not msg:
                 return request.not_found()
             request.env["cc.inbox"]._checked(msg.cc_channel_id.id)
-            attachment = msg._cc_file()
+            if msg.cc_media_state == "linked":
+                attachment = msg._cc_original_files().get(msg.id, {}).get(attachment_id)
+            else:
+                attachment = msg._cc_file()
             if not attachment or attachment.id != attachment_id:
                 return request.not_found()
             attachment.check("read")
@@ -89,6 +92,7 @@ class Media(http.Controller):
                         "key": form["key"],
                         "text": form.get("text", "").strip(),
                         "destination": form["destination"],
+                        **({"provider": form["provider"]} if "provider" in form else {}),
                         "reply_to": int(form.get("reply_to") or 0) or False,
                     },
                 )
