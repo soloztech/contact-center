@@ -1,7 +1,7 @@
 <odoo>
     <record id="group_provision" model="res.groups">
         <field name="name">Central de Atendimento / Provisionamento da WAHA</field>
-        <field name="implied_ids" eval="[(4,ref('contact_center_whatsapp_waha.group_waha'))]"/>
+        <field name="implied_ids" eval="[(4,ref('contact_center.group_manager'))]"/>
     </record>
     <record id="manager_form" model="ir.ui.view">
         <field name="name">cc.waha.connection.manager</field>

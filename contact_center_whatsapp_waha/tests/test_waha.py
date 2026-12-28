@@ -24,7 +24,7 @@ class WahaCase(TransactionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.tech = new_test_user(cls.env, login="cc_tech", groups="contact_center_whatsapp_waha.group_waha")
+        cls.tech = new_test_user(cls.env, login="cc_tech", groups="contact_center.group_manager")
         cls.agent = new_test_user(cls.env, login="cc_agent", groups="contact_center.group_agent")
         cls.box = (
             cls.env["cc.inbox"].sudo().create({"name": "Inbox", "user_ids": [(4, cls.agent.id)]})
@@ -133,6 +133,36 @@ class WahaCase(TransactionCase):
 
 
 class TestWaha(WahaCase):
+    def test_configuration_grant_revoke_and_delegate(self):
+        admin = self.env.ref("contact_center.group_manager")
+        delegate = self.env.ref("contact_center.group_manage_groups")
+        menus = {
+            self.env.ref("contact_center_whatsapp_waha.menu_" + name).id
+            for name in ("servers", "connections")
+        }
+        self.assertFalse(self.env.ref("contact_center_whatsapp_waha.group_waha",
+                                      raise_if_not_found=False))
+        with self.assertRaises(AccessError):
+            self.box.with_user(self.tech)._authorized()
+        with self.assertRaises(AccessError):
+            self.route.with_user(self.tech)._require_recovery()
+        user = self.agent
+        user.sudo().write({"groups_id": [(4, delegate.id)]})
+        for command, allowed in [(None, False), (4, True), (3, False), (4, True)]:
+            if command:
+                user.sudo().write({"groups_id": [(command, admin.id)]})
+            ctx = self.env["ir.ui.menu"].with_user(user)
+            visible = menus.intersection(ctx._visible_menu_ids(False))
+            self.assertEqual(visible, menus if allowed else set())
+            self.assertIn(delegate, user.groups_id)
+            self.assertEqual("waha_connection_ids" in self.box.with_user(user).fields_get(), allowed)
+            for record in (self.server, self.route):
+                if allowed:
+                    self.assertTrue(record.with_user(user).read(["display_name"]))
+                else:
+                    with self.assertRaises(AccessError):
+                        record.with_user(user).read(["display_name"])
+
     def _ad_event(self, ref, *, text="Hello", out=False, **changes):
         ev = self.event(ref, out=out)
         ad = dict(sourceType="ad", sourceID="900001", title="Sample", body="Offer",
@@ -1320,7 +1350,6 @@ class TestWaha(WahaCase):
                     for group in (
                         "base.group_system",
                         "contact_center.group_manager",
-                        "contact_center_whatsapp_waha.group_waha",
                     )
                 ]
             }

@@ -462,7 +462,7 @@ class Inbox(models.Model):
     def _retention_exceptions(self):
         lines = super()._retention_exceptions()
         if self.env.user.has_group("base.group_system") and self.env.user.has_group(
-            "contact_center_whatsapp_waha.group_waha"
+            "contact_center.group_manager"
         ):
             count = self.env["cc.waha.delta"].search_count(
                 [("connection_id.box_id", "=", self.id), ("replacement", "!=", False)]

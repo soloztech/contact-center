@@ -447,10 +447,11 @@ a raiz, sem ação fixa. Cada addon acrescenta somente os menus que oferece:
 - **Atendimento** abre a caixa do operador e é a entrada padrão com a interface instalada.
 - **Parear WhatsApp** vem do gestor opcional. O acesso ao menu não delega
   pareamento: a conexão ainda precisa estar autorizada para o operador.
-- **Configuração** reúne caixas, marcadores e conflitos de endereço; com o
-  perfil do conector também há **Conexões** e **Servidores**. O provedor é
-  definido uma vez no servidor. A conexão herda o provedor, sem duplicá-lo.
-  Hoje apenas WAHA está disponível. Pareamento e grupos continuam no conector.
+- **Central de Atendimento / Configuração** administra caixas, marcadores e
+  conflitos de endereço. Com a WAHA instalada, o mesmo perfil administra
+  **Conexões** e **Servidores**. Ao retirar o perfil, o acesso administrativo
+  à WAHA também termina. Confira se outro perfil ainda o concede por herança.
+  O provisionamento e a delegação de pareamento continuam independentes.
 - **Técnico** exige Administração / Definições (`base.group_system`). O modo
   desenvolvedor sozinho não é uma permissão. O monitor de webhooks e suas
   consultas filtradas exigem também o módulo e os direitos de diagnóstico.
@@ -478,7 +479,7 @@ As escolhas dos grupos ficam salvas na caixa.
 
 Para mudar a política geral, tenha acesso à configuração da caixa.
 Em caixas com diretório, é preciso também ser atendente da equipe ativa
-na empresa atual e ter a permissão **Central de Atendimento / Gerenciar grupos**.
+na empresa atual e ter **Gerenciar grupos** ou, na WAHA, **Configuração**.
 Abra o [Atendimento](#grupos-por-caixa) para as escolhas individuais.
 Em **Todos**, os bloqueios ficam suspensos. Ao
 voltar a **Todos, exceto selecionados**, eles voltam a valer. Desativar
@@ -858,8 +859,8 @@ revogação tem precedência.
 ## WAHA · comece pela observação
 
 Instale `contact_center_whatsapp_waha` para usar uma sessão pré-configurada. O grupo
-**Central de Atendimento / Configuração da WAHA** administra conexões, não concede leitura
-das conversas. Cadastre o servidor (origem HTTPS), a caixa, sessão e JID PN
+**Central de Atendimento / Configuração** administra conexões. A leitura de
+conversas exige participação como atendente na caixa. Cadastre o servidor (origem HTTPS), a caixa, sessão e JID PN
 esperado do titular. Salve com os dois controles desativados. Uma conexão por
 caixa; várias caixas e servidores são possíveis. Não compartilhe a sessão entre
 caixas ou bancos. Use uma sessão dedicada de teste.
@@ -902,8 +903,9 @@ na barra lateral e selecione a caixa. A busca e os filtros se aplicam à página
 atual, com até 100 grupos. Autorizados inclui as permissões explícitas.
 Grupos automáticos sem decisão individual aparecem em Não configurados.
 
-A gestão exige **Central de Atendimento / Gerenciar grupos** e participação como
-atendente ativo da caixa na empresa atual. O conector verifica titular e destino
+O atendente deve participar da caixa ativa na empresa atual. Na WAHA,
+**Configuração** também permite gerenciar grupos nessa caixa. Para delegar
+apenas a gestão de grupos, use **Central de Atendimento / Gerenciar grupos**. O conector verifica titular e destino
 ao habilitar grupos novos. Listar não importa participantes nem histórico.
 A configuração técnica da conexão mantém as ações específicas do provedor.
 
@@ -982,7 +984,7 @@ Não há importação de agenda, remoção nem inclusão de integrantes.
 ### Conferir intervalo e recuperar mensagens
 
 Em **Central de Atendimento → Configuração → Conexões**, abra a conexão e clique em
-**Conferir intervalo**. O operador precisa de **Configuração da WAHA** e acesso
+**Conferir intervalo**. O operador precisa de **Configuração** e acesso
 à caixa ativa da empresa atual. A conexão deve estar habilitada e ter
 credencial de leitura da sessão. A permissão de envio é independente.
 

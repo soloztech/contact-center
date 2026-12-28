@@ -26,7 +26,7 @@ class Inbox(models.Model):
     _inherit = "cc.inbox"
 
     waha_connection_ids = fields.One2many(
-        "cc.waha.connection", "box_id", groups="contact_center_whatsapp_waha.group_waha"
+        "cc.waha.connection", "box_id", groups="contact_center.group_manager"
     )
 
     @api.depends(
@@ -38,7 +38,7 @@ class Inbox(models.Model):
     @api.depends_context("uid", "lang")
     def _compute_delivery_notice(self):
         super()._compute_delivery_notice()
-        show_session = self.env.user.has_group("contact_center_whatsapp_waha.group_waha")
+        show_session = self.env.user.has_group("contact_center.group_manager")
         routes = self._routes()
         for box in self:
             conn, live = routes.get(box.id, (False, False))

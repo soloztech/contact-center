@@ -24,13 +24,13 @@ class TestRecovery(TransactionCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.technical = new_test_user(
-            cls.env, login="rec_tech", groups="contact_center_whatsapp_waha.group_waha"
+            cls.env, login="rec_tech", groups="contact_center.group_manager"
         )
         cls.operator = new_test_user(cls.env, login="rec_ops", groups="contact_center.group_agent")
         cls.manager = new_test_user(
             cls.env,
             login="rec_both",
-            groups="contact_center.group_agent,contact_center_whatsapp_waha.group_waha",
+            groups="contact_center.group_agent,contact_center.group_manager",
         )
         cls.box = (
             cls.env["cc.inbox"]

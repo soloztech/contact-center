@@ -27,7 +27,7 @@ class TestGroups(TransactionCase):
         cls.manager = new_test_user(
             cls.env,
             login="group_setup",
-            groups="contact_center.group_agent,contact_center_whatsapp_waha.group_waha",
+            groups="contact_center.group_agent,contact_center.group_manager",
         )
         cls.agent = new_test_user(
             cls.env, login="group_operator", groups="contact_center.group_agent"
@@ -770,9 +770,11 @@ class TestGroups(TransactionCase):
         manager = new_test_user(
             self.env, login="box_only", groups="contact_center.group_manager,contact_center.group_agent"
         )
-        self.box.write({"user_ids": [(4, manager.id)]})
         with self.assertRaises(AccessError):
             self.box.with_user(manager).write({"group_policy": "all"})
+        self.box.write({"user_ids": [(4, manager.id)]})
+        self.box.with_user(manager).write({"group_policy": "all"})
+        self.assertEqual(self.box.group_policy, "all")
         self.box.with_user(self.manager).write({"group_policy": "except"})
         self.process(self.event())
         with self.assertRaises(ValidationError):

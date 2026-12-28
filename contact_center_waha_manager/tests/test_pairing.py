@@ -18,7 +18,7 @@ class TestPairing(TransactionCase):
         cls.admin = new_test_user(
             cls.env, login="provision", groups="contact_center_waha_manager.group_provision"
         )
-        cls.tech = new_test_user(cls.env, login="setup", groups="contact_center_whatsapp_waha.group_waha")
+        cls.tech = new_test_user(cls.env, login="setup", groups="contact_center.group_manager")
         cls.op, cls.other = [
             new_test_user(cls.env, login=name, groups="contact_center.group_agent")
             for name in ("delegate", "reader")

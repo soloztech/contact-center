@@ -100,7 +100,7 @@ class Connection(models.Model):
     def _group_admin(self):
         self.ensure_one()
         if (
-            not self.env.user.has_group("contact_center_whatsapp_waha.group_waha")
+            not self.env.user.has_group("contact_center.group_manager")
             or self.company_id != self.env.company
             or not self.box_id.active
             or self.box_id not in self.env["cc.inbox"]._authorized()

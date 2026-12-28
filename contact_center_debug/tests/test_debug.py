@@ -34,7 +34,7 @@ class TestDebug(TransactionCase):
                 new_test_user(
                     cls.env,
                     login="dbg_" + name,
-                    groups="contact_center.group_agent,contact_center_whatsapp_waha.group_waha," + groups,
+                    groups="contact_center.group_agent,contact_center.group_manager," + groups,
                 )
             )
         cls.admin, cls.agent, cls.plain, cls.outside = cls.users
