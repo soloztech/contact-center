@@ -45,14 +45,22 @@ class Inbox(models.Model):
         default=fields.Datetime.now, readonly=True, copy=False, groups="base.group_no_one",
     )
 
-    def _group_sources(self):
+    def _group_sources(self, routes=None):
         """Use the same route as the panel, including a read-only directory."""
-        return {bid: adapter for bid, (adapter, _live) in self._routes().items()
+        routes = self._routes() if routes is None else routes
+        return {bid: adapter for bid, (adapter, _live) in routes.items()
                 if getattr(adapter, "_cc_group_source", False)}
 
-    def _require_group_manager(self):
+    def _can_manage_group_source(self, source):
+        """Check the role in the caller's environment, never the adapter's."""
+        role = getattr(source, "_cc_group_manager_role", None)
+        return self.env.user.has_group("contact_center.group_manage_groups") or (
+            isinstance(role, str) and self.env.user.has_group(role)
+        )
+
+    def _require_group_manager(self, source):
         self.ensure_one()
-        if (not self.env.user.has_group("contact_center.group_manage_groups")
+        if (not self._can_manage_group_source(source)
                 or self not in self.with_context(active_test=True)._authorized()
                 or self.env.user not in self._eligible()):
             raise AccessError(_("A gestão de grupos exige permissão e participação na caixa ativa."))
@@ -65,7 +73,7 @@ class Inbox(models.Model):
         if not self.env.su:
             for box in changed:
                 if box.id in sources:
-                    box._require_group_manager()
+                    box._require_group_manager(sources[box.id])
         result = super().write(vals)
         if changed:
             now = fields.Datetime.now()
@@ -144,8 +152,8 @@ class Inbox(models.Model):
         if type(offset) is not int or not 0 <= offset <= 100000 or offset % 100:
             raise ValidationError(_("Página inválida."))
         box = self.with_context({}, allowed_company_ids=[self.env.company.id]).browse(box_id)
-        box._require_group_manager()
         source = box._group_sources().get(box_id)
+        box._require_group_manager(source)
         if not source:
             raise AccessError(_("Esta caixa não disponibiliza grupos."))
         channel = box.env[CHANNEL]

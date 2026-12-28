@@ -502,9 +502,10 @@ class Inbox(models.Model):
             )
         boxes._group_panel(rows, modes)
         boxes._contact_avatars(rows, contacts)
-        group_boxes = (
-            boxes._group_sources() if self.env.user.has_group("contact_center.group_manage_groups") else {}
-        )
+        group_boxes = {
+            bid for bid, source in boxes._group_sources(routes).items()
+            if boxes._can_manage_group_source(source)
+        }
         return dict(
             me=self.env.uid,
             focus=rows.pop() if separate else False,

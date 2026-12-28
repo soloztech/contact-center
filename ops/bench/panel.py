@@ -173,7 +173,7 @@ def main(db):
     groups = [db.ref("contact_center.group_agent").id]
     Users = db["res.users"].with_context(no_reset_password=True)
     manager = Users.create(dict(name="Gap", login="bench_gap", groups_id=[
-        (6, 0, groups + [db.ref("contact_center_whatsapp_waha.group_waha").id])]))
+        (6, 0, groups + [db.ref("contact_center.group_manager").id])]))
     recovery(db, manager.id)
     db.cr.rollback()
     users = Users.create([dict(name="Bench %s" % i, login="bench_%s" % i,

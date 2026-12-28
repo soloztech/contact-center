@@ -27,7 +27,7 @@ class TestGroupTools(WahaCase):
         super().setUpClass()
         cls.manager = new_test_user(
             cls.env, login="group_change",
-            groups="contact_center.group_agent,contact_center_whatsapp_waha.group_waha",
+            groups="contact_center.group_agent,contact_center.group_manager",
         )
         cls.box.write({"user_ids": [(4, cls.manager.id)]})
         cls.route.allow_send = True

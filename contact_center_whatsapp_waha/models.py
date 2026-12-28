@@ -111,6 +111,7 @@ class Connection(models.Model):
         return caps
 
     _cc_group_source = True
+    _cc_group_manager_role = "contact_center.group_manager"
 
     def _cc_forwardable(self, msg, source):
         keys = self._addresses(source)

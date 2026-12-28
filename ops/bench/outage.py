@@ -457,7 +457,7 @@ def fixture(db, phase):
         return conn, user
     check(db.cr.dbname == "cc_bench_outage" and
           not db["cc.inbox"].with_context(active_test=False).search_count([]), "fresh lab DB only")
-    groups = ["base.group_system", "contact_center.group_agent", "contact_center_whatsapp_waha.group_waha"]
+    groups = ["base.group_system", "contact_center.group_agent", "contact_center.group_manager"]
     user = db["res.users"].with_context(no_reset_password=True).create(dict(
         name="Outage", login="outage", groups_id=[(6, 0, [db.ref(g).id for g in groups])],
     ))
