@@ -92,17 +92,6 @@ class Message(
 ):
     _inherit = "mail.message"
     cc_quote_author = fields.Char(copy=False, groups="base.group_system")
-    cc_review_box_id = fields.Many2one(
-        related="cc_channel_id.cc_box_id", string="Caixa", compute_sudo=False, groups="base.group_system"
-    )
-    cc_review_minutes = fields.Integer(
-        string="Idade (min)", compute="_compute_cc_review", groups="base.group_system",
-        help="Minutos desde o registro local, calculados ao abrir ou atualizar a lista.",
-    )
-    cc_review_hint = fields.Char(
-        string="Próximo passo", compute="_compute_cc_review", groups="base.group_system"
-    )
-    cc_retry_capture = fields.Boolean(compute="_compute_cc_review", groups="base.group_system")
     cc_group_mentions = fields.Json(groups="base.group_system", copy=False, prefetch=False)
     cc_interactive = fields.Json(copy=False, groups="base.group_system", prefetch=False)
 
@@ -119,8 +108,6 @@ class Inbox(
     models.Model,
 ):
     _inherit = "cc.inbox"
-    _wa_pending_view = "contact_center_whatsapp_waha.view_tech_pending"
-    _wa_pending_search = "contact_center_whatsapp_waha.search_tech_pending"
     waha_connection_ids = fields.One2many(
         "cc.waha.connection", "box_id", groups="contact_center.group_manager"
     )

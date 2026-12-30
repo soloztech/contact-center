@@ -273,7 +273,7 @@ de admissão da mensagem. Ao concluir a captura, remove a referência.
 Uma queda antes do download não dispara uma segunda transferência.
 Se a captura permanecer pendente por mais de cinco minutos, o painel
 indica arquivo indisponível. O responsável pode verificar a ação em
-**Técnico → WhatsApp → Envios e mídias a verificar**.
+**Técnico → Registros da Central → Envios e mídias a verificar**.
 
 **Recuperar mídia** permite uma tentativa manual por até 24 horas da
 admissão direta, enquanto a identidade, a rota e os acessos continuam
@@ -461,25 +461,27 @@ da instalação. Versões do Odoo podem propagar os novos grupos do modelo a
 usuários internos já existentes. O acesso à Central de Atendimento por si só não
 deve conceder permissões comerciais.
 
-Em **Técnico → WhatsApp → Envios e mídias a verificar**, administradores
+Em **Técnico → Registros da Central → Envios e mídias a verificar**, administradores
 com acesso à caixa podem filtrar pendências, incertezas e falhas de captura.
 A idade em minutos é calculada a partir do cadastro local ao atualizar a lista.
 Confirme o identificador remoto antes de decidir sobre um envio incerto.
 Conflitos de serialização na reserva ou na gravação do resultado admitem até
 três tentativas locais por etapa. As chamadas ao provedor ficam fora do laço.
 
-Em uma falha transitória ou interrupção da captura direta, **Recuperar mídia** admite uma
-tentativa manual por até 24 horas. Apenas um administrador que atende a
-caixa pode solicitar a leitura. O arquivo pode já ter expirado no provedor.
-A operação não reenvia a mensagem.
+**Recuperar mídia** aparece quando a conexão original oferece uma
+operação válida para aquela mensagem. Apenas administradores que atendem
+a caixa podem buscar o anexo. A ação preserva a conversa e a retenção,
+sem reenviar a mensagem nem importar outras mensagens do mesmo segundo.
+O provedor precisa conservar o arquivo e confirmar sua identidade.
 
-Na WAHA, se a origem indicar arquivo indisponível ou de formato
-não suportado, o mesmo botão consulta o histórico daquela mensagem recebida.
-A consulta confere os registros daquele segundo na sessão. Resultados
-ambíguos ou truncados impedem o download. Não se importam outras mensagens.
-O administrador precisa também da permissão de configuração da Central.
-Em grupos, o autor e a permissão de recebimento precisam continuar válidos.
-A consulta respeita a retenção da caixa e preserva o estado da conversa.
+- Na WAHA, falhas transitórias de captura direta admitem uma tentativa
+  manual por até 24 horas. Para buscar um original indisponível ou sem
+  prévia no histórico, também é preciso configurar a Central. Em grupos,
+  a autoria e a permissão de recebimento precisam continuar válidas.
+- Na WuzAPI e na Evolution, a busca individual cobre mensagens recebidas
+  em conversas privadas nas últimas 24 horas. O histórico precisa cobrir
+  o instante consultado. A Central confere o tamanho e o SHA-256 antes de
+  anexar o arquivo. Referências ambíguas ou incompletas impedem a recuperação.
 
 A listagem reutiliza as agregações de membros e etiquetas na consulta.
 O painel confere o acesso às últimas mensagens, inclusive no foco fora da

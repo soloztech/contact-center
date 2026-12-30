@@ -1,6 +1,6 @@
 {
     "name": "Central de Atendimento - WAHA",
-    "version": "16.0.0.39.2",
+    "version": "16.0.0.39.3",
     "development_status": "Alpha",
     "category": "Productivity/Discuss",
     "license": "AGPL-3",

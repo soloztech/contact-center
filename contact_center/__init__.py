@@ -4,6 +4,7 @@ from odoo.exceptions import UserError
 
 from . import inbox, models, contacts, media, controllers, retention, panel, gallery, quick_reply, saved_filter
 from . import connection, configuration, link_preview, avatar, documents, snapshot, drafts, followup, history_search, groups, flow
+from . import review
 
 
 def uninstall_hook(env, registry=None):

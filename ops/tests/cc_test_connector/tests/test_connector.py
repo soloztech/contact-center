@@ -46,6 +46,45 @@ class TestConnector(TransactionCase):
         with self.assertRaises(AccessError):
             self.incoming.with_user(self.agent).read(["cc_connection_id"])
 
+    def test_media_review_uses_original_connector_capability(self):
+        admin = new_test_user(
+            self.env, login="fixture_review",
+            groups="base.group_system,contact_center.group_agent,contact_center.group_manager",
+        )
+        self.box.write({"user_ids": [(4, admin.id)]})
+        adapter = self.box._live_adapter()
+        msg = self.box._receive(
+            self.peer, "Guest", "Photo", "MEDIA", connection=self.route,
+            generation=adapter.generation, media_kind="image",
+        )
+        msg.cc_media_state = "unavailable"
+        msg.flush_recordset()
+        msg = msg.with_user(admin)
+        action = self.env.ref("contact_center.action_tech_pending").with_user(admin).run()
+        self.assertEqual(action["res_model"], "mail.message")
+        self.assertIn(msg, msg.with_context(**action["context"]).search(action["domain"]))
+
+        calls = []
+
+        def recover(conn, message, ticket=None):
+            calls.append((conn.id, message.id, ticket))
+            return True
+
+        with patch.object(type(adapter), "_cc_recover_media", recover, create=True):
+            self.assertFalse(msg.cc_retry_capture)
+            with self.assertRaises(UserError):
+                msg.action_cc_retry_capture()
+            self.assertFalse(calls)
+            self.route.outbound = False  # Recovery belongs to the original connection, even in observation mode.
+            with patch.object(type(adapter), "_cc_capabilities", return_value=["start", "text", "recover_media"]):
+                msg.invalidate_recordset(["cc_retry_capture", "cc_review_hint"])
+                self.assertTrue(msg.cc_retry_capture)
+                msg.action_cc_retry_capture()
+                adapter.generation = "replacement"
+                with self.assertRaises(UserError):
+                    msg.action_cc_retry_capture()
+                self.assertEqual(calls, [(adapter.id, msg.id, None)])
+
     def test_text_and_revocation(self):
         panel = self.panel.get_panel(filters={})
         row = panel["conversations"][0]

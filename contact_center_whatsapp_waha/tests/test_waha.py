@@ -122,7 +122,7 @@ class WahaCase(TransactionCase):
         self.env["mail.message"].flush_model(
             ["cc_channel_id", "cc_revoked", "cc_direction", "cc_sender_id", "cc_state", "cc_media_state"]
         )
-        action = self.env.ref("contact_center_whatsapp_waha.action_tech_pending").with_user(admin).run()
+        action = self.env.ref("contact_center.action_tech_pending").with_user(admin).run()
         domain = action["domain"] + [("id", "in", [msg.id for msg in messages])]
         return self.env["mail.message"].with_user(admin).with_context(**action["context"]).search_read(
             domain, ["cc_review_box_id", "cc_review_minutes", "cc_review_hint", "cc_state", "cc_media_state"]

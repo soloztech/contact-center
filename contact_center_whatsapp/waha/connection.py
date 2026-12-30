@@ -27,7 +27,7 @@ class Connection:
         return vals["route_id"] if "route_id" in vals else super()._route_id(vals)
 
     def _cc_capabilities(self):
-        caps = ["participants"] if self.enabled else []
+        caps = ["participants", "capture_retry", "recover_media", "recover_group_media"] if self.enabled else []
         if self.enabled and self._setting("PHOTOS") == "1":
             caps.append("photo")
         if not self._can_send():

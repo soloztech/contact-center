@@ -8,6 +8,7 @@ from datetime import timedelta, timezone
 
 from odoo import _, fields, models
 from odoo.addons.contact_center.inbox import BATCH_REFRESH, CHANNEL
+from odoo.addons.contact_center.media import prepare_received
 from odoo.exceptions import AccessError, UserError
 from odoo.tools.misc import hmac
 
@@ -47,6 +48,16 @@ def media_info(item, message, *, limit=MAX_BYTES):
 
 class Adapter(models.AbstractModel):
     _inherit = "cc.whatsapp.adapter"
+
+    _cc_recovery_window = timedelta(days=1)
+
+    def _cc_recover_media(self, msg, ticket):
+        # Share the history checks without creating a wizard or importing other events.
+        lookup = self.env["cc.whatsapp.recovery"].with_user(self.env.uid).new({
+            "connection_id": self.connection_id.id, "channel_id": msg.cc_channel_id.id,
+            "start": msg.date, "stop": msg.date,
+        })
+        lookup._run(True, target=msg)
 
     def _check_recovery(self):
         self.ensure_one()
@@ -97,7 +108,7 @@ class Recovery(models.TransientModel):
             raise AccessError(_("Endereços conflitantes."))
         return conn, ch, peers
 
-    def _gaps(self, conn, ch, peers, items):
+    def _gaps(self, conn, ch, peers, items, target=None):
         refs = [i["ref"] for i in items]
         deleted = self.env["cc.whatsapp.receipt"].sudo().search([
             ("connection_id", "=", self.connection_id.id), ("ref", "in", refs), ("state", "=", "revoked"),
@@ -114,22 +125,25 @@ class Recovery(models.TransientModel):
             if identity in revoked:
                 continue
             msg = known.get(identity)
+            if target and (msg != target or not item.get("media")):
+                continue
             media = item.get("media")
             if media and (item["direction"] != "in" or not media.get("sha256")):
                 continue
             if msg and not (media and msg.cc_connection_id == self.connection_id and not msg.cc_sender_id
                             and not msg.cc_revoked and not msg.cc_expired and not msg.cc_media_expired
                             and msg.cc_media_kind == media["kind"] and not msg.attachment_ids
-                            and msg.cc_media_state == "unavailable"):
+                            and (msg._cc_missing_media() if target else msg.cc_media_state == "unavailable")):
                 continue
             missing.append(item)
         return missing
 
-    def _run(self, apply):
+    def _run(self, apply, *, target=None):
         conn, ch, peers = self._scope()
         now = fields.Datetime.now()
         # The shortest nonzero box retention is one day. Stay inside the early deletion window too.
-        if not now - timedelta(days=1) <= self.start <= self.stop <= now or self.stop - self.start > timedelta(hours=1):
+        if (not now - conn._cc_recovery_window <= self.start <= self.stop <= now
+                or self.stop - self.start > timedelta(hours=1)):
             raise UserError(_("Escolha até uma hora dentro das últimas 24 horas."))
         start, stop = _timestamp(self.start), _timestamp(self.stop)
         generation = conn.generation
@@ -143,17 +157,27 @@ class Recovery(models.TransientModel):
                             or item["action"] != "message" or not start <= item["timestamp"] <= stop):
                         raise Invalid()
                     identity = item["direction"], item["ref"]
+                    if target:
+                        if identity != ("in", target.cc_external_id):
+                            continue
+                        if identity in items:
+                            raise Invalid()
                     if items.setdefault(identity, item) != item:
                         raise Invalid()
             if len(items) > LIMIT:
                 raise UserError(_("Reduza o intervalo. Há mais de 100 mensagens."))
             ordered = sorted(items.values(), key=lambda i: (i["timestamp"], i["direction"], i["ref"]), reverse=True)
-            missing = self._gaps(conn, ch, peers, ordered)
+            missing = self._gaps(conn, ch, peers, ordered, target)
             media = [i for i in missing if i.get("media")]
-            signature = [self.connection_id.id, generation, ch.id, peers, start, stop, missing]
-            fingerprint = hmac(self.env, "cc.whatsapp.recovery", (self.id, self.env.uid, json.dumps(signature, sort_keys=True)))
+            if target:
+                if len(media) != 1:
+                    raise Invalid()
+            else:
+                signature = [self.connection_id.id, generation, ch.id, peers, start, stop, missing]
+                fingerprint = hmac(self.env, "cc.whatsapp.recovery",
+                                   (self.id, self.env.uid, json.dumps(signature, sort_keys=True)))
             if apply:
-                if not self.fingerprint or self.fingerprint != fingerprint or not missing:
+                if not target and (not self.fingerprint or self.fingerprint != fingerprint or not missing):
                     raise UserError(_("A prévia mudou. Confira novamente antes de aplicar."))
                 if media:
                     item = media[0]
@@ -174,6 +198,13 @@ class Recovery(models.TransientModel):
             raise AccessError(_("A caixa ou a conexão mudou. Confira novamente."))
         if apply:
             ch._cc_lock(change=True)
+            if target:
+                if target.with_user(self.env.uid)._cc_capture_options().get(target.id) != (conn, None):
+                    raise AccessError(_("Recuperação indisponível."))
+                part = media[0]["media"]
+                target._cc_attach(prepare_received(raw, part["name"], part["mime"], part["kind"]))
+                conn.box_id._notify_agents()
+                return
             route = conn.sudo().with_context({}, cc_refresh=BATCH_REFRESH)
             for item in missing:
                 if item.get("media") and item is not media[0]:

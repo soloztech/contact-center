@@ -117,6 +117,8 @@ As linhas de envio descrevem ações iniciadas no Odoo.
 | Consultar presença e sinalizar digitação | ✓¹ | — | — |
 | Consultar etiquetas do WhatsApp | ✓¹ | — | — |
 | Conferir e recuperar histórico individual recente | ✓ | ✓ | ✓ |
+| Recuperar um anexo recebido em conversa individual | ✓ | Até 24 h | Até 24 h |
+| Recuperar um anexo recebido em grupo | ✓ | — | — |
 | Parear pelo Odoo | ✓ com gestor | — | — |
 
 ¹ Habilite os recursos opcionais na conexão ou no processo Odoo. O envio de listas, convites e cartões WAHA requer mensagem anterior. WuzAPI e Evolution podem gerar a própria prévia. Confira os votos desses dois provedores no WhatsApp.

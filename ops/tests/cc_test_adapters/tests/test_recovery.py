@@ -133,6 +133,85 @@ class TestDirectRecovery(TransactionCase):
         self.assertFalse(msg.attachment_ids)
         self.assertEqual(len(self.downloads), 2)
 
+    def _incoming_pdf(self, ref="DOC", *, unsupported=False, stamp=None):
+        media = dict(kind="pdf", mime="application/pdf", name="test.pdf")
+        if unsupported:
+            media["base64"] = "invalid!"
+        msg = self.route._event(dict(action="message", direction="in", peer=PEER, ref=ref,
+                                     timestamp=stamp or self.stamp, text="Original", media=media))
+        self.assertEqual(msg.cc_media_state, "unsupported" if unsupported else "unavailable")
+        return msg
+
+    def _single_capture(self, provider, *, unsupported=False):
+        self._setup(provider)
+        self.assertFalse(self.route.connection_id.outbound)
+        self.assertIn("recover_media", self.route._cc_capabilities())
+        msg = self._incoming_pdf(unsupported=unsupported)
+        operator = msg.with_user(self.operator)
+        self.assertTrue(operator.cc_retry_capture)
+        # Both an unrelated text and another PDF share the exact timestamp.
+        self.rows = [self._row("NEW"), self._row("OTHER", media=True), self._row("DOC", media=True)]
+        self.encoded = ENCODED
+        operator.action_cc_retry_capture()
+        self.assertEqual(self._find("DOC"), msg)
+        self.assertFalse(self._find("NEW") or self._find("OTHER"))
+        self.assertEqual((msg.date, msg._cc_text()), (self.time, "Original"))
+        self.assertEqual(msg.cc_media_state, "ready")
+        self.assertEqual(msg._cc_file().raw, PDF)
+        self.assertFalse(msg.attachment_ids.public or msg.attachment_ids.access_token)
+        self.assertEqual(len(self.downloads), 1)
+        self.assertFalse(operator.cc_retry_capture)
+        with patch.object(type(self.route), "_client") as client:
+            with self.assertRaises(UserError):
+                operator.action_cc_retry_capture()
+            client.assert_not_called()
+
+    def test_wuzapi_capture_single_missing_file(self):
+        self._single_capture("wuzapi")
+
+    def test_evolution_capture_single_unsupported_file(self):
+        self._single_capture("evolution", unsupported=True)
+
+    def test_capture_checks_access_capability_age_and_generation_before_lookup(self):
+        self._setup("wuzapi")
+        msg = self._incoming_pdf()
+        old = self._incoming_pdf("OLD", stamp=self.stamp - 24 * 3600)
+        operator = msg.with_user(self.operator)
+        with patch.object(type(self.route), "_client") as client:
+            with self.assertRaises(AccessError):
+                msg.with_user(self.agent).action_cc_retry_capture()
+            with patch.object(type(self.route), "_cc_capabilities", return_value=[]):
+                self.assertFalse(operator.cc_retry_capture)
+                with self.assertRaises(UserError):
+                    operator.action_cc_retry_capture()
+            self.assertFalse(old.with_user(self.operator).cc_retry_capture)
+            with self.assertRaises(UserError):
+                old.with_user(self.operator).action_cc_retry_capture()
+            self.route.enabled = False
+            self.assertNotIn("recover_media", self.route._cc_capabilities())
+            self.route.enabled = True
+            self.assertNotEqual(msg.cc_generation, self.route.generation)
+            with self.assertRaises(UserError):
+                operator.action_cc_retry_capture()
+            client.assert_not_called()
+
+    def test_capture_rejects_conflicting_ids_and_corrupt_bytes(self):
+        self._setup("evolution")
+        msg = self._incoming_pdf()
+        retry = msg.with_user(self.operator).action_cc_retry_capture
+        self.rows = [self._row("DOC", media=True), self._row("DOC", media=True)]
+        self.rows[1]["message"]["documentMessage"]["fileName"] = "conflict.pdf"
+        with self.assertRaises(UserError):
+            retry()
+        self.assertFalse(self.downloads or msg.attachment_ids)
+        self.rows.pop()
+        self.encoded = base64.b64encode(b"x" * len(PDF)).decode()
+        with self.assertRaises(UserError):
+            retry()
+        self.assertEqual(len(self.downloads), 1)
+        self.assertFalse(msg.attachment_ids)
+        self.assertEqual(msg.cc_media_state, "unavailable")
+
     def test_wuzapi_history_without_eager_download(self):
         self._setup("wuzapi")
         self._exercise()

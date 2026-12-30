@@ -6,7 +6,7 @@ import threading
 
 from psycopg2.errors import SerializationFailure
 
-from odoo import SUPERUSER_ID, _, api, fields
+from odoo import SUPERUSER_ID, _, api
 from odoo.addons.contact_center.media import DOWNLOAD_MIME, MAX_SEND
 from odoo.exceptions import AccessError, UserError
 
@@ -45,29 +45,6 @@ class Connection:
 class Inbox:
     __slots__ = ()
 
-    def _waha_review(self):
-        """Read the business state, even when there is no job or its work is complete."""
-        boxes = self.with_context(active_test=True)._authorized()
-        action = self._technical_list(
-            self._wa_pending_view,
-            [
-                ("cc_channel_id.cc_box_id", "in", boxes.ids),
-                ("cc_connection_id", "in", boxes.sudo().waha_connection_ids.connection_id.ids),
-                ("cc_revoked", "=", False),
-                "|",
-                "&", ("cc_media_expired", "=", False),
-                ("cc_media_state", "in", (
-                    "pending", "expired", "failed", "unavailable", "too_large", "unsupported",
-                )),
-                "&", ("cc_direction", "=", "out"),
-                "&", ("cc_sender_id", "!=", False),
-                ("cc_state", "in", ("pending", "uncertain", "unknown", "failed")),
-            ],
-        )
-        search = self.env.ref(self._wa_pending_search)
-        action["search_view_id"] = [search.id, search.name]
-        return action
-
     def _connections(self):
         """Only this adapter. A former route must not own another provider's live box."""
         self.ensure_one()
@@ -100,42 +77,6 @@ class Inbox:
 
 class Message:
     __slots__ = ()
-
-    @api.depends("create_date", "cc_state", "cc_media_state", "cc_media_expired", "cc_sender_id",
-                 "cc_revoked", "cc_direction", "cc_edited_at", "cc_expired")
-    @api.depends_context("lang", "uid")
-    def _compute_cc_review(self):
-        now = fields.Datetime.now()
-        retries = self.env["cc.waha.work"]._capture_retries(self)
-        for msg in self:
-            msg.cc_retry_capture = msg.id in retries or (
-                msg._cc_missing_media() and self.env.user.has_group("contact_center.group_manager")
-            )
-            seconds = (now - msg.create_date).total_seconds() if msg.create_date else 0
-            msg.cc_review_minutes = max(0, int(seconds // 60))
-            if msg.cc_sender_id and msg.cc_state in ("uncertain", "unknown"):
-                hint = _("Conciliar pelo ID antes de qualquer novo envio")
-            elif msg.cc_sender_id and msg.cc_state == "pending":
-                hint = _("Conferir agendamento e autorização do autor")
-            elif msg.cc_sender_id and msg.cc_state == "failed":
-                hint = _("Revisar a falha de envio com o autor")
-            elif msg.cc_media_expired:
-                hint = False
-            elif msg.cc_media_state == "pending" and msg.cc_retry_capture:
-                hint = _("Captura sem conclusão. Uma nova tentativa disponível")
-            elif msg.cc_media_state == "pending":
-                hint = _("Conferir captura e prazo do arquivo na origem")
-            elif msg.cc_retry_capture and msg.id not in retries:
-                hint = _("Conferir e recuperar o arquivo original, se ainda disponível")
-            elif msg.cc_retry_capture:
-                hint = _("Falha temporária. Uma nova tentativa disponível")
-            elif msg.cc_media_state in ("failed", "expired", "unavailable"):
-                hint = _("Conferir se o arquivo ainda existe na origem")
-            elif msg.cc_media_state in ("too_large", "unsupported"):
-                hint = _("Conferir limite e formato do arquivo")
-            else:
-                hint = False
-            msg.cc_review_hint = hint
 
     def _waha_connection(self):
         return self.sudo().cc_connection_id.waha_ids
