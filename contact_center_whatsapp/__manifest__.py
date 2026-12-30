@@ -1,6 +1,6 @@
 {
     "name": "Central de Atendimento - WhatsApp",
-    "version": "16.0.0.39.0",
+    "version": "16.0.0.39.1",
     "license": "AGPL-3",
     "development_status": "Alpha",
     "author": "Contact Center Contributors",

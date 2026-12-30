@@ -321,8 +321,9 @@ Confira a origem antes de concluir a recuperação.
   acompanhado de texto. O editor pode exibir título, descrição e miniatura de uma página pública.
   Remova com **×** para enviar só o texto. Para título e imagem próprios,
   use **Link com prévia personalizada**. O servidor pode consultar o site antes do envio. Evite links de uso único.
-- Documentos recebidos sem visualizador podem ser baixados como anexos
-  privados após conferência de tamanho e SHA-256. XML reconhecível conserva a
+- Quando uma imagem, áudio, vídeo ou documento recebido não tem prévia,
+  use **Baixar** na conversa. A Central mantém o original privado. Na WAHA,
+  o download do provedor exige conferência de integridade. XML reconhecível conserva a
   extensão. Outros formatos elegíveis usam `.bin`. Executáveis conhecidos,
   assinaturas inválidas e arquivos acima do limite continuam bloqueados.
   O recurso não permite encaminhar arquivos genéricos nem habilita envio

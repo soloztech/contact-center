@@ -7,7 +7,7 @@ import threading
 from functools import partial
 
 from odoo import SUPERUSER_ID, _, api
-from odoo.addons.contact_center.media import MAX_RECEIVE, prepare_download, prepare_file
+from odoo.addons.contact_center.media import MAX_RECEIVE, prepare_received
 from odoo.exceptions import AccessError, UserError, ValidationError
 from psycopg2.errors import SerializationFailure
 
@@ -169,14 +169,10 @@ def _capture_one(registry, connection_id, generation, mid, ref, media, ticket_id
                 raw
             ).hexdigest() != media["digest"]:
                 raise MediaError("failed")
-            if media.get("download_only"):
-                content = prepare_download(raw, media["name"], media["mime"])
-            else:
-                content = prepare_file(
-                    raw, media["name"], expected=media["mime"],
-                    voice=media["kind"] == "voice", note=media["kind"] == "ptv",
-                )
-            if media["kind"] == "gif":
+            content = prepare_received(
+                raw, media["name"], media["mime"], media["kind"], download_only=media.get("download_only"),
+            )
+            if media["kind"] == "gif" and content["kind"] == "video":
                 content["kind"] = "gif"
     except TemporaryMediaError:
         retryable = not actor
