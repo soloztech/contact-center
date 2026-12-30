@@ -4,6 +4,7 @@
 import hashlib
 import logging
 import threading
+from datetime import timezone
 from functools import partial
 
 from odoo import SUPERUSER_ID, _, api
@@ -11,7 +12,7 @@ from odoo.addons.contact_center.media import MAX_RECEIVE, prepare_received
 from odoo.exceptions import AccessError, UserError, ValidationError
 from psycopg2.errors import SerializationFailure
 
-from .transport import MediaError, TemporaryMediaError
+from .transport import MediaError, TemporaryLookup, TemporaryMediaError
 
 _logger = logging.getLogger(__name__)
 
@@ -52,7 +53,33 @@ class Connection:
             "params": False if media.get("retry_actor") else dict(media, ref=msg.cc_external_id),
         })
 
-    def _can_capture(self, msg, generation, *, state="pending", actor=None, history_actor=None):
+    def _restore_scope(self, msg):
+        ch = msg.cc_channel_id
+        if (msg.cc_generation != self.generation or msg.cc_edited_at or msg.attachment_ids
+                or not msg.cc_external_id or not msg.cc_media_kind):
+            return False
+        keys = self._addresses(ch)
+        if not keys or self._blocked(keys):
+            return False
+        speakers = []
+        if ch.cc_is_group:
+            group = self._group_for_channel(ch)
+            if not group or msg.date < group.since or not msg.author_guest_id:
+                return False
+            person = self.env["cc.waha.speaker"].sudo().search([
+                ("group_id", "=", group.id), ("guest_id", "=", msg.author_guest_id.id),
+            ], limit=2)
+            if len(person) != 1:
+                return False
+            prefix = group.policy_id.key + "/"
+            speakers = [k[len(prefix):] for k in (person.pn, person.lid) if k and k.startswith(prefix)]
+            if not speakers:
+                return False
+        return dict(keys=keys, speakers=speakers, kind=msg.cc_media_kind, ref=msg.cc_external_id,
+                    timestamp=int(msg.date.replace(tzinfo=timezone.utc).timestamp()))
+
+    def _can_capture(self, msg, generation, *, state="pending", actor=None, history_actor=None,
+                     restore=None):
         if not (
             self
             and self.enabled
@@ -67,9 +94,12 @@ class Connection:
             and (not actor or msg._cc_can_retry(actor))
         ):
             return False
+        if restore is not None and (not restore or not actor or actor != history_actor):
+            return False
         if history_actor:
-            if (msg.cc_direction != "in" or msg.cc_channel_id.cc_is_group or msg.cc_expired
-                    or not self._history_media_allowed(msg.date)):
+            group = msg.cc_channel_id.cc_is_group
+            if (msg.cc_direction != "in" or msg.cc_expired or (group and not restore)
+                    or not self._history_media_allowed(msg.date, group=group)):
                 return False
             reader = self.with_user(history_actor).with_context(
                 {}, allowed_company_ids=[self.company_id.id],
@@ -78,6 +108,8 @@ class Connection:
                 reader._require_recovery()
             except (AccessError, UserError):
                 return False
+            if restore:
+                return restore == self._restore_scope(msg)
         if not msg.cc_channel_id.cc_is_group:
             return True
         group = self._group_for_channel(msg.cc_channel_id)
@@ -95,8 +127,13 @@ class Message:
         reader = self.with_user(user).with_context({}, allowed_company_ids=[box.company_id.id])
         return bool(reader.search([("id", "=", self.id)], limit=1))
 
+    def _cc_missing_media(self):
+        return (self.cc_media_state in ("unsupported", "unavailable")
+                and self.cc_direction == "in" and not self.cc_edited_at and not self.cc_revoked
+                and not self.cc_expired and not self.cc_media_expired)
+
     def action_cc_retry_capture(self):
-        """Consume a temporary GET reference in the same transaction as re-admission."""
+        """Consume a temporary GET reference or look up one missing original."""
         self.ensure_one()
         msg = self.sudo(False).with_context({}, allowed_company_ids=[self.env.company.id])
         if not msg.env.user.has_group("base.group_system"):
@@ -107,19 +144,28 @@ class Message:
         msg = msg.sudo()
         msg.cc_channel_id._cc_lock(change=True)
         work = msg.env["cc.waha.work"]
+        conn = msg._waha_connection()
         ticket = work._capture_retries(msg).get(msg.id)
+        params = {}
+        if (ticket and ticket.connection_id == conn and ticket.generation == conn.generation
+                and ticket.params["ref"] == msg.cc_external_id):
+            params = ticket.params
+        elif conn and msg._cc_missing_media():
+            scope = conn._restore_scope(msg)
+            if scope:
+                params = dict(history_actor=self.env.uid, restore=scope)
         if (
-            not ticket
-            or ticket.params["ref"] != msg.cc_external_id
-            or not ticket.connection_id._can_capture(
-                msg, ticket.generation, state=msg.cc_media_state, actor=self.env.uid,
-                history_actor=ticket.params.get("history_actor"),
+            not params
+            or not conn._can_capture(
+                msg, conn.generation, state=msg.cc_media_state, actor=self.env.uid,
+                history_actor=params.get("history_actor"), restore=params.get("restore"),
             )
             or work.search_count([("operation", "=", "capture"), ("target_id", "=", msg.id)])
         ):
             raise UserError(_("Captura indisponível, já agendada ou expirada."))
-        ticket.connection_id._schedule_media(msg, dict(ticket.params, retry_actor=self.env.uid))
-        ticket.unlink()
+        conn._schedule_media(msg, dict(params, retry_actor=self.env.uid))
+        if ticket:
+            ticket.unlink()
         return {"type": "ir.actions.client", "tag": "reload"}
 
     def _cc_revoke_file(self):
@@ -150,6 +196,8 @@ def _capture_one(registry, connection_id, generation, mid, ref, media, ticket_id
 
     actor = media.get("retry_actor")
     history_actor = media.get("history_actor")
+    restore = media.get("restore")
+    checks = dict(actor=actor, history_actor=history_actor, restore=restore)
     retryable = False
     content = client = None
     state = "failed"
@@ -158,10 +206,12 @@ def _capture_one(registry, connection_id, generation, mid, ref, media, ticket_id
             conn, msg = records(cr)
             if not msg:
                 return
-            allowed = conn._can_capture(msg, generation, actor=actor, history_actor=history_actor)
+            allowed = conn._can_capture(msg, generation, **checks)
             client = conn._client() if allowed and ref == msg.cc_external_id else None
         if client:
-            if actor and not history_actor:
+            if restore:
+                media = client.missing_media(ref, restore)
+            elif actor and not history_actor:
                 client.verify()
             ext = client.history_extension(ref, media) if history_actor else media["ext"]
             raw = client.download(ref, ext, MAX_RECEIVE)
@@ -174,8 +224,11 @@ def _capture_one(registry, connection_id, generation, mid, ref, media, ticket_id
             )
             if media["kind"] == "gif" and content["kind"] == "video":
                 content["kind"] = "gif"
-    except TemporaryMediaError:
-        retryable = not actor
+    except (TemporaryLookup, TemporaryMediaError):
+        if restore:
+            state = "unavailable"
+        else:
+            retryable = not actor
     except MediaError as exc:
         state = exc.args[0]
     except ValidationError:
@@ -192,7 +245,7 @@ def _capture_one(registry, connection_id, generation, mid, ref, media, ticket_id
                 msg.cc_channel_id._cc_lock(change=True)
                 allowed = (
                     (content or retryable) and client and ref == msg.cc_external_id
-                    and conn._can_capture(msg, generation, actor=actor, history_actor=history_actor)
+                    and conn._can_capture(msg, generation, **checks)
                     and client == conn._client()
                 )
                 if allowed and retryable:

@@ -1,9 +1,13 @@
 # License AGPL-3.0-or-later
+import base64
+import hashlib
 import hmac
 import json
 import os
 import time
+from contextlib import nullcontext
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from odoo import SUPERUSER_ID, fields
@@ -11,6 +15,8 @@ from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase, new_test_user
 
+from odoo.addons.contact_center_whatsapp.waha import media
+from odoo.addons.contact_center_whatsapp.waha.gows import history_item
 from odoo.addons.contact_center_whatsapp.waha.transport import Client, Unconfirmed
 
 GROUP = "12077701@g.us"
@@ -158,6 +164,50 @@ class TestGroups(TransactionCase):
     def permit(self, mode="receive"):
         self.access(mode)
         self.calls.clear()
+
+    def test_restore_group_checks_original_speaker_and_policy(self):
+        self.permit()
+        self.manager.sudo().write({"groups_id": [(4, self.env.ref("base.group_system").id)]})
+        raw = b"%PDF-1.5\nfixture\n%%EOF"
+        event = self.event("X_1")
+        row = event["payload"]
+        row.update(hasMedia=True, body="", media={"url": "/api/files/test/X_1.pdf"})
+        row["_data"]["Message"] = {"documentMessage": {
+            "fileName": "a.pdf", "mimetype": "application/pdf", "fileLength": len(raw),
+            "fileSHA256": base64.b64encode(hashlib.sha256(raw).digest()).decode(),
+        }}
+        self.assertFalse(history_item(row, event["me"], self.conn.owner))
+        with patch.object(type(self.conn), "_defer", return_value=False):
+            msg = self.process(event)
+        msg.cc_media_state = "unsupported"
+        admin = msg.with_user(self.manager)
+        self.assertTrue(admin.cc_retry_capture)
+        with patch.object(type(self.conn), "_defer", return_value=True) as defer:
+            admin.action_cc_retry_capture()
+        params = defer.call_args.args[-1]
+        registry = SimpleNamespace(cursor=lambda: nullcontext(self.env.cr))
+
+        def run(data):
+            with patch.object(Client, "verify", return_value=event["me"]), patch.object(
+                Client, "request", return_value=data
+            ), patch.object(Client, "history", return_value=[data]), patch.object(
+                Client, "download", return_value=raw
+            ) as download:
+                media._capture_one(registry, self.conn.id, self.conn.generation, msg.id, "X_1", params)
+            return download
+
+        other = self.event("X_1", sender="990000000004@c.us", alt="")["payload"]
+        other.update(timestamp=row["timestamp"], hasMedia=True, body="", media=row["media"])
+        other["_data"]["Message"] = row["_data"]["Message"]
+        run(other).assert_not_called()
+        self.assertFalse(msg.attachment_ids)
+        msg.cc_media_state = "pending"
+        with patch.object(type(self.conn), "_group_for_channel", return_value=False):
+            run(row).assert_not_called()
+        self.assertFalse(msg.attachment_ids)
+        msg.cc_media_state = "pending"
+        run(row).assert_called_once()
+        self.assertEqual(msg._cc_file().raw, raw)
 
     def test_box_pauses_groups_only_and_resumes_without_backfill(self):
         self.permit("reply")

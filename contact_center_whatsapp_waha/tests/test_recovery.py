@@ -13,7 +13,7 @@ from odoo.tests.common import TransactionCase, new_test_user
 
 from odoo.addons.contact_center_whatsapp.waha import media
 from odoo.addons.contact_center_whatsapp.waha.gows import history_item
-from odoo.addons.contact_center_whatsapp.waha.transport import Client, Unconfirmed
+from odoo.addons.contact_center_whatsapp.waha.transport import Client, TemporaryLookup, Unconfirmed
 
 PDF = b"%PDF-1.5\nfixture\n%%EOF"
 
@@ -151,6 +151,54 @@ class TestRecovery(TransactionCase):
                 self.conn.id, self.conn.generation, msg.id, msg.cc_external_id, params,
             )
         return download
+
+    def _recover(self, msg):
+        self.manager.sudo().write({"groups_id": [(4, self.env.ref("base.group_system").id)]})
+        admin = msg.with_user(self.manager)
+        with patch.object(type(self.conn), "_defer", return_value=True) as defer:
+            admin.action_cc_retry_capture()
+            with self.assertRaises(UserError):
+                admin.action_cc_retry_capture()
+        defer.assert_called_once()
+        return defer.call_args.args[-1]
+
+    def test_restore_one_original_without_learning_an_address(self):
+        row = self.pdf("A_1")
+        msg, _ = self._admit(row)
+        msg.cc_media_state = "unsupported"
+        with self.assertRaises(AccessError):
+            msg.with_user(self.operator).action_cc_retry_capture()
+        params = self._recover(msg)
+        self.detail_path = "/api/support/chats/902%40c.us/messages/false_902%40c.us_A_1?downloadMedia=true"
+        with patch.object(Client, "history", return_value=[row]) as history:
+            self._capture(msg, params, row).assert_called_once()
+            history.assert_called_once_with(row["timestamp"], row["timestamp"], 100)
+        self.assertEqual(msg._cc_file().raw, PDF)
+        self.assertFalse(msg._cc_file().public)
+        with self.assertRaises(UserError):
+            msg.with_user(self.manager).action_cc_retry_capture()
+
+    def test_restore_rejects_unconfirmed_address_duplicate_and_retention(self):
+        row = self.pdf("R_1")
+        msg, _ = self._admit(row)
+        msg.cc_media_state = "unavailable"
+        params = self._recover(msg)
+        with patch.object(Client, "history") as history:
+            self._capture(msg, dict(params, history_actor=False), row).assert_not_called()
+            history.assert_not_called()
+        msg.cc_media_state = "pending"
+        with patch.object(Client, "history", side_effect=TemporaryLookup()):
+            self._capture(msg, params, row).assert_not_called()
+        self.assertTrue(msg.with_user(self.manager).cc_retry_capture)
+        for rows in ([self.pdf("R_1", alt="303@lid")], [row, row], []):
+            msg.cc_media_state = "pending"
+            with patch.object(Client, "history", return_value=rows):
+                self._capture(msg, params, row).assert_not_called()
+            self.assertEqual(msg.cc_media_state, "unavailable")
+        self.box.write({"retention_enabled": True, "retention_direct_media_days": 1})
+        with self.assertRaises(UserError):
+            msg.with_user(self.manager).action_cc_retry_capture()
+        self.assertFalse(msg.attachment_ids)
 
     def test_direct_file_after_admission(self):
         row = self.pdf("A_1")

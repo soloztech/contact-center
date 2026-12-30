@@ -50,7 +50,7 @@
                 <field name="cc_review_hint"/>
                 <field name="cc_retry_capture" invisible="1"/>
                 <button name="action_cc_retry_capture" type="object" groups="base.group_system" string="Recuperar mídia" attrs='{"invisible":[("cc_retry_capture","=",False)]}'
-                    confirm="Tentar baixar novamente o mesmo arquivo? Esta é a única tentativa adicional."/>
+                    confirm="Buscar este arquivo na origem sem reenviar a mensagem?"/>
                 <field name="cc_external_id" string="ID externo" optional="hide"/>
             </tree>
         </field>

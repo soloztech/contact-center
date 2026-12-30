@@ -473,6 +473,14 @@ tentativa manual por até 24 horas. Apenas um administrador que atende a
 caixa pode solicitar a leitura. O arquivo pode já ter expirado no provedor.
 A operação não reenvia a mensagem.
 
+Na WAHA, se a origem indicar arquivo indisponível ou de formato
+não suportado, o mesmo botão consulta o histórico daquela mensagem recebida.
+A consulta confere os registros daquele segundo na sessão. Resultados
+ambíguos ou truncados impedem o download. Não se importam outras mensagens.
+O administrador precisa também da permissão de configuração da Central.
+Em grupos, o autor e a permissão de recebimento precisam continuar válidos.
+A consulta respeita a retenção da caixa e preserva o estado da conversa.
+
 A listagem reutiliza as agregações de membros e etiquetas na consulta.
 O painel confere o acesso às últimas mensagens, inclusive no foco fora da
 página. No 16, a busca em grandes conjuntos autoriza os IDs em lote antes

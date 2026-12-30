@@ -101,13 +101,16 @@ class Inbox:
 class Message:
     __slots__ = ()
 
-    @api.depends("create_date", "cc_state", "cc_media_state", "cc_media_expired", "cc_sender_id", "cc_revoked")
-    @api.depends_context("lang")
+    @api.depends("create_date", "cc_state", "cc_media_state", "cc_media_expired", "cc_sender_id",
+                 "cc_revoked", "cc_direction", "cc_edited_at", "cc_expired")
+    @api.depends_context("lang", "uid")
     def _compute_cc_review(self):
         now = fields.Datetime.now()
         retries = self.env["cc.waha.work"]._capture_retries(self)
         for msg in self:
-            msg.cc_retry_capture = msg.id in retries
+            msg.cc_retry_capture = msg.id in retries or (
+                msg._cc_missing_media() and self.env.user.has_group("contact_center.group_manager")
+            )
             seconds = (now - msg.create_date).total_seconds() if msg.create_date else 0
             msg.cc_review_minutes = max(0, int(seconds // 60))
             if msg.cc_sender_id and msg.cc_state in ("uncertain", "unknown"):
@@ -122,6 +125,8 @@ class Message:
                 hint = _("Captura sem conclusão. Uma nova tentativa disponível")
             elif msg.cc_media_state == "pending":
                 hint = _("Conferir captura e prazo do arquivo na origem")
+            elif msg.cc_retry_capture and msg.id not in retries:
+                hint = _("Conferir e recuperar o arquivo original, se ainda disponível")
             elif msg.cc_retry_capture:
                 hint = _("Falha temporária. Uma nova tentativa disponível")
             elif msg.cc_media_state in ("failed", "expired", "unavailable"):

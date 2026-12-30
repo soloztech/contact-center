@@ -546,7 +546,7 @@ def history_text(data, me, owner):
         return history_item(data, me, owner)
 
 
-def history_item(data, me, owner, session=None):
+def history_item(data, me, owner, session=None, *, group=False):
     """Normalize an authenticated REST result, not a client-supplied webhook."""
     raw = data.get("_data") or {}
     info = raw.get("Info") or {}
@@ -566,17 +566,19 @@ def history_item(data, me, owner, session=None):
     elif not text or text != data.get("body") or (extended.get("contextInfo") or {}).get("expiration"):
         return None
     chat = info.get("Chat", "")
-    if info.get("IsGroup") is not False or chat.endswith(("@broadcast", "@newsletter", "@g.us")) or is_bot_chat(chat):
+    if (info.get("IsGroup") is not group or chat.endswith("@g.us") != group
+            or chat.endswith(("@broadcast", "@newsletter")) or is_bot_chat(chat)):
         return None
-    if jid(chat) in {jid(me[k]) for k in ("id", "lid") if me.get(k)}:
-        return None
-    direction, peer, ref = data["id"].split("_", 2)
-    if (
-        direction != str(data["fromMe"]).lower()
-        or jid(peer) != jid(chat)
-        or ref != info["ID"]
-    ):
-        raise ValueError("History identity mismatch")
+    if group:
+        # Only an individual, previously admitted file. _normalize verifies its speaker.
+        if not data.get("hasMedia") or not data.get("id"):
+            return None
+    else:
+        if jid(chat) in {jid(me[k]) for k in ("id", "lid") if me.get(k)}:
+            return None
+        direction, peer, ref = data["id"].split("_", 2)
+        if direction != str(data["fromMe"]).lower() or jid(peer) != jid(chat) or ref != info["ID"]:
+            raise ValueError("History identity mismatch")
     item = _normalize(
         {"event": "message.any", "timestamp": data["timestamp"] * 1000,
          "me": me, "payload": data, "session": session},
@@ -586,7 +588,10 @@ def history_item(data, me, owner, session=None):
         media = item["media"]
         if media.get("error") or not media["size"]:
             return None
-        kind, number = jid(peer).split(":")
-        chat = number + ("@lid" if kind == "lid" else "@c.us")
+        if not group:
+            kind, number = jid(peer).split(":")
+            chat = number + ("@lid" if kind == "lid" else "@c.us")
         media["history"] = {"chat": chat, "timestamp": data["timestamp"]}
+        if group:
+            media["history"].update(identity=data["id"], speakers=item["speakers"])
     return item
