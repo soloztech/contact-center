@@ -35,6 +35,9 @@ reverter uma base que voltou a receber eventos, concilie as novas entradas.
 
 ## Ponte WhatsApp
 
+Veja os [contratos entre módulos](arquitetura.md) para localizar cada ação,
+a autorização da caixa e a comunicação com as integrações opcionais.
+
 A ponte usa o registro de modelos da própria base. Ao instalá-la sozinha, nenhum
 provedor é habilitado. A implementação fica em `contact_center_whatsapp`. Os
 três addons de ativação declaram os modelos concretos, o esquema opcional e
@@ -441,8 +444,10 @@ Em uma conversa individual vinculada, abra **Gerenciar contato** para
 consultar os documentos da pessoa e de sua entidade comercial na empresa
 atual. A consulta preserva o rascunho. No formulário do contato, oportunidade,
 cotação, pedido ou fatura, use **Ações → Central de Atendimento · Conversas**.
-Só aparecem conversas individuais autorizadas e vinculadas ao contato
-ou, no caso da empresa, a uma de suas pessoas.
+A lista inclui conversas individuais autorizadas desse contato e, para
+uma empresa, das pessoas vinculadas a ela. O CRM também mostra vínculos
+diretos da conversa com o lead ou a oportunidade, mesmo sem contato
+cadastrado. Esse vínculo, por si só, não permite enviar documentos.
 
 Para **Preparar PDF**, participe da conversa do titular exato, com permissão
 de escrita no documento e de envio pela caixa. Confira documento, valor,
