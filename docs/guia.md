@@ -21,7 +21,7 @@ duas ou as três na mesma base.
 | `contact_center_whatsapp_wuzapi` | Registro opcional da WuzAPI, permissões e formulário. |
 | `contact_center_whatsapp_evolution` | Registro opcional da Evolution, permissões e formulário. |
 | `contact_center_waha_manager` | Extensão opcional: provisionamento de sessão, pareamento delegado e verificação do titular. |
-| `contact_center_debug` | Monitor opcional de webhooks para desenvolvimento. Requer o conector WAHA, não o gestor. Desativado por conexão inicialmente. |
+| `contact_center_debug` | Monitor opcional de webhooks para desenvolvimento. Requer apenas o núcleo. Começa desativado em cada conexão. |
 | `contact_center_queue_job` | Perfis opcionais por provedor e execução via OCA. |
 | `contact_center_crm` | Oportunidades e suas conversas. Depende de `crm` e da interface. |
 | `contact_center_sale` | Cotações, pedidos e PDF. Depende de `sale` e da interface. |
@@ -521,8 +521,9 @@ leva IDs internos e a categoria. A referência privada do conector guarda os
 dados normalizados necessários, sem salvar o webhook bruto. A execução confere
 caixa, geração e autor. Os dados temporários são removidos ao concluir e
 expiram em 24 horas. Mantenha o autovacuum do Odoo ativo para removê-los.
-Em ambientes que usam somente a manutenção externa de `contact_center_debug`,
-a rotina de limpeza também remove essas referências expiradas.
+Se o cron estiver desligado e a WAHA estiver instalada, inclua também
+`env["cc.waha.work"].sudo()._expire_inputs()` na manutenção diária. A limpeza
+dos diagnósticos atua exclusivamente sobre os registros do monitor.
 
 Monitore falhas e pendências no painel da OCA. Confira o estado da própria
 mensagem mesmo quando o job terminou. Uma tentativa incerta requer conciliação
@@ -1201,9 +1202,12 @@ No modo direto a saída ocorre após o commit. A transação de negócio já foi
 
 ### Diagnóstico opcional em desenvolvimento
 
-Instale `contact_center_debug` apenas em ambiente de desenvolvimento. Os módulos
+Instale `contact_center_debug` somente em ambiente de desenvolvimento ou homologação.
+Ao atualizar uma instalação anterior com WhatsApp, atualize juntos o núcleo,
+a ponte, o diagnóstico e as ativações instaladas para preservar a configuração
+de captura. Verifique o nível em cada conexão antes de retomar os testes. Os módulos
 de atendimento não dependem dele. Conceda **Central de Atendimento / Diagnóstico de webhooks**
-somente ao administrador de sistema que também configure a WAHA e seja agente
+somente ao administrador de sistema que também configure o conector e seja agente
 das caixas autorizadas. Em **Central de Atendimento → Configuração → Conexões**,
 escolha um nível por conexão. Veja **Central de Atendimento → Técnico → Webhooks · Diagnóstico**.
 
@@ -1214,8 +1218,13 @@ escolha um nível por conexão. Veja **Central de Atendimento → Técnico → W
 | Básico | Metadados das tentativas, resultado, duração e referências internas quando disponíveis. |
 | Completo | Também identificação do interlocutor, JSON permitido e dados normalizados antes do processamento. |
 
-A captura é do webhook de entrada, não de todo o tráfego HTTP. A duração mede
-o processamento do controlador, sem o custo de persistir o diagnóstico. Uma
+O monitor funciona com o núcleo sem exigir a instalação de nenhum provedor.
+Filtre por provedor, caixa e sessão. Compare o evento comum com o evento de origem.
+A ponte WhatsApp oferece detalhes de WAHA, WuzAPI e Evolution API. Entregas em
+lote, entradas agendadas e caixas com retenção ativa ficam sem arquivo.
+Conectores que usam a entrada comum sem fornecer detalhes registram somente
+metadados. A duração mede o processamento após a identificação da conexão,
+sem o custo de persistir o diagnóstico. Uma
 repetição cria outro diagnóstico, não outra mensagem. Uma atualização de estado
 não significa que uma pessoa leu a mensagem. O diagnóstico é de melhor esforço,
 não serve de fila, backup ou mecanismo de reenvio. A gravação ocorre em cursor
@@ -1224,8 +1233,7 @@ controlador, queda do processo, indisponibilidade do banco ou rejeições 403.
 
 Em modo completo, baixe o JSON higienizado em gzip na aba **Webhook**. O arquivo
 inclui binários presentes no próprio evento; a prévia é limitada a 32.000
-caracteres. Não há download de mídia externa nem aumento do limite de entrada
-de 1 MiB. Não são coletados cabeçalhos HTTP, URL da rota ou segredos de
+caracteres. A captura respeita o limite de entrada de cada conexão e não baixa mídia externa. Não são coletados cabeçalhos HTTP, URL da rota ou segredos de
 configuração. Campos técnicos sensíveis são filtrados. **Texto e binários podem
 conter dados pessoais ou segredos enviados pelo próprio usuário.** Não publique
 a captura. Grupos não autorizados, conteúdo efêmero identificado e eventos de

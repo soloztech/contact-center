@@ -64,7 +64,16 @@ odoo-bin -d cc_test -i account,contact_center_ui,contact_center_whatsapp_waha \
 Para incluir a gestão opcional, adicione `contact_center_waha_manager` à lista
 de instalação e `/contact_center_waha_manager` às tags. Para incluir o diagnóstico, acrescente
 `contact_center_debug` e `/contact_center_debug`, respectivamente. Os testes usam respostas
-simuladas; não exigem uma conta WhatsApp.
+simuladas e dispensam uma conta WhatsApp.
+
+O diagnóstico depende somente de `contact_center`. Após validar a origem e a
+rota, o controlador do conector chama `cc.adapter._handle_webhook(req)` uma
+única vez. Implemente `_receive_webhook(raw, headers, *, trace=None)` na
+integração e valide a assinatura antes de processar os dados. Sem detalhamento,
+a captura guarda apenas metadados. O método opcional `_webhook_snapshot` só
+deve acrescentar informações autorizadas, sem repetir o processamento.
+Para testar, instale o diagnóstico sozinho em uma base vazia. Depois acrescente
+as ativações e use as tags `/contact_center_debug,/contact_center_whatsapp`.
 
 Com os testes do Odoo habilitados em uma base de desenvolvimento, abra
 `/web/tests?filter=Contact%20Center%20clipboard` no 16 ou

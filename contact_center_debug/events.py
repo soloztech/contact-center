@@ -58,6 +58,7 @@ class DebugEvent(models.Model):
     provider = fields.Char(string="Provedor", required=True)
     session = fields.Char(string="Sessão", required=True)
     event = fields.Char(string="Evento", required=True, index=True)
+    source_event = fields.Char(string="Evento no provedor")
     result = fields.Selection(
         [
             ("created", "Mensagem criada"),
@@ -65,6 +66,8 @@ class DebugEvent(models.Model):
             ("duplicate", "Repetida"),
             ("update", "Atualização"),
             ("held", "Sem mensagem correspondente"),
+            ("batch", "Lote recebido"),
+            ("accepted", "Aceito"),
             ("ignored", "Ignorado"),
             ("error", "Erro"),
             ("rollback", "Revertido"),
@@ -119,11 +122,9 @@ class DebugEvent(models.Model):
 
     @api.model
     def _purge(self):
-        """Delete expired diagnostics and temporary inputs. Never touch message history."""
+        """Delete only expired diagnostics. Never touch message history."""
         if not self.env.su:
             raise PermissionError()
-        # Some DEVs run only this maintenance method, without Odoo cron.
-        self.env["cc.waha.work"]._expire_inputs()
         self.flush_model()
         cutoff = fields.Datetime.now() - timedelta(days=30)
         self.env.cr.execute("DELETE FROM cc_debug_event WHERE create_date < %s", [cutoff])

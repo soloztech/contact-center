@@ -42,7 +42,7 @@ Cada equipe vê as caixas autorizadas, acompanha o histórico e pode transferir 
 | [`contact_center_sale`](contact_center_sale/README.rst) | Consulte cotações e pedidos durante a conversa e compartilhe a proposta certa com o cliente. |
 | [`contact_center_account`](contact_center_account/README.rst) | Consulte faturas do cliente e compartilhe documentos de cobrança com confirmação de destino. |
 | [`contact_center_queue_job`](contact_center_queue_job/README.rst) | Escolha quais operações podem aguardar na fila do Odoo e quais devem ser processadas imediatamente. |
-| [`contact_center_debug`](contact_center_debug/README.rst) | Verifique a chegada de eventos da WAHA durante a implantação e identifique por que uma mensagem não apareceu no painel. |
+| [`contact_center_debug`](contact_center_debug/README.rst) | Investigue webhooks por caixa, conexão e provedor em um ambiente de testes. |
 
 ## Módulos e dependências
 
@@ -56,19 +56,20 @@ contact_center (mail)
 │   └── contact_center_account (account)
 ├── contact_center_whatsapp (web)
 │   ├── contact_center_whatsapp_waha
-│   │   ├── contact_center_waha_manager (web)
-│   │   └── contact_center_debug
+│   │   └── contact_center_waha_manager (web)
 │   ├── contact_center_whatsapp_wuzapi
 │   ├── contact_center_whatsapp_evolution
 │   └── contact_center_whatsapp_official   [planejado]
 ├── contact_center_email                   [planejado]
 ├── contact_center_telegram                [planejado]
 ├── contact_center_meta                    [planejado]
+├── contact_center_debug
 └── contact_center_queue_job (queue_job da OCA)
 ```
 
 - **Núcleo e painel.** O núcleo controla caixas, acessos, histórico e rotas. O painel reúne as conversas. Cada integração comercial acrescenta os documentos do aplicativo correspondente e respeita as permissões do Odoo.
-- **WhatsApp.** A ponte compartilha as regras de envio, mídia e recibos. Instale a ativação de cada provedor que utilizar. A gestão de sessões e o diagnóstico são opcionais e específicos da WAHA.
+- **WhatsApp.** A ponte compartilha as regras de envio, mídia e recibos. Instale a ativação de cada provedor que utilizar. A gestão de sessões é opcional e específica da WAHA.
+- **Diagnóstico.** Depende apenas do núcleo. No ambiente de testes, habilite a captura por conexão e filtre os eventos por provedor. O conector decide quais detalhes adicionais podem ser exibidos.
 - **Fila de tarefas.** A integração com `queue_job` da OCA permite processar operações em segundo plano, independentemente do provedor.
 
 ### Canais planejados

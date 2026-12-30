@@ -51,8 +51,11 @@ class Connection(models.Model):
         """Installed extensions add a fixed provider key and model, never user input."""
         return {}
 
+    def _writable_fields(self):
+        return {"outbound"}
+
     def write(self, vals):
-        if vals.keys() - {"outbound"}:
+        if vals.keys() - self._writable_fields():
             raise ValidationError(_("Create a new connection to change the provider, account or inbox."))
         result = super().write(vals)
         if "outbound" in vals and not vals["outbound"]:

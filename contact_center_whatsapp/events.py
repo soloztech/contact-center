@@ -84,12 +84,21 @@ def _attach(msg, media):
 class Adapter(models.AbstractModel):
     _inherit = "cc.whatsapp.adapter"
 
-    def _receive_webhook(self, raw, headers):
+    def _receive_webhook(self, raw, headers, *, trace=None):
         try:
             self._protocol.authenticate(raw, headers, self._setting("SECRET"))
         except Invalid:
             raise PermissionError() from None
-        items = self._protocol.decode(json.loads(raw), self.session, self.owner, instance_id=self.instance_id)
+        payload = json.loads(raw)
+        if trace is not None:
+            trace["payload"] = payload
+        items = self._protocol.decode(payload, self.session, self.owner, instance_id=self.instance_id)
+        if trace is not None:
+            if len(items) == 1:
+                trace["event"] = items[0]
+            elif items:
+                trace["batch"] = True
+        message = None
         receipts = {}
         for item in items:
             if item["action"] == "ack":
@@ -97,9 +106,11 @@ class Adapter(models.AbstractModel):
                 states = receipts.setdefault(key, {})
                 states[item["ref"]] = advance(states.get(item["ref"]), item["state"])
             else:
-                self._event(item)
+                message = self._event(item)
         for (peer, aliases), states in receipts.items():
-            self._receipts([peer, *aliases], states)
+            message = self._receipts([peer, *aliases], states)
+        if trace is not None and len(items) == 1:
+            trace["message"] = message
 
     def _update_channel(self, keys):
         """An empty recordset allows early events. None rejects an ambiguous update."""
@@ -133,6 +144,8 @@ class Adapter(models.AbstractModel):
             if ch:
                 ch._cc_lock(change=True)
             self._remember(keys[0], "out", states)
+        if ch and len(rows) == 1:
+            return rows
 
     def _remember(self, peer, direction, states):
         Early = self.env["cc.whatsapp.receipt"]

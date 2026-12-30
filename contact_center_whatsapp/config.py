@@ -59,10 +59,6 @@ class WhatsApp(models.AbstractModel):
     def _route_id(self, vals):
         return uuid.uuid4().hex
 
-    def _check_changes(self, vals):
-        if vals.keys() - {"enabled", "allow_send"}:
-            raise ValidationError(_("Cadastre uma nova conexão para alterar a identidade da rota."))
-
     def write(self, vals):
         if not vals:
             return True
@@ -118,17 +114,15 @@ class WhatsApp(models.AbstractModel):
             blocked = self.env["cc.address.review"]._blocked_keys(self.box_id)
         return any((self.box_id.id, key) in blocked for key in keys)
 
+    def _webhook_snapshot(self, trace, status, values):
+        from .diagnostics import describe
+        return describe(trace, status, values)
+
     def _setting(self, name):
         return os.getenv(f"CC_{self._provider.upper()}_{name}_{self.route_id.upper()}")
 
     def _accept_source(self, address):
         return address and self._setting("SOURCE") == address
-
-    def _ingest(self, raw, headers):
-        self.ensure_one()
-        if not self.env.su or not self.enabled or not self.box_id.active:
-            raise PermissionError
-        return self._receive_webhook(raw, headers)
 
 
 class Adapter(models.AbstractModel):
