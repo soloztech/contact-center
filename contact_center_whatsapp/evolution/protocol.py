@@ -10,7 +10,7 @@ from odoo.addons.contact_center_whatsapp.wire import Invalid, content, peer, pho
 from . import actions, groups
 
 CAPS = ("participants", "mentions", "forward", "react", "poll", "poll_multiple",
-        "start", "text", "reply", "receipts", "image", "audio", "video", "voice", "voice_no_reply", "file")
+        "start", "text", "native_preview", "reply", "receipts", "image", "audio", "video", "voice", "voice_no_reply", "file")
 _MESSAGES = ("messages.upsert", "send.message")
 _EDITS = ("messages.edited", "send.message.update")
 _RECEIPTS = {"SERVER_ACK": "sent", "DELIVERY_ACK": "delivered", "READ": "read", "PLAYED": "played"}
@@ -167,7 +167,10 @@ def validate(text, quoted, kind, *, grouped=False):
         raise Invalid()
 
 
-def send(call, session, destination, text, quoted, media, reserved, *, instance_id, mentions=()):
+def send(call, session, destination, text, quoted, media, reserved, *, instance_id, mentions=(),
+         link_preview=False):
+    if link_preview and (quoted or media or mentions):
+        raise Invalid()
     if media and media["kind"] == "poll":
         return actions.send_poll(call, session, destination, media, reserved, instance_id)
     validate(text, quoted, media and media["kind"])
@@ -187,7 +190,7 @@ def send(call, session, destination, text, quoted, media, reserved, *, instance_
         }
     if not media:
         route = "sendText"
-        body.update(text=text, linkPreview=False)
+        body.update(text=text, linkPreview=link_preview)
     elif media["kind"] == "voice":
         route = "sendWhatsAppAudio"
         body.update(audio=media["base64"], encoding=True)

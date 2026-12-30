@@ -6,6 +6,18 @@
         padding: 5px 9px;
         color: #155d4c;
         overflow-wrap: anywhere;
+        flex-wrap: nowrap;
+        img {
+            width: 58px;
+            height: 58px;
+            border-radius: 4px;
+            object-fit: cover;
+            flex: none;
+        }
+        strong { color: #183e38; }
+        span { color: #364f4b; }
+        small { color: #35665b; }
+        button { flex: none; }
     }
     .cc_download { color: inherit; padding: 6px; overflow-wrap: anywhere; }
     .cc_download .cc_meta { display: block; }

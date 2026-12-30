@@ -192,6 +192,18 @@ class Recovery:
     def action_preview(self):
         conn, items, skipped, fingerprint, comparison = self._read_window()
         matches, _existing, missing_media = comparison
+        # Matching IDs do not prove file capture. Count each provider item once,
+        # even when its phone and LID resolve to separate local messages.
+        matched_media = [ids for i, ids in matches.items() if "media" in items[i]]
+        unavailable = 0
+        if matched_media:
+            absent = set(self.env["mail.message"].sudo().search([
+                ("id", "in", [mid for ids in matched_media for mid in ids]),
+                ("cc_revoked", "=", False), ("cc_expired", "=", False),
+                ("cc_media_expired", "=", False), ("cc_media_state", "!=", "pending"),
+                ("attachment_ids", "=", False),
+            ]).ids)
+            unavailable = sum(absent.issuperset(ids) for ids in matched_media)
         # Local-only is a discrepancy, not permission to erase a message.
         # A missing provider row can also mean expiry or a different clock.
         local_only = (
@@ -217,7 +229,9 @@ class Recovery:
                 "summary": _(
                     "Diretas: %(total)s · Em comum: %(matched)s · Só na WAHA: %(missing)s "
                     "(inclui %(media)s mídias, uma por aplicação) · Só no Odoo: %(local)s textos "
-                    "· Ignoradas ou repetidas: %(skipped)s",
+                    "· Ignoradas ou repetidas: %(skipped)s "
+                    "· Em comum sem arquivo: %(unavailable)s (sem nova captura)",
+                    unavailable=unavailable,
                     total=len(items),
                     media=len(missing_media),
                     matched=len(matches),

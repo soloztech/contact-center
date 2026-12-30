@@ -10,7 +10,7 @@ from odoo.addons.contact_center_whatsapp.wire import Invalid, content, peer, pho
 from . import actions, groups
 
 CAPS = ("participants", "mentions", "forward", "react", "poll", "poll_group",
-        "start", "text", "reply", "receipts", "image", "audio", "audio_no_caption", "video", "file")
+        "start", "text", "native_preview", "reply", "receipts", "image", "audio", "audio_no_caption", "video", "file")
 _MEDIA = {"pdf": "document", "file": "document", "image": "image", "audio": "audio", "video": "video"}
 
 
@@ -172,7 +172,10 @@ def validate(text, quoted, kind, *, grouped=False):
         raise Invalid()
 
 
-def send(call, session, destination, text, quoted, media, reserved, *, instance_id, mentions=()):
+def send(call, session, destination, text, quoted, media, reserved, *, instance_id, mentions=(),
+         link_preview=False):
+    if link_preview and (quoted or media or mentions):
+        raise Invalid()
     if media and media["kind"] == "poll":
         return actions.send_poll(call, session, destination, media, reserved, instance_id)
     kind = media and media["kind"]
@@ -195,6 +198,8 @@ def send(call, session, destination, text, quoted, media, reserved, *, instance_
             body["FileName"] = media["name"]
     else:
         body["Body"] = text
+        if link_preview:
+            body["LinkPreview"] = True
     if quoted:
         author = quoted["owner"] + "@s.whatsapp.net" if quoted["direction"] == "out" else jid
         body["ContextInfo"] = dict(stanzaID=ref(quoted["ref"]), participant=author)

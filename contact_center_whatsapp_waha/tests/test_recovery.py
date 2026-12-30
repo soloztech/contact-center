@@ -170,6 +170,21 @@ class TestRecovery(TransactionCase):
         self.assertTrue(msg.cc_media_expired)
         self.assertFalse(msg.attachment_ids)
 
+    def test_matched_media_without_file_warns_once_and_never_retries(self):
+        row = self.pdf("EXPIRED")
+        msg, _ = self._admit(row, row)
+        self.wiz.action_preview()
+        self.assertIn("Em comum sem arquivo: 0", self.wiz.summary)  # Still pending.
+        msg.cc_media_state = "expired"  # The download URL expired, not the inbox policy.
+        with patch.object(type(self.conn), "_defer") as defer:
+            self.wiz.action_preview()
+            self.assertIn("Em comum sem arquivo: 1", self.wiz.summary)
+            self.wiz.action_apply()
+            defer.assert_not_called()
+        msg._cc_expire_content(media_only=True)
+        self.wiz.action_preview()
+        self.assertIn("Em comum sem arquivo: 0", self.wiz.summary)
+
     def test_limit_one_file_and_require_new_preview(self):
         self.rows = [self.pdf("A"), self.pdf("B", seconds=1), self.row("C", seconds=2, out=True)]
         self.wiz.action_preview()

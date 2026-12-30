@@ -9,7 +9,7 @@ from html import unescape
 
 from psycopg2.errors import SerializationFailure, UniqueViolation
 
-from odoo import SUPERUSER_ID, _, api, models
+from odoo import SUPERUSER_ID, _, api, fields, models
 from odoo.addons.contact_center.inbox import CHANNEL
 from odoo.addons.contact_center.media import prepare_file
 from odoo.exceptions import AccessError, UserError, ValidationError
@@ -57,6 +57,7 @@ def _dispatch(registry, model, cid, mid):
                 args = conn and msg and conn._reserve(msg)
                 if not args:
                     return
+                preview = msg.cc_wa_link_preview
             break
         except SerializationFailure:
             if attempt == 2:
@@ -69,7 +70,8 @@ def _dispatch(registry, model, cid, mid):
     try:
         if mentions:
             args = (args[0], wire_text, *args[2:])
-        native = protocol.send(call, session, *args, instance_id=instance, mentions=mentions)
+        options = {"link_preview": True} if preview else {}
+        native = protocol.send(call, session, *args, instance_id=instance, mentions=mentions, **options)
     except TRANSPORT_ERRORS:
         # Never retry a POST. A lost response is not proof of a failed send.
         _logger.warning("Unconfirmed outbound delivery for message %s", mid)
@@ -90,6 +92,9 @@ def _dispatch(registry, model, cid, mid):
 
 class Message(models.Model):
     _inherit = "mail.message"
+
+    # Only this choice is needed after commit. Never persist the site image.
+    cc_wa_link_preview = fields.Boolean(copy=False, groups="base.group_system")
 
     def _plain(self):
         body = str(self.body or "")
@@ -139,19 +144,12 @@ class WhatsApp(models.AbstractModel):
     _inherit = "cc.whatsapp.base"
     _mention_field = "cc_wa_mention_keys"
 
-    def _cc_send(self, box, ch, value):
+    def _cc_send(self, box, ch, value, *, link_preview=False):
         if not self._can_send() or self.box_id != box or ch.cc_box_id != box:
             raise AccessError(_("Confira a conexão da caixa."))
         key, text = value.get("key"), value.get("text")
         if not isinstance(key, str) or not re.fullmatch("[0-9a-f]{32}", key):
             raise ValidationError(_("Identificador de envio inválido."))
-        if "link_url" in value:
-            if (value.keys() - {"key", "text", "destination", "link_url", "reply_to"}
-                    or value.get("reply_to") or "link" not in self._cc_capabilities()):
-                raise ValidationError(_("Prévia indisponível para esta combinação."))
-            return box.send_interactive(ch.id, value.get("destination"), key, {
-                "kind": "link", "url": value["link_url"], "text": text,
-            }, route_revision=self.generation)
         if value.keys() - {"key", "destination", "text", "reply_to", "upload", "mentions"}:
             raise ValidationError(_("Parâmetros de envio inválidos."))
         content = None
@@ -184,7 +182,7 @@ class WhatsApp(models.AbstractModel):
             if (prior.cc_connection_id != self.connection_id or prior.cc_generation != self.generation
                     or prior.cc_channel_id != ch or prior.cc_destination != dest or prior.cc_quote_id != parent
                     or prior.cc_snapshot_id or prior.cc_revoked or prior.cc_expired or prior._plain() != text
-                    or prior[self._mention_field] != mentions
+                    or prior.cc_wa_link_preview != link_preview or prior[self._mention_field] != mentions
                     or prior.cc_media_kind != (content["kind"] if content else False)
                     or (content and (not file or file.name != content["name"]
                                      or file.checksum != hashlib.sha1(content["raw"]).hexdigest()))):
@@ -197,6 +195,7 @@ class WhatsApp(models.AbstractModel):
             raise ValidationError(_("Confira a formatação do texto."))
         msg.write({
             "cc_send_key": key, "cc_sender_id": box.env.uid, "cc_destination": dest,
+            "cc_wa_link_preview": link_preview,
             "cc_quote_id": parent.id or False, "cc_state": "pending", self._mention_field: mentions,
         })
         if content:
@@ -224,6 +223,12 @@ class Adapter(models.AbstractModel):
         if not ch.cc_is_group and not keys[0].startswith((self._prefix() + "pn:", self._prefix() + "lid:")):
             return False
         return keys[0][len(self._prefix()):]
+
+    def _cc_text_destination(self, ch):
+        return self._destination(ch)
+
+    def _cc_send_link(self, box, ch, value, card):
+        return self._cc_send(box, ch, value, link_preview=True)
 
     def _quoted(self, parent, ch):
         if not parent:

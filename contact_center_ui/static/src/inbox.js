@@ -8,6 +8,7 @@ import { registry } from "@web/core/registry";
 import { useOwnedDialogs, useService } from "@web/core/utils/hooks";
 import { GroupDirectory, GroupMention, ProfilePhoto, mentionsFor } from "./group_tools";
 import { Interactive, Vote } from "./interactive";
+import { composerLink, useLinkPreview } from "./link_preview";
 import { Communication } from "./communication";
 import { ContextPanel } from "./context";
 import { useColumns } from "./columns";
@@ -143,6 +144,7 @@ class Inbox extends Component {
         this.quick = useQuickReplies(this);
         this.follow = useFollowup(this);
         this.textDraft = useTextDraft(this);
+        this.preview = useLinkPreview(this);
         this.imagePaste = useImagePaste(this);
         this.startDialog = useRef("startDialog");
         this.actionDialog = useRef("actionDialog");
@@ -514,17 +516,7 @@ class Inbox extends Component {
 
     get linkPreview() {
         const c = this.state.current;
-        const d = this.state.drafts[c?.id];
-        if (!d || d.note || d.replyTo || d.file || d.recording || !c?.latest_id ||
-            !c.destination || c.blocked || !c.box.capabilities.includes("link") || c.mode !== "live") return;
-        const urls = d.body.match(/https?:\/\/[^\s]+/gi);
-        const url = urls?.[0];
-        if (!url || urls.length !== 1 || url.length > 2048 || d.noPreview === url ||
-            !d.body.split(/\s+/).includes(url) || /[\\<>"']|[.,;!)]$/.test(url)) return;
-        const match = /^https:\/\/((?:[a-z0-9][a-z0-9-]{0,62}\.)+[a-z]{2,63})(?:[/?#]|$)/i.exec(url);
-        if (!match || match[1].length > 253 || /\.(?:local|internal|lan|localhost)$/i.test(match[1]) ||
-            mentionsFor(d).length) return;
-        return { url, host: match[1].toLowerCase() };
+        return composerLink(c, this.state.drafts[c?.id], draft => mentionsFor(draft).length);
     }
 
     async refresh(id = this.state.current?.id, action = "", value = false, passive = false, hint = "full") {
@@ -554,6 +546,9 @@ class Inbox extends Component {
             s.error = false;
             if (action) {
                 if (posting && (!original || s.drafts[id] !== original)) return;
+                if (action === "send" && value?.link_url) {
+                    if (!(await this.preview.prepare(value)) || s.drafts[id] !== original) return;
+                }
                 const params = await this.textDraft.prepare(id, action);
                 if (!params) return;
                 if (action === "set_priority" || action === "set_snooze") {
@@ -844,6 +839,7 @@ class Inbox extends Component {
         if (draft.attempt) {
             draft.attempt.route_revision = draft.routeRevision;
             draft.attempt.provider = current.box.provider;
+            delete draft.attempt.link_card;
         }
     }
 
@@ -880,7 +876,8 @@ class Inbox extends Component {
             if (draft.file && mentions.length) {
                 return this.notification.add(_t("Remova a menção ou o anexo para enviar."), { type: "warning" });
             }
-            const link = this.linkPreview;
+            const preview = this.linkPreview;
+            const link = preview && (preview.card || preview.native) ? preview : null;
             const attempt = draft.attempt;
             if (!attempt || attempt.link_url !== link?.url || attempt.text !== text || attempt.reply_to !== draft.replyTo || attempt.file !== (draft.file || undefined)
                 || !!attempt.videoNote !== !!draft.videoNote || JSON.stringify(mentions) !== JSON.stringify(attempt.mentions || [])) {

@@ -613,8 +613,22 @@
                             </div>
                             <t t-set="preview" t-value="canPost and this.linkPreview"/>
                             <div t-if="preview" class="cc_line cc_link_preview" role="status">
-                                <i class="fa fa-link" aria-hidden="true"/>
-                                <span class="cc_grow cc_cut">Prévia do link · <bdi t-esc="preview.host"/></span>
+                                <t t-set="details" t-value="this.preview.current"/>
+                                <t t-set="card" t-value="details?.card"/>
+                                <img t-if="card?.image" t-att-src="'data:image/jpeg;base64,' + card.image" alt=""/>
+                                <i t-else="" class="fa fa-link" aria-hidden="true"/>
+                                <div class="cc_grow" dir="auto">
+                                    <strong t-if="card" class="cc_cut" t-esc="card.title" t-att-title="card.title"/>
+                                    <span t-if="card?.description" class="cc_cut" t-esc="card.description" t-att-title="card.description"/>
+                                    <small class="cc_cut" dir="ltr">
+                                        <t t-if="details?.loading">Carregando prévia… · </t>
+                                        <t t-elif="!card">Prévia do link · </t>
+                                        <bdi t-esc="preview.host"/>
+                                        <t t-if="!preview.card and !preview.native"> · Prévia só na Central</t>
+                                        <t t-elif="preview.native and card"> · O provedor gera a prévia no destino</t>
+                                        <t t-elif="preview.native and details and !details.loading"> · Envio como texto</t>
+                                    </small>
+                                </div>
                                 <button type="button" t-on-click="() => draft.noPreview = preview.url"
                                         title="Enviar só o texto" aria-label="Remover prévia" t-att-disabled="state.busy">
                                     <i class="fa fa-times" aria-hidden="true"/>

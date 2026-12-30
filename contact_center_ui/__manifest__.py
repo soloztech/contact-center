@@ -1,7 +1,7 @@
 {
     "name": "Central de Atendimento - Caixa de entrada",
     "summary": "Caixas de atendimento, participantes e histórico de conversas",
-    "version": "18.0.0.36.0",
+    "version": "18.0.0.38.0",
     "development_status": "Alpha",
     "category": "Productivity/Discuss",
     "license": "AGPL-3",
@@ -17,6 +17,7 @@
             "contact_center_ui/static/tests/image_paste_tests.js",
             "contact_center_ui/static/tests/filters_tests.js",
             "contact_center_ui/static/tests/media_tests.js",
+            "contact_center_ui/static/tests/link_preview_tests.js",
         ],
         "web.assets_backend": [
             "contact_center_ui/static/src/documents.js",
@@ -44,6 +45,7 @@
             "contact_center_ui/static/src/communication.xml",
             "contact_center_ui/static/src/communication.scss",
             "contact_center_ui/static/src/interactive.js",
+            "contact_center_ui/static/src/link_preview.js",
             "contact_center_ui/static/src/interactive.xml",
             "contact_center_ui/static/src/interactive.scss",
             "contact_center_ui/static/src/drafts.js",

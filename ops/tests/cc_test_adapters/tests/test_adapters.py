@@ -1,10 +1,11 @@
 # License AGPL-3.0-or-later
 """Exercise the operator RPC and actual ORM of all three installed connectors."""
 from base64 import b64encode
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from psycopg2 import IntegrityError
 
+from odoo.addons.contact_center import link_preview
 from odoo.addons.contact_center.inbox import AddressConflict
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tests import Form, tagged
@@ -143,6 +144,54 @@ class TestAdapters(TransactionCase):
             self.panel.perform(ch.id, "send", dict(value, **changes))
         return ch.cc_latest_id, schedule.call_count
 
+    def test_provider_generated_preview_is_bound_to_the_operator_choice(self):
+        url = "https://example.com/news"
+        html = b'<head><meta property="og:title" content="News"></head>'
+        text = "Veja " + url
+        for route, key, plain, flag in [(self.wuz, "a", "b", "LinkPreview"),
+                                        (self.evo, "c", "d", "linkPreview")]:
+            ch = self._channel(route)
+            args = (ch.id, PEER, url, route.connection_id.provider, route.generation)
+            with patch.object(link_preview, "_fetch", return_value=(url, html, "text/html")) as fetch:
+                with self.assertRaises(AccessError):
+                    self.panel.preview_link(ch.id, "pn:123", url, *args[3:])
+                card = self.panel.preview_link(*args)
+                fetch.assert_called_once()
+            self.assertEqual(card["title"], "News")
+            self.assertTrue(card["proof"])
+            with self.assertRaises(UserError):
+                self._send(route, key, text=text, link_url=url, link_card=dict(card, proof="invalid"))
+            with self.assertRaises(UserError):
+                self._send(route, key, text=text+"x", link_url=url+"x", link_card=dict(card, url=url+"x"))
+            values = dict(text=text, link_url=url, link_card=card)
+            msg, calls = self._send(route, key, **values)
+            self.assertEqual(calls, 1)
+            self.assertEqual(self._send(route, key, **values), (msg, 0))
+            with self.assertRaises(UserError):
+                self._send(route, key, text=text)
+            self.assertTrue(msg.cc_wa_link_preview)
+            original = route._reserve(msg)
+            self.assertTrue(original)
+            self.assertFalse(route._reserve(msg))
+            bare, count = self._send(route, plain, text=text)
+            self.assertEqual(count, 1)
+            self.assertFalse(bare.cc_wa_link_preview)
+            for item, reserved in ((msg, original), (bare, route._reserve(bare))):
+                if route == self.wuz:
+                    result = dict(success=True, data={"Id": reserved[4]})
+                else:
+                    result = dict(instanceId=route.instance_id, key=dict(
+                        id="RETURNED", fromMe=True, remoteJid="990000000099@s.whatsapp.net"))
+                call = Mock(return_value=result)
+                route._protocol.send(call, route.session, *reserved, instance_id=route.instance_id,
+                                     link_preview=bool(item.cc_wa_link_preview))
+                call.assert_called_once()
+                packet = call.call_args.args[2]
+                self.assertEqual(packet.get("Body", packet.get("text")), text)
+                self.assertIs(packet.get(flag, False), item == msg)
+                self.assertNotIn("proof", packet)
+                self.assertNotIn("image", packet)
+
     def test_panel_mixed_and_single_provider(self):
         data = self.panel.get_panel()
         rows = {r["box_id"]: r for r in data["conversations"]}
@@ -168,6 +217,23 @@ class TestAdapters(TransactionCase):
         self.assertEqual([b["provider"] for b in self.panel.get_panel()["boxes"]], ["evolution"])
         with self.assertRaises(AccessError):
             self._send(self.wuz)
+
+    def test_conflicting_existing_addresses_block_panel_and_send(self):
+        self.panel.perform(self._channel(self.wa).id, "join")
+        for route in (self.wa, self.wuz, self.evo):
+            ch = self._channel(route)
+            ch._cc_bind([route._prefix() + "lid:990000000011"])
+            self.assertFalse(route._blocked(route._addresses(ch)))
+            kind = "pn:" if route == self.wuz else "lid:"
+            ch._cc_bind([route._prefix() + kind + "990000000012"])
+            self.assertFalse(route._phone(route._addresses(ch)))
+            with self.assertRaises(UserError):
+                self._send(route)
+        rows = self.panel.get_panel()["conversations"]
+        self.assertEqual(len(rows), 3)
+        for row in rows:
+            self.assertTrue(row["blocked"])
+            self.assertFalse(row.get("destination") or row.get("can_photo"))
 
     def test_start_with_verified_lid_reuses_channel_and_blocks_conflicts(self):
         route = self.wuz

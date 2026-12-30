@@ -87,31 +87,35 @@ class Inbox(models.Model):
         visible = {r["id"]: r for r in rows if r["box_id"] in prefixes}
         if visible:
             blocked = self.env["cc.address.review"]._blocked_keys(self.browse(list(prefixes)))
+            by_channel = {}
             for alias in self.env["cc.alias"].sudo().search([
                 ("channel_id", "in", list(visible)), ("box_id", "in", list(prefixes)),
             ], order="id"):
-                bid = alias.box_id.id
-                prefix = prefixes[bid]
-                if not alias.key.startswith(prefix):
-                    continue
-                row = visible[alias.channel_id.id]
-                address = alias.key[len(prefix):]
-                if (bid, alias.key) in blocked:
-                    row["blocked"] = True
+                if alias.key.startswith(prefixes[alias.box_id.id]):
+                    by_channel.setdefault(alias.channel_id.id, []).append(alias.key)
+            for cid, keys in by_channel.items():
+                row = visible[cid]
+                bid = row["box_id"]
                 adapter = routes[bid][0]
+                if adapter._blocked(keys, blocked):
+                    row["blocked"] = True
+                    continue
+                prefix = prefixes[bid]
+                address = adapter._order_keys(keys, prefix)[0][len(prefix):]
                 caps = options[bid]["capabilities"]
+                if "link_card" in caps:
+                    # A custom preview needs a previous message as its receipt anchor.
+                    row["link_card_available"] = bool(row["latest_id"])
                 if address.startswith("group:") and row["kind"] == "group":
-                    reply = row.get("group_mode") == "reply" and not row["read_only"]
-                    if reply and not row.get("blocked"):
+                    if row.get("group_mode") == "reply" and not row["read_only"]:
                         row.update(destination=address, destination_label=row["name"])
                         if "mentions" in caps:
                             row["mentions"] = self.env.uid in row["member_ids"]
                 elif address.startswith(("pn:", "lid:")) and row["kind"] != "group":
-                    if "destination" not in row or (adapter._prefer_phone and address.startswith("pn:")):
-                        row["destination"] = address
-                        row["destination_label"] = "+" + address[3:] if address.startswith("pn:") else address
+                    row["destination"] = address
+                    row["destination_label"] = "+" + address[3:] if address.startswith("pn:") else address
                 if "photo" in caps and row.get("group_mode") != "off":
-                    row["can_photo"] = not row.get("blocked")
+                    row["can_photo"] = True
         if tools and rows:
             for model, boxes in tools.items():
                 self.env[model]._panel_thumbnails(
