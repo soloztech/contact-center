@@ -46,7 +46,7 @@ Cada equipe vê as caixas autorizadas, acompanha o histórico e pode transferir 
 
 ## Módulos e dependências
 
-Cada recuo indica uma dependência direta. Por exemplo, `contact_center_sale` depende de `contact_center_ui` e de `sale`. Os nomes entre parênteses indicam dependências adicionais do Odoo ou da OCA. Os três módulos marcados como **planejado** ainda não podem ser instalados.
+Cada recuo indica uma dependência direta. Por exemplo, `contact_center_sale` depende de `contact_center_ui` e de `sale`. Os nomes entre parênteses indicam dependências adicionais do Odoo ou da OCA. Os quatro módulos marcados como **planejado** ainda não podem ser instalados.
 
 ```text
 contact_center (mail)
@@ -61,6 +61,7 @@ contact_center (mail)
 │   ├── contact_center_whatsapp_wuzapi
 │   ├── contact_center_whatsapp_evolution
 │   └── contact_center_whatsapp_official   [planejado]
+├── contact_center_email                   [planejado]
 ├── contact_center_telegram                [planejado]
 ├── contact_center_meta                    [planejado]
 └── contact_center_queue_job (queue_job da OCA)
@@ -77,7 +78,7 @@ contact_center (mail)
 | [WhatsApp oficial](contact_center_whatsapp_official/README.rst) | Usará a mesma ponte dos outros provedores de WhatsApp, com uma única saída ativa por caixa e número. |
 | [Telegram](contact_center_telegram/README.rst) | Conectará um bot diretamente ao núcleo e usará as filas e permissões da Central. |
 | [Instagram Direct e Messenger](contact_center_meta/README.rst) | Compartilharão a integração com a Meta, mantendo os contatos de cada canal separados. |
-| E-mail | O núcleo já usa o módulo `mail` do Odoo para o histórico. O atendimento de uma caixa de e-mail pelo painel ainda está em planejamento. |
+| [E-mail](contact_center_email/README.rst) | Usará os servidores de e-mail e os aliases do Odoo para receber e responder pela Central. O núcleo já utiliza `mail` para o histórico. |
 
 ## Recursos por provedor
 
