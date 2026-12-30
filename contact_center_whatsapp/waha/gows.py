@@ -66,7 +66,7 @@ def ack_state(value):
     return ACK.get(value, "unknown") if type(value) is int else "unknown"
 
 
-def decode(raw, headers, key, session, owner):
+def decode(raw, headers, key, session, owner, *, trace=None):
     sig = headers.get("X-Webhook-Hmac", "")
     if not key or headers.get("X-Webhook-Hmac-Algorithm") != "sha512" or not sig.isascii():
         raise PermissionError
@@ -75,6 +75,8 @@ def decode(raw, headers, key, session, owner):
     event = json.loads(raw)
     if event["session"] != session or event["engine"] != "GOWS":
         raise PermissionError
+    if trace is not None:
+        trace["payload"] = event
     return _normalize(event, owner)
 
 

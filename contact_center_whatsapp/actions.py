@@ -152,6 +152,7 @@ class Adapter(models.AbstractModel):
         ], limit=2)
         if len(msg) == 1 and _usable(msg, self.connection_id):
             msg._wa_react(item["direction"], item["stamp"], item["emoji"])
+            return msg
 
     def _cc_forwardable(self, msg, source):
         return bool(self._destination(source) and self._can_copy(msg.sudo(), source))

@@ -3,8 +3,12 @@
 import re
 from urllib.parse import urlsplit
 
+from psycopg2.errors import UniqueViolation
+
 from odoo import SUPERUSER_ID, _, api, fields, models
 from odoo.exceptions import AccessError, ValidationError
+
+from .inbox import AddressConflict
 
 
 class Server(models.Model):
@@ -94,6 +98,35 @@ class Adapter(models.AbstractModel):
     route_id = fields.Char(required=True, readonly=True, copy=False)
     generation = fields.Char(required=True, readonly=True, copy=False)
     webhook_path = fields.Char(compute="_paths")
+
+    def _check_changes(self, vals):
+        if vals.keys() - {"enabled", "allow_send"}:
+            raise ValidationError(_("Cadastre uma nova conexão para alterar a identidade da rota."))
+
+    def _handle_webhook(self, req):
+        """Called once after the connector has matched the route and checked the source."""
+        try:
+            with self.env.cr.savepoint():
+                try:
+                    self._ingest(req.get_data(), req.headers)
+                except AddressConflict:
+                    # Keep the address review, without associating conflicting identities.
+                    return 409
+        except PermissionError:
+            return 403
+        except (KeyError, AttributeError, TypeError, ValueError, OverflowError, OSError, RecursionError):
+            return 400
+        except ValidationError:
+            return 409
+        except UniqueViolation:
+            return 503
+        return 204
+
+    def _ingest(self, raw, headers, *, trace=None):
+        self.ensure_one()
+        if not self.env.su or not self.enabled or not self.box_id.active:
+            raise PermissionError
+        return self._receive_webhook(raw, headers, trace=trace)
 
     def _paths(self):
         raise NotImplementedError

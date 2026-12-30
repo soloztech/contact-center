@@ -15,7 +15,7 @@ import psycopg2
 from odoo import SUPERUSER_ID, api, release
 
 if "cc.debug.event" in env:
-    from odoo.addons.contact_center_debug.waha import _TRACE, _snapshot
+    from odoo.addons.contact_center_debug.monitor import _TRACE, _snapshot
 
 sys.path.insert(0, "/cc/ops/bench")
 import erp

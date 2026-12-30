@@ -1,8 +1,8 @@
 <odoo>
     <record id="connection_debug" model="ir.ui.view">
-        <field name="name">cc.waha.connection.debug</field>
-        <field name="model">cc.waha.connection</field>
-        <field name="inherit_id" ref="contact_center_whatsapp_waha.conn_form"/>
+        <field name="name">cc.adapter.debug</field>
+        <field name="model">cc.adapter</field>
+        <field name="inherit_id" ref="contact_center.adapter_form"/>
         <field name="arch" type="xml">
             <field name="allow_send" position="after">
                 <field name="debug_level" groups="contact_center_debug.group_debug"
@@ -18,8 +18,10 @@
             <tree create="0" edit="0" delete="0" decoration-danger="result in ('error','rollback')" decoration-muted="result == 'ignored'">
                 <field name="create_date" string="Recebido em"/>
                 <field name="box_id"/>
+                <field name="provider"/>
                 <field name="session"/>
                 <field name="event"/>
+                <field name="source_event" optional="hide"/>
                 <field name="direction" optional="show"/>
                 <field name="result" widget="badge" decoration-success="result in ('created','matched')" decoration-info="result in ('duplicate','update')" decoration-danger="result in ('error','rollback')"/>
                 <field name="http_status"/>
@@ -44,6 +46,7 @@
                         <group>
                             <field name="create_date" string="Recebido em"/>
                             <field name="provider"/>
+                            <field name="source_event"/>
                             <field name="session"/>
                             <field name="box_id" options="{'no_open': True}"/>
                             <field name="elapsed_ms"/>
@@ -85,7 +88,7 @@
                                 <field name="filename" invisible="1"/>
                                 <field name="archive" filename="filename" widget="binary"/>
                             </group>
-                            <p class="text-muted">Prévia de até 32.000 caracteres. No modo completo, o arquivo contém o JSON higienizado e dados normalizados, inclusive binários recebidos no corpo. Não há download de arquivos da WAHA.</p>
+                            <p class="text-muted">Prévia de até 32.000 caracteres. No modo completo, o arquivo contém o JSON higienizado e dados normalizados, inclusive binários recebidos no corpo. O diagnóstico não baixa arquivos externos.</p>
                             <field name="payload" nolabel="1" class="font-monospace"/>
                         </page>
                     </notebook>
@@ -99,6 +102,8 @@
         <field name="arch" type="xml">
             <search>
                 <field name="event"/>
+                <field name="source_event"/>
+                <field name="provider"/>
                 <field name="session"/>
                 <field name="box_id"/>
                 <field name="event_ref"/>
@@ -116,6 +121,7 @@
                 <filter name="media" string="Mídia" domain="[('media','=',True)]"/>
                 <filter name="date" string="Recebimento" date="create_date"/>
                 <group expand="0" string="Agrupar por">
+                    <filter name="provider" string="Provedor" context="{'group_by':'provider'}"/>
                     <filter name="box" string="Caixa" context="{'group_by':'box_id'}"/>
                     <filter name="kind" string="Evento" context="{'group_by':'event'}"/>
                     <filter name="outcome" string="Resultado" context="{'group_by':'result'}"/>
@@ -128,7 +134,7 @@
         <field name="res_model">cc.debug.event</field>
         <field name="view_mode">tree,form</field>
         <field name="search_view_id" ref="events_search"/>
-        <field name="help" type="html"><p>Nenhum evento nesta seleção. Confira o acesso à caixa e o nível de diagnóstico em Conexões WAHA. Retenção: 30 dias.</p></field>
+        <field name="help" type="html"><p>Nenhum evento nesta seleção. Confira o acesso à caixa e o nível de diagnóstico em Conexões. Os registros expiram em 30 dias.</p></field>
     </record>
     <menuitem id="menu_events" name="Webhooks · Diagnóstico" parent="contact_center.menu_technical" action="events" groups="group_debug" sequence="5"/>
 
@@ -150,14 +156,14 @@
         <field name="search_view_id" ref="events_search"/>
     </record>
     <menuitem id="menu_events_media" action="events_media" groups="group_debug"
-              parent="contact_center_whatsapp_waha.menu_tech_waha" sequence="50"/>
+              parent="contact_center.menu_records" sequence="50"/>
     <record id="events_receipts" model="ir.actions.act_window">
         <field name="name">Recibos de entrega</field>
         <field name="res_model">cc.debug.event</field>
         <field name="view_mode">tree,form</field>
-        <field name="domain">[('event','=','message.ack')]</field>
+        <field name="domain">[('event','in',['message.ack','message.ack.group'])]</field>
         <field name="search_view_id" ref="events_search"/>
     </record>
     <menuitem id="menu_events_receipts" action="events_receipts" groups="group_debug"
-              parent="contact_center_whatsapp_waha.menu_tech_waha" sequence="60"/>
+              parent="contact_center.menu_records" sequence="60"/>
 </odoo>

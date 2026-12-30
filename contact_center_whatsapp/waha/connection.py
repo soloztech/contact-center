@@ -185,9 +185,15 @@ class Connection:
         # The session signs the exact request bytes. The relay may change the source IP.
         return True
 
-    def _receive_webhook(self, raw, headers):
+    def _receive_webhook(self, raw, headers, *, trace=None):
         secret = os.getenv(self.secret_ref, "").encode()
-        values = decode(raw, headers, secret, self.session, self.owner)
-        if values and not self._defer("event", params=values):
-            return self._apply_event(values)
-        return False
+        values = decode(raw, headers, secret, self.session, self.owner, trace=trace)
+        if not values:
+            return False
+        if trace is not None:
+            trace["event"] = values.copy()  # _apply_event consumes the normalized fields.
+        if self._defer("event", params=values):
+            if trace is not None:
+                trace["queued"] = True
+            return False
+        return self._apply_event(values)
