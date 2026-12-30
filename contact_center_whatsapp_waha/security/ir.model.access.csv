@@ -1,5 +1,4 @@
 id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
-server_admin,WAHA servers,model_cc_waha_server,contact_center.group_manager,1,1,1,0
 conn_admin,WAHA connections,model_cc_waha_connection,contact_center.group_manager,1,1,1,0
 delta_private,Only the signed webhook may process early updates,model_cc_waha_delta,contact_center.group_manager,0,0,0,0
 access_recovery,WAHA recovery,model_cc_waha_recovery,contact_center.group_manager,1,1,1,0

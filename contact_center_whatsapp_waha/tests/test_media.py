@@ -12,15 +12,17 @@ from unittest.mock import MagicMock, patch
 import requests
 from PIL import Image
 from psycopg2.errors import SerializationFailure
+from werkzeug.wrappers import Request, Response
 
 from odoo import fields
+from odoo.addons.contact_center import controllers
 from odoo.addons.contact_center.media import MAX_RECEIVE, MAX_SEND, prepare_file
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase
 
-from .. import media
-from ..transport import Client, MediaError, TemporaryMediaError
+from odoo.addons.contact_center_whatsapp.waha import media
+from odoo.addons.contact_center_whatsapp.waha.transport import Client, MediaError, TemporaryMediaError
 from .test_waha import WahaCase
 
 PDF = b"%PDF-1.5\nexample\n%%EOF"
@@ -526,6 +528,8 @@ class TestMediaFlow(WahaCase):
             box_id=self.box.id,
             box=self.box.name,
             destination=row["destination"],
+            source_revision=self.route.generation,
+            route_revision=self.route.generation,
         )
         return dest, target
 
@@ -617,6 +621,10 @@ class TestMediaFlow(WahaCase):
         for changes in ({"id": False}, {"destination": False}):
             with self.assertRaises(ValidationError):
                 panel.forward_message(source.id, msg.id, "Hello", False, dict(target, **changes), "d" * 32)
+        for field in ("source_revision", "route_revision"):
+            stale = dict(target, **{field: "stale"})
+            with self.assertRaises(UserError):
+                panel.forward_message(source.id, msg.id, "Hello", False, stale, "d" * 32)
         self.route.allow_send = False
         with self.assertRaises(AccessError):
             panel.forward_message(source.id, msg.id, "Hello", False, target, "d" * 32)
@@ -633,9 +641,28 @@ class TestMediaFlow(WahaCase):
                 panel.forward_message(source.id, msg.id, "", False, target, "e" * 32)
         self.assertEqual(dest.cc_latest_id.cc_direction, "in")
 
-    def test_png_caption_limit_and_quoted_delivery(self):
-        panel, ch, params = self.prepare_send()
+    def test_upload_requires_current_route_revision(self):
         self.route.allow_send = True
+        panel, ch, params = self.prepare_send()
+        req = SimpleNamespace(
+            env=panel.env, make_json_response=lambda data, status=200: Response(status=status),
+        )
+        with patch.object(controllers, "request", req), patch.object(type(ch.cc_latest_id), "_after_commit") as send:
+            for revision, status in ((None, 400), ("stale", 400), (self.route.generation, 200)):
+                form = dict(channel_id=str(ch.id), key=params["key"], destination="pn:990000000002",
+                            provider="waha", file=(BytesIO(PDF), "quote.pdf"))
+                if revision:
+                    form["route_revision"] = revision
+                with Request.from_values(method="POST", data=form) as req.httprequest:
+                    self.assertEqual(controllers.Media().upload().status_code, status)
+                if status == 400:
+                    send.assert_not_called()
+            send.assert_called_once()
+            self.assertEqual(ch.cc_latest_id._cc_file().raw, PDF)
+
+    def test_png_caption_limit_and_quoted_delivery(self):
+        self.route.allow_send = True
+        panel, ch, params = self.prepare_send()
         data = BytesIO()
         Image.new("RGBA", (2, 2), (10, 20, 30, 128)).save(data, "PNG")
         caption = params["text"].ljust(1024, "á")
@@ -661,8 +688,8 @@ class TestMediaFlow(WahaCase):
             post.assert_called_once_with("/api/sendImage", packet)
 
     def test_idempotent_file_send_and_echo(self):
-        panel, ch, params = self.prepare_send()
         self.route.allow_send = True
+        panel, ch, params = self.prepare_send()
         params.update(text="", upload={"name": "quote.pdf", "raw": PDF})
         panel.perform(ch.id, "send", params)
         msg = ch.cc_latest_id
@@ -687,8 +714,8 @@ class TestMediaFlow(WahaCase):
         self.assertEqual(msg._cc_file(), file)
 
     def test_new_media_types_and_caption_policy(self):
-        panel, ch, params = self.prepare_send()
         self.route.allow_send = True
+        panel, ch, params = self.prepare_send()
         client = Client(self.server.url, "fixture", self.owner, "test")
         def image(fmt):
             data = BytesIO()

@@ -30,13 +30,14 @@ export class ForwardDialog extends Component {
             const kind = media?.kind === "pdf" ? "file" : media?.kind || "text";
             const boxes = new Map(page.boxes.filter(b => b.mode === "live" && b.provider === this.props.provider
                 && b.capabilities?.includes("forward")
-                && b.capabilities.includes(kind) && (!media || media.size <= maxSend(b))).map(b => [b.id, b.name]));
+                && b.capabilities.includes(kind) && (!media || media.size <= maxSend(b))).map(b => [b.id, b]));
             const choices = page.conversations
                 .filter(r => r.id !== this.props.source && boxes.has(r.box_id)
                     && !r.read_only && !r.blocked && r.destination)
                 .map(r => ({
                     id: r.id, name: r.contact?.name || r.name, box_id: r.box_id,
-                    box: boxes.get(r.box_id), group: r.kind === "group", destination: r.destination,
+                    source_revision: this.props.sourceRevision, route_revision: boxes.get(r.box_id).route_revision,
+                    box: boxes.get(r.box_id).name, group: r.kind === "group", destination: r.destination,
                     label: r.destination_label || r.destination,
                 }));
             s.page = { choices, offset: page.offset, limit: page.limit, total: page.total };
@@ -68,4 +69,4 @@ export class ForwardDialog extends Component {
 }
 ForwardDialog.template = "contact_center_ui.ForwardDialog";
 ForwardDialog.components = { Dialog, Pager };
-ForwardDialog.props = { source: Number, provider: String, message: Object, requestKey: String, close: Function };
+ForwardDialog.props = { source: Number, provider: String, sourceRevision: String, message: Object, requestKey: String, close: Function };

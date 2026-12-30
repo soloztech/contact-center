@@ -5,7 +5,7 @@ import hashlib
 import json
 from datetime import timedelta, timezone
 
-from odoo import _, fields, models
+from odoo import _, fields
 from odoo.addons.contact_center.inbox import BATCH_REFRESH, AddressConflict
 from odoo.exceptions import AccessError, UserError
 
@@ -15,8 +15,8 @@ from .transport import Unconfirmed
 LIMIT = 100
 
 
-class Connection(models.Model):
-    _inherit = "cc.waha.connection"
+class Connection:
+    __slots__ = ()
 
     def _require_recovery(self):
         self.ensure_one()
@@ -49,17 +49,8 @@ class Connection(models.Model):
         }
 
 
-class Recovery(models.TransientModel):
-    _name = "cc.waha.recovery"
-    _description = "WAHA direct recovery"
-
-    connection_id = fields.Many2one("cc.waha.connection", required=True, readonly=True)
-    start = fields.Datetime(
-        required=True, default=lambda self: fields.Datetime.now() - timedelta(minutes=30)
-    )
-    stop = fields.Datetime(required=True, default=fields.Datetime.now)
-    summary = fields.Text(readonly=True)
-    fingerprint = fields.Char(readonly=True)
+class Recovery:
+    __slots__ = ()
 
     def _read_window(self):
         self.ensure_one()

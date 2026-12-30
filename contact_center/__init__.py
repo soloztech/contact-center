@@ -3,7 +3,7 @@ from odoo import SUPERUSER_ID, _, api
 from odoo.exceptions import UserError
 
 from . import inbox, models, contacts, media, controllers, retention, panel, gallery, quick_reply, saved_filter
-from . import connection, avatar, documents, snapshot, drafts, followup, history_search, groups, flow
+from . import connection, configuration, avatar, documents, snapshot, drafts, followup, history_search, groups, flow
 
 
 def uninstall_hook(env, registry=None):

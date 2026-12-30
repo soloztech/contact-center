@@ -1,7 +1,7 @@
 {
     "name": "Central de Atendimento - Gestão de sessões WAHA",
     "summary": "Provisionamento e pareamento delegado de sessões GOWS",
-    "version": "18.0.0.34.5",
+    "version": "18.0.0.37.0",
     "development_status": "Alpha",
     "category": "Productivity/Discuss",
     "installable": True,

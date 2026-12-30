@@ -11,9 +11,9 @@ from odoo.exceptions import AccessError, UserError
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase, new_test_user
 
-from .. import media
-from ..gows import history_item
-from ..transport import Client, Unconfirmed
+from odoo.addons.contact_center_whatsapp.waha import media
+from odoo.addons.contact_center_whatsapp.waha.gows import history_item
+from odoo.addons.contact_center_whatsapp.waha.transport import Client, Unconfirmed
 
 PDF = b"%PDF-1.5\nfixture\n%%EOF"
 
@@ -38,9 +38,9 @@ class TestRecovery(TransactionCase):
             .create({"name": "Support", "user_ids": [(6, 0, [cls.manager.id, cls.operator.id])]})
         )
         server = (
-            cls.env["cc.waha.server"]
+            cls.env["cc.server"]
             .sudo()
-            .create({"name": "Test", "url": "https://example.invalid"})
+            .create({"provider": "waha", "name": "Test", "url": "https://example.invalid"})
         )
         cls.me = {"id": "901@c.us", "lid": "1001@lid"}
         cls.conn = (

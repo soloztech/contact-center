@@ -15,3 +15,6 @@ access_saved_filter_private,cc.saved.filter private,model_cc_saved_filter,group_
 access_cc_document_private,Private document versions,model_cc_document_snapshot,group_agent,0,0,0,0
 access_cc_group_private,Private inbox group access,model_cc_group,group_manage_groups,0,0,0,0
 access_cc_movement_private,Private team activity,model_cc_movement,group_agent,0,0,0,0
+access_connection_manager,cc.connection manager,model_cc_connection,group_manager,1,0,0,0
+access_server_manager,cc.server manager,model_cc_server,group_manager,1,1,1,0
+access_server_admin,cc.server admin,model_cc_server,base.group_system,1,1,1,0

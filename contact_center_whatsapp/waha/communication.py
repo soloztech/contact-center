@@ -7,7 +7,7 @@ import os
 import re
 from urllib.parse import quote
 
-from odoo import _, api, models
+from odoo import _, api
 from odoo.exceptions import AccessError, UserError, ValidationError
 
 from .gows import group_key, jid, native, peer_prefix
@@ -21,17 +21,22 @@ def _stamp(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
-class Connection(models.Model):
-    _inherit = "cc.waha.connection"
+class Connection:
+    __slots__ = ()
 
-    def _communication_options(self):
-        raw = os.getenv("CC_WAHA_COMMUNICATION_" + self.route_id.upper(), "")
+    def _communication_features(self):
+        raw = os.getenv("CC_WAHA_COMMUNICATION_" + self.route_id.upper())
+        if not raw:
+            return ()
         flags = FEATURES.intersection(item.strip() for item in raw.split(","))
         if "labels" not in flags:
             flags.discard("labels_add")
-        if not flags:
+        return flags
+
+    def _communication_options(self):
+        enabled = sorted(self._communication_features())
+        if not enabled:
             return False
-        enabled = sorted(flags)
         return dict(features=enabled, token=_stamp([self.generation, enabled]))
 
 
@@ -63,10 +68,10 @@ def _labels(rows):
     return result
 
 
-class Inbox(models.Model):
-    _inherit = "cc.inbox"
+class Inbox:
+    __slots__ = ()
 
-    def _communication_seen(self, conn, ch, chat, message_id):
+    def _waha_communication_seen(self, conn, ch, chat, message_id):
         # Missing IDs turn sendSeen into a bulk read. Never accept a native ID from the UI.
         if type(message_id) is not int or message_id <= 0:
             raise ValidationError(_("Escolha uma mensagem recebida."))
@@ -88,11 +93,11 @@ class Inbox(models.Model):
             key += "_" + author
         return dict(body, messageIds=[key])
 
-    def _communication_scope(self, channel_id, destination, token, action, value):
+    def _waha_communication_scope(self, adapter_id, channel_id, destination, token, action, value):
         ch = self._checked(channel_id).sudo()
         box = ch.cc_box_id
         conn = box._connections()
-        opts = conn and conn._communication_options()
+        opts = conn and conn.id == adapter_id and conn._communication_options()
         flag = "signal" if action in SIGNALS else "labels" if action == "import_label" else action
         if not (
             opts and token == opts["token"] and flag in opts["features"]
@@ -105,24 +110,23 @@ class Inbox(models.Model):
             raise AccessError(_("Confira a conversa, sua participação e a permissão da caixa."))
         addresses = conn._addresses(ch)
         prefix = peer_prefix(conn.owner)
-        if not addresses or addresses[0] != prefix + destination or conn._disputed(addresses):
+        if not addresses or addresses[0] != prefix + destination or conn._blocked(addresses):
             raise AccessError(_("Destino indisponível. Reabra a conversa."))
         kind, number = destination.split(":")
         chat = number + {"pn": "@c.us", "lid": "@lid", "group": "@g.us"}[kind]
         if (group_key if ch.cc_is_group else jid)(chat) != destination:
             raise AccessError(_("Destino inválido."))
-        receipt = self._communication_seen(conn, ch, chat, value) if action == "seen" else None
+        receipt = self._waha_communication_seen(conn, ch, chat, value) if action == "seen" else None
         return ch, conn, chat, [a[len(prefix):] for a in addresses], receipt
 
-    @api.model
-    def whatsapp_communication(self, channel_id, destination, token, action, value=None):
+    def _waha_communication(self, adapter_id, channel_id, destination, token, action, value):
         self = self.with_context({}, allowed_company_ids=[self.env.company.id])
         if (type(channel_id) is not int or channel_id <= 0 or not isinstance(destination, str)
                 or action not in ("presence", *SIGNALS, "seen", "labels", "import_label", "labels_add")):
             raise ValidationError(_("Ação inválida."))
-        args = channel_id, destination, token, action, value
+        args = adapter_id, channel_id, destination, token, action, value
         try:
-            ch, conn, chat, peers, receipt = self._communication_scope(*args)
+            ch, conn, chat, peers, receipt = self._waha_communication_scope(*args)
             episode = ch.cc_episode_id.id
             client = conn._client()
             client.verify()
@@ -133,7 +137,7 @@ class Inbox(models.Model):
                 # Never hold a write lock on the session or chat during a provider request.
                 with self.env.registry.cursor() as cr:
                     env = api.Environment(cr, self.env.uid, dict(self.env.context))
-                    current, route, _chat, keys, target = env["cc.inbox"]._communication_scope(*args)
+                    current, route, _chat, keys, target = env["cc.inbox"]._waha_communication_scope(*args)
                     if (current.cc_episode_id.id != episode or route._client() != client
                             or keys != peers or target != receipt):
                         raise AccessError(_("A conversa mudou. Abra novamente."))
@@ -157,11 +161,11 @@ class Inbox(models.Model):
                 check()
                 client.request("/api/sendSeen", dict(receipt, session=conn.session), expected=None)
                 return True
-            return self._communication_labels(ch, conn, client, root, chat, action, value, check)
+            return self._waha_communication_labels(ch, conn, client, root, chat, action, value, check)
         except (Unconfirmed, ValueError, KeyError, TypeError, AttributeError):
             raise UserError(_("Operação sem confirmação. Confira no WhatsApp antes de repetir.")) from None
 
-    def _communication_labels(self, ch, conn, client, root, chat, action, value, check):
+    def _waha_communication_labels(self, ch, conn, client, root, chat, action, value, check):
         path = root + "/labels/chats/" + quote(chat, safe="")
         catalog = _labels(client.request(root + "/labels", expected=list))
         linked = _labels(client.request(path, expected=list))

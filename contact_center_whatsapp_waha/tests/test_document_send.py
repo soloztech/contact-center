@@ -119,7 +119,8 @@ class TestDocumentSend(WahaCase):
         self.assertEqual(self.panel._document_attempt(msg.cc_send_key), msg)
         self.assertFalse(self.box.with_user(self.support)._document_attempt(msg.cc_send_key))
         file = msg.with_user(self.agent)._cc_file()
-        payload = dict(key="b" * 32, text="", upload=dict(raw=PDF, name=file.name))
+        payload = dict(key="b" * 32, text="", upload=dict(raw=PDF, name=file.name),
+                       route_revision=self.route.generation)
         for extra in (
             dict(cc_snapshot_id=msg.cc_snapshot_id.id),
             dict(upload=dict(payload["upload"], attachment_id=file.id)),
@@ -132,7 +133,8 @@ class TestDocumentSend(WahaCase):
         self.panel.perform(dest.id, "join")
         row = next(r for r in self.panel.get_panel()["conversations"] if r["id"] == dest.id)
         target = dict(id=dest.id, name=row["name"], group=False, box_id=self.box.id,
-                      box=self.box.name, destination=row["destination"])
+                      box=self.box.name, destination=row["destination"],
+                      route_revision=self.route.generation, source_revision=self.route.generation)
         self._reserve(msg)
         msg._cc_progress("sent")
         row = next(r for r in self.panel.get_messages(self.ch.id) if r["id"] == msg.id)

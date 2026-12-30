@@ -7,7 +7,7 @@ from unittest.mock import patch
 from odoo import fields
 from odoo.exceptions import AccessError, UserError, ValidationError
 
-from ..transport import Client, Unconfirmed
+from odoo.addons.contact_center_whatsapp.waha.transport import Client, Unconfirmed
 from .test_waha import WahaCase
 
 PEER = "990000000002@c.us"
@@ -65,17 +65,21 @@ class TestCommunication(WahaCase):
         # TransactionCase fixtures are uncommitted and invisible on a second connection.
         # Run the full authorization check again against this test transaction.
         with patch.object(self.env.registry, "cursor", return_value=nullcontext(self.env.cr)):
-            return self.panel.whatsapp_communication(
+            return self.panel.communication(
                 self.ch.id, self.destination, self.token, action, value
             )
 
     def test_opt_in_route_and_no_network_on_refresh(self):
-        with patch.dict(os.environ, {self.flag: ""}):
-            box = self.panel.get_panel(filters={})["boxes"][0]
-            self.assertFalse(box.get("communication"))
-            with self.assertRaises(AccessError):
-                self.action("presence")
-        opts = self.panel.get_panel(filters={})["boxes"][0]["communication"]
+        for disabled in ("", "unknown,labels_add"):
+            with patch.dict(os.environ, {self.flag: disabled}):
+                box = self.panel.get_panel(filters={})["boxes"][0]
+                self.assertNotIn("communication", box["capabilities"])
+                self.assertFalse(box.get("communication"))
+                with self.assertRaises(AccessError):
+                    self.action("presence")
+        box = self.panel.get_panel(filters={})["boxes"][0]
+        self.assertIn("communication", box["capabilities"])
+        opts = box["communication"]
         self.assertEqual(opts["token"], self.token)
         self.assertEqual(set(opts["features"]), set(self.features.split(",")))
         self.assertFalse(self.requests)
@@ -167,7 +171,7 @@ class TestCommunication(WahaCase):
 
     def test_denied_after_leave_or_invalid_destination(self):
         with self.assertRaises(AccessError):
-            self.panel.whatsapp_communication(self.ch.id, "pn:990000000009", self.token, "typing")
+            self.panel.communication(self.ch.id, "pn:990000000009", self.token, "typing")
         self.panel.perform(self.ch.id, "leave")
         with self.assertRaises(AccessError):
             self.action("seen", self.incoming)

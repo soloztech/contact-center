@@ -25,7 +25,6 @@ class TestDirectRecovery(TransactionCase):
         cls.operator = new_test_user(cls.env, login="history_operator",
                                      groups="base.group_system,contact_center.group_agent")
         cls.agent = new_test_user(cls.env, login="history_agent", groups="contact_center.group_agent")
-        cls.server = cls.env["cc.whatsapp.server"].sudo().create(dict(name="Lab", url="https://example.invalid"))
         cls.time = fields.Datetime.now() - timedelta(minutes=1)
         cls.iso = cls.time.replace(tzinfo=timezone.utc).isoformat()
         cls.stamp = int(cls.time.replace(tzinfo=timezone.utc).timestamp())
@@ -34,10 +33,13 @@ class TestDirectRecovery(TransactionCase):
         self.downloads = []
         self.rows = []
         self.provider = provider
+        server = self.env["cc.server"].sudo().create(
+            dict(provider=provider, name="Lab", url="https://example.invalid")
+        )
         self.box = self.env["cc.inbox"].sudo().create(dict(
             name=provider, user_ids=[(4, self.operator.id), (4, self.agent.id)]))
         self.route = self.env["cc.%s.connection" % provider].sudo().create(dict(
-            server_id=self.server.id, box_id=self.box.id, session="lab", owner="990000000032",
+            server_id=server.id, box_id=self.box.id, session="lab", owner="990000000032",
             instance_id="7" if provider == "wuzapi" else "229800d4-7ee8-457b-8ede-e742484487ad",
             enabled=True,
         ))

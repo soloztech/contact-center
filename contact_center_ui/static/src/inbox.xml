@@ -50,7 +50,7 @@
         <t t-set="f" t-value="state.filter"/>
         <t t-set="r" t-value="results"/>
         <t t-set="c" t-value="r.current"/>
-        <t t-set="routeKey" t-value="c and c.id + ':' + c.box.provider"/>
+        <t t-set="routeKey" t-value="c and c.id + ':' + c.box.provider + ':' + c.box.route_revision"/>
         <div class="o_action o_cc_inbox" t-ref="ccRoot" t-att-data-screen="state.screen === 'chat' and !c ? 'list' : state.screen" t-att-aria-busy="state.busy ? 'true' : 'false'">
             <Movements t-if="c and state.movements === c.id" t-key="c.id" channelId="c.id"
                        name="c.contact ? c.contact.name : c.name" priorities="follow.priorities"
@@ -390,7 +390,7 @@
                                         t-att-disabled="state.busy" t-on-click="() => this.perform(c.pinned ? 'unpin' : 'pin')">
                                     <i class="fa fa-thumb-tack" aria-hidden="true"/>
                                 </button>
-                                <Communication t-if="live and canPost and c.destination and !c.blocked and c.box.communication?.features?.length"
+                                <Communication t-if="live and canPost and c.destination and !c.blocked and caps.includes('communication') and c.box.communication?.features?.length"
                                     t-key="routeKey + ':' + c.destination + ':' + c.box.communication.token"
                                     conversation="c" messages="state.messages" busy="!!(state.busy or (draft and draft.recording))"/>
                                 <GroupParticipants t-if="c.kind === 'group' and caps.includes('participants') and ['receive', 'reply'].includes(c.group_mode)"
@@ -629,6 +629,12 @@
                                 </blockquote>
                                 <button t-att-disabled="state.busy" t-on-click="() => draft.replyTo = false">Cancelar resposta</button>
                             </div>
+                            <t t-set="routeChanged" t-value="live and draft and !draft.note and draft.routeRevision !== c.box.route_revision"/>
+                            <div t-if="canPost and routeChanged" class="cc_line" role="alert">
+                                A conexão mudou. Confira a caixa e o destino antes de enviar.
+                                <button type="button" t-att-disabled="state.busy or draft.recording or imagePaste.state.pending"
+                                        t-on-click="confirmRoute">Usar conexão atual</button>
+                            </div>
                             <div t-if="canPost and draft" class="cc_line cc_entry">
                                 <t t-set="canText" t-value="!live or draft.note or draft.file or caps.includes('text')"/>
                                 <Interactive t-if="live and !draft.note and !c.blocked and c.destination and !draft.file and !draft.recording and !draft.replyTo"
@@ -662,7 +668,7 @@
                                           t-att-aria-activedescendant="quick.state.rows.length ? 'cc_q_' + quick.state.rows[quick.state.selected].id : false"
                                           t-if="(canText or draft.body or caps.includes('image')) and !draft.voice and !draft.recording" class="cc_grow" rows="1" t-model="draft.body" aria-label="Rascunho" aria-keyshortcuts="Alt+M" t-att-maxlength="draft.file ? 1024 : 8000" t-att-disabled="state.busy"
                                           t-att-placeholder="draft.file ? 'Legenda opcional' : draft.note ? 'Somente para a equipe' : !live ? 'Simulação sem envio real' : !canText ? 'Cole uma imagem' : caps.includes('image') ? 'Mensagem ou cole uma imagem' : 'Mensagem'"/>
-                                <button t-if="canText" class="cc_primary cc_send" t-att-disabled="state.busy || (draft.replyTo and !caps.includes('reply')) || draft.saveState === 'conflict' || quick.state.inserting || imagePaste.state.pending || draft.recording || (!draft.body.trim() and !draft.file) || ((c.blocked or (live and !c.destination)) and !draft.note) || !!(quoted and (quoted.revoked || !quoted.quotable))" t-on-click="submit">
+                                <button t-if="canText" class="cc_primary cc_send" t-att-disabled="routeChanged || state.busy || (draft.replyTo and !caps.includes('reply')) || draft.saveState === 'conflict' || quick.state.inserting || imagePaste.state.pending || draft.recording || (!draft.body.trim() and !draft.file) || ((c.blocked or (live and !c.destination)) and !draft.note) || !!(quoted and (quoted.revoked || !quoted.quotable))" t-on-click="submit">
                                     <t t-if="draft.note">Anotar</t><t t-elif="live and c.kind === 'group'">Enviar ao grupo</t><t t-elif="live">Enviar</t><t t-else="">Simular envio</t>
                                 </button>
                             </div>

@@ -3,10 +3,11 @@ import hmac
 import json
 from unittest.mock import Mock, patch
 
+from odoo.exceptions import ValidationError
 from odoo.tests import tagged
 from odoo.tests.common import BaseCase, TransactionCase, new_test_user
 
-from .. import protocol as api
+from odoo.addons.contact_center_whatsapp.wuzapi import protocol as api
 
 
 OWNER = "990000000001"
@@ -149,10 +150,21 @@ class TestWuzProtocol(BaseCase):
 
 @tagged("post_install", "-at_install")
 class TestWuzInbox(TransactionCase):
+    def test_immutable_https_origin(self):
+        servers = self.env["cc.server"].sudo()
+        for url in ("https://example.invalid/path", "http://example.invalid", "https://app@example.invalid"):
+            with self.assertRaises(ValidationError):
+                servers.create({"provider": "wuzapi", "name": "Test", "url": url})
+        server = servers.create({"provider": "wuzapi", "name": "Test", "url": "https://example.invalid"})
+        with self.assertRaises(ValidationError):
+            server.write({"url": "https://other.invalid"})
+
     def test_signed_delivery(self):
         agent = new_test_user(self.env, login="wuz_inbox_test", groups="contact_center.group_agent")
         box = self.env["cc.inbox"].sudo().create(dict(name="Wuz", user_ids=[(4, agent.id)]))
-        server = self.env["cc.whatsapp.server"].sudo().create(dict(name="Lab", url="https://example.invalid"))
+        server = self.env["cc.server"].sudo().create(
+            dict(provider="wuzapi", name="Lab", url="https://example.invalid")
+        )
         conn = self.env["cc.wuzapi.connection"].sudo().create(dict(
             box_id=box.id, server_id=server.id, owner=OWNER, session="lab",
             instance_id=INSTANCE, enabled=True, allow_send=True))

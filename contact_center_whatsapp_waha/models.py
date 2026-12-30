@@ -1,163 +1,45 @@
 # License AGPL-3.0-or-later
-import os
-import re
-import uuid
-from urllib.parse import urlsplit
+"""Declare the optional schema in its owning addon so uninstall only removes its own records."""
 
-from odoo import _, api, fields, models
-from odoo.exceptions import AccessError, ValidationError
-
-from .gows import decode, jid
-from .transport import Client, Unconfirmed
+from odoo import fields, models
+from odoo.addons.contact_center_whatsapp.delivery import CHANNEL
+from odoo.addons.contact_center_whatsapp.recovery import default_start
+from odoo.addons.contact_center_whatsapp.waha import (
+    actions, communication, connection, delivery, events, group_tools, groups,
+    interactive, media, participants, processing, reactions, receipts, recovery,
+)
 
 
 class Route(models.Model):
     _inherit = "cc.connection"
-
     waha_ids = fields.One2many("cc.waha.connection", "connection_id")
 
-    @api.model
-    def _provider_models(self):
-        return {**super()._provider_models(), "waha": "cc.waha.connection"}
 
-
-class Server(models.Model):
-    _name = "cc.waha.server"
-    _description = "WAHA server"
-
-    provider = fields.Selection(
-        [("waha", "WAHA")], string="Provedor", required=True, default="waha"
-    )
-    name = fields.Char(required=True)
-    url = fields.Char(required=True, help="Server origin only, without credentials.")
-    company_id = fields.Many2one(
-        "res.company", required=True, default=lambda self: self.env.company
-    )
-
-    @api.constrains("url")
-    def _check_url(self):
-        for record in self:
-            url = urlsplit(record.url)
-            if (
-                url.scheme != "https"
-                or not url.hostname
-                or url.username is not None
-                or url.query
-                or url.fragment
-                or url.path not in ("", "/")
-            ):
-                raise ValidationError(_("Use an HTTPS origin without credentials or parameters."))
-
-    def write(self, vals):
-        if "provider" in vals and any(s.provider != vals["provider"] for s in self):
-            raise ValidationError(_("Cadastre outro servidor para trocar o provedor."))
-        if "company_id" in vals and any(s.company_id.id != vals["company_id"] for s in self):
-            raise ValidationError(_("Register a separate server for this company."))
-        if "url" in vals and self.env["cc.waha.connection"].sudo().search_count(
-            [("server_id", "in", self.ids), ("enabled", "=", True)]
-        ):
-            raise ValidationError(_("Disable connected sessions before changing the server URL."))
-        return super().write(vals)
-
-
-class Connection(models.Model):
+class Connection(
+    processing.Connection,
+    interactive.Connection,
+    communication.Connection,
+    group_tools.Connection,
+    receipts.Connection,
+    reactions.Connection,
+    media.Connection,
+    groups.Connection,
+    recovery.Connection,
+    delivery.Connection,
+    events.Event,
+    connection.Connection,
+    models.Model,
+):
     _name = "cc.waha.connection"
     _description = "WAHA text connection"
     _rec_name = "session"
-    _check_company_auto = True
-
-    connection_id = fields.Many2one(
-        "cc.connection", required=True, copy=False, readonly=True, ondelete="restrict"
-    )
-
-    @api.model_create_multi
-    def create(self, vals_list):
-        values = []
-        for vals in vals_list:
-            if "connection_id" in vals:
-                raise ValidationError(_("The connection is assigned by the inbox."))
-            try:
-                account = jid(vals.get("owner"))
-            except ValueError:
-                raise ValidationError(_("Invalid WhatsApp account.")) from None
-            values.append(dict(box_id=vals.get("box_id"), provider="waha",
-                               network="whatsapp", account=account))
-        routes = self.env["cc.connection"].sudo().with_context({}).create(values)
-        records = super().create([dict(vals, connection_id=r.id) for vals, r in zip(vals_list, routes)])
-        records.sudo()._sync_outbound()
-        return records
-
-    def _sync_outbound(self):
-        for conn in self:
-            enabled = conn.enabled and conn.allow_send
-            if conn.connection_id.outbound != enabled:
-                conn.connection_id.outbound = enabled
-
-    def _cc_capabilities(self):
-        caps = ["participants"] if self.enabled else []
-        if self.enabled and os.getenv("CC_WAHA_PHOTOS_" + self.route_id.upper()) == "1":
-            caps.append("photo")
-        if not self._can_send():
-            return caps
-        caps.extend(("start", "text", "reply", "forward", "image", "file", "gif", "sticker",
-                     "video", "ptv", "audio", "voice", "receipts"))
-        for flag, features in (
-            ("ACTIONS", ("react", "edit", "delete")),
-            ("MENTIONS", ("mentions",)),
-            ("INTERACTIVE", ("poll", "poll_multiple", "vote", "contact", "location", "link", "event", "list")),
-        ):
-            if os.getenv(f"CC_WAHA_{flag}_{self.route_id.upper()}") == "1":
-                caps.extend(features)
-        return caps
-
-    _cc_group_source = True
+    _inherit = "cc.whatsapp.base"
+    _provider = "waha"
+    _cc_provider_label = "WAHA"
+    _cc_config_group = "contact_center.group_manager"
     _cc_group_manager_role = "contact_center.group_manager"
-
-    def _cc_forwardable(self, msg, source):
-        keys = self._addresses(source)
-        return bool(keys and not self._disputed(keys)
-                    and (not source.cc_is_group or self._group_for_channel(source).mode == "reply")
-                    and msg.sudo()._waha_controls(self)["forwardable"])
-
-    def _cc_message_action(self, panel, *args):
-        return panel._waha_message_action(*args)
-
-    def _cc_send_interactive(self, panel, *args):
-        return panel._waha_send_interactive(*args)
-
-    def _cc_group_participants(self, panel, channel_id):
-        return panel._waha_group_participants(channel_id)
-
-    def _cc_group_people(self, panel, channel_id, photo=False):
-        return panel._waha_group_people(channel_id, photo)
-
-    def _cc_profile_photo(self, panel, channel_id, member=False):
-        return panel._waha_profile_photo(channel_id, member)
-
-    def _cc_start(self, box, phone):
-        return box._waha_start(self, phone)
-
-    def _cc_send(self, box, ch, value):
-        return box._waha_send(self, ch, value)
-
-    def _default_server(self):
-        servers = self.env["cc.waha.server"].search(
-            [("company_id", "=", self.env.company.id)], limit=2
-        )
-        return servers.id if len(servers) == 1 else False
-
-    company_id = fields.Many2one(
-        "res.company", required=True, default=lambda self: self.env.company
-    )
-    box_id = fields.Many2one("cc.inbox", required=True, check_company=True, ondelete="restrict")
-    server_id = fields.Many2one(
-        "cc.waha.server",
-        required=True,
-        check_company=True,
-        ondelete="restrict",
-        default=_default_server,
-    )
-    provider = fields.Selection(related="server_id.provider", string="Provedor", readonly=True)
+    _mention_field = "cc_group_mentions"
+    server_id = fields.Many2one(default=connection.Connection._default_server)
     technical_author_id = fields.Many2one(
         "res.users",
         string="Autor técnico",
@@ -171,23 +53,9 @@ class Connection(models.Model):
         copy=False,
     )
     eligible_author_ids = fields.Many2many("res.users", compute="_compute_eligible_authors")
-
-    session = fields.Char(required=True, copy=False)
-    owner = fields.Char(required=True, copy=False, help="Expected WhatsApp account JID (phone).")
-    enabled = fields.Boolean(default=False, copy=False)
-    allow_send = fields.Boolean(string="Allow WhatsApp delivery", copy=False, default=False)
-    generation = fields.Char(
-        default=lambda self: uuid.uuid4().hex, required=True, readonly=True, copy=False
-    )
-    route_id = fields.Char(
-        default=lambda self: uuid.uuid4().hex, copy=False, required=True, readonly=True
-    )
-    webhook_path = fields.Char(compute="_paths")
     secret_ref = fields.Char(compute="_paths")
-
     api_ref = fields.Char(compute="_paths")
     origin_ref = fields.Char(compute="_paths")
-
     _sql_constraints = [
         ("unique_session", "unique(server_id,session)", "Session already registered."),
         ("unique_route", "unique(route_id)", "Duplicate webhook route."),
@@ -195,117 +63,205 @@ class Connection(models.Model):
         ("unique_box", "unique(box_id)", "Only one WAHA connection per inbox in this version."),
     ]
 
-    @api.depends(
-        "box_id.user_ids",
-        "box_id.user_ids.active",
-        "box_id.user_ids.groups_id",
-        "box_id.user_ids.company_ids",
+
+class EarlyUpdate(models.Model):
+    _name = "cc.waha.delta"
+    _description = "Unmatched WAHA update"
+    _rec_name = "ref"
+    connection_id = fields.Many2one("cc.waha.connection", required=True, ondelete="cascade")
+    peer = fields.Char(required=True, index=True)
+    alternate = fields.Char(index="btree_not_null")
+    direction = fields.Char(required=True)
+    ref = fields.Char(required=True)
+    state = fields.Char()
+    revoked = fields.Boolean()
+    edited_at = fields.Datetime()
+    replacement = fields.Text()
+    _sql_constraints = [
+        ("delta_key", "unique(connection_id,ref,direction,peer)", "Duplicate update.")
+    ]
+
+
+class Message(
+    interactive.Message,
+    group_tools.Message,
+    media.Message,
+    delivery.Message,
+    events.Receipt,
+    models.Model,
+):
+    _inherit = "mail.message"
+    cc_quote_author = fields.Char(copy=False, groups="base.group_system")
+    cc_review_box_id = fields.Many2one(
+        related="cc_channel_id.cc_box_id", string="Caixa", compute_sudo=False, groups="base.group_system"
     )
-    def _compute_eligible_authors(self):
-        for conn in self:
-            conn.eligible_author_ids = conn.box_id._eligible() if conn.box_id else False
+    cc_review_minutes = fields.Integer(
+        string="Idade (min)", compute="_compute_cc_review", groups="base.group_system",
+        help="Minutos desde o registro local, calculados ao abrir ou atualizar a lista.",
+    )
+    cc_review_hint = fields.Char(
+        string="Próximo passo", compute="_compute_cc_review", groups="base.group_system"
+    )
+    cc_retry_capture = fields.Boolean(compute="_compute_cc_review", groups="base.group_system")
+    cc_group_mentions = fields.Json(groups="base.group_system", copy=False, prefetch=False)
+    cc_interactive = fields.Json(copy=False, groups="base.group_system", prefetch=False)
 
-    @api.constrains("technical_author_id", "box_id")
-    def _check_technical_author(self):
-        for conn in self:
-            if conn.technical_author_id and conn.technical_author_id not in conn.box_id._eligible():
-                raise ValidationError(
-                    _("O autor técnico deve ser um atendente ativo e autorizado nesta caixa.")
-                )
 
-    @api.depends("technical_author_id")
-    def _compute_technical_author_since(self):
-        # A later assignment must not claim messages from an earlier shift.
-        for conn in self:
-            conn.technical_author_since = (
-                fields.Datetime.now() if conn.technical_author_id else False
-            )
+class Inbox(
+    processing.Inbox,
+    interactive.Inbox,
+    communication.Inbox,
+    group_tools.Inbox,
+    participants.Inbox,
+    actions.Inbox,
+    delivery.Inbox,
+    events.Inbox,
+    models.Model,
+):
+    _inherit = "cc.inbox"
+    _wa_pending_view = "contact_center_whatsapp_waha.view_tech_pending"
+    _wa_pending_search = "contact_center_whatsapp_waha.search_tech_pending"
+    waha_connection_ids = fields.One2many(
+        "cc.waha.connection", "box_id", groups="contact_center.group_manager"
+    )
 
-    @api.depends("route_id")
-    def _paths(self):
-        for record in self:
-            record.webhook_path = "/contact-center/waha/" + (record.route_id or "")
-            record.api_ref = "CC_WAHA_API_KEY_" + (record.route_id or "").upper()
-            record.origin_ref = "CC_WAHA_URL_" + (record.route_id or "").upper()
-            record.secret_ref = "CC_WAHA_HMAC_" + (record.route_id or "").upper()
 
-    @api.constrains("owner", "session", "route_id")
-    def _check_settings(self):
-        for conn in self:
-            try:
-                valid = jid(conn.owner).startswith("pn:") and re.fullmatch(
-                    r"[a-f0-9]{32}", conn.route_id
-                )
-            except ValueError:
-                valid = False
-            if not valid or not re.fullmatch(r"[A-Za-z0-9_-]{1,96}", conn.session):
-                raise ValidationError(_("Invalid session or expected account."))
+class Recovery(recovery.Recovery, models.TransientModel):
+    _name = "cc.waha.recovery"
+    _description = "WAHA direct recovery"
+    connection_id = fields.Many2one("cc.waha.connection", required=True, readonly=True)
+    start = fields.Datetime(required=True, default=default_start)
+    stop = fields.Datetime(required=True, default=fields.Datetime.now)
+    summary = fields.Text(readonly=True)
+    fingerprint = fields.Char(readonly=True)
 
-    def write(self, vals):
-        if {"connection_id", "generation", "route_id", "box_id", "owner", "company_id"} & vals.keys():
-            raise ValidationError(_("The account, company, route and inbox cannot be reassigned."))
-        if {"server_id", "session"} & vals.keys() and any(c.enabled for c in self):
-            raise ValidationError(_("Disable observation before changing the session."))
-        if {"server_id", "session", "enabled", "allow_send"} & vals.keys():
-            vals = dict(vals, generation=uuid.uuid4().hex)
-            if "enabled" in vals and not vals["enabled"]:
-                vals["allow_send"] = False
-        result = super().write(vals)
-        if "generation" in vals:
-            self.sudo()._sync_outbound()
-            self.env["mail.message"]._cancel_waha_pending([
-                ("cc_connection_id", "in", self.sudo().connection_id.ids)
-            ])
-            self.sudo().box_id._notify_agents()
-        return result
 
-    def _can_send(self):
-        route = self.sudo().connection_id
-        return self.enabled and self.allow_send and route.outbound and route._selected()
+class Access(groups.Access, models.Model):
+    _inherit = "cc.group"
 
-    @api.constrains("allow_send", "enabled")
-    def _check_sending(self):
-        if any(c.allow_send and not c.enabled for c in self):
-            raise ValidationError(_("Enable event reception before sending."))
-        for route in self.filtered("allow_send"):
-            if not route.sudo().connection_id._selected():
-                raise ValidationError(
-                    _("This installation is not the selected sender for this account.")
-                )
 
-    def _check_lookup_access(self):
-        """After HTTP, invalidate a stale snapshot if the route or membership changed."""
-        self.ensure_one()
-        # Odoo's REPEATABLE READ cannot see a concurrent removal with a second
-        # search. Lock only after the GET; a conflict retries the normal ACL check.
-        self.env.cr.execute(
-            """
-            SELECT c.id FROM cc_waha_connection c
-            JOIN cc_inbox b ON b.id=c.box_id
-            JOIN cc_inbox_res_users_rel team ON team.cc_inbox_id=b.id
-            JOIN res_users u ON u.id=team.res_users_id
-            WHERE c.id=%s AND u.id=%s AND u.active AND b.active AND c.enabled
-            FOR UPDATE OF c FOR SHARE OF b,team,u
-        """,
-            [self.id, self.env.uid],
-        )
-        if not self.env.cr.fetchone():
-            raise AccessError(_("Caixa não autorizada."))
+class Group(participants.Group, groups.Group, models.Model):
+    _name = "cc.waha.group"
+    _description = "WhatsApp group identity"
+    connection_id = fields.Many2one("cc.waha.connection", required=True, ondelete="cascade")
+    jid = fields.Char(required=True)
+    policy_id = fields.Many2one("cc.group", required=True, ondelete="restrict")
+    name = fields.Char(related="policy_id.name", readonly=False)
+    mode = fields.Selection(related="policy_id.mode", readonly=False)
+    since = fields.Datetime(related="policy_id.since", readonly=False)
+    _sql_constraints = [
+        ("scope", "unique(connection_id,jid)", "Group already configured."),
+        ("policy", "unique(policy_id)", "Group already linked."),
+    ]
+    participant_cache = fields.Json(copy=False, prefetch=False, groups="base.group_no_one")
 
-    def _client(self):
-        self.ensure_one()
-        origin = self.server_id.url.rstrip("/")
-        key = os.getenv(self.api_ref)
-        if not key or os.getenv(self.origin_ref) != origin or not os.getenv(self.secret_ref):
-            raise Unconfirmed()
-        return Client(origin, self.session, self.owner, key)
 
-    def _ingest(self, raw, headers):
-        self.ensure_one()
-        if not self.env.su or not self.enabled or not self.box_id.active:
-            raise PermissionError
-        secret = os.getenv(self.secret_ref, "").encode()
-        values = decode(raw, headers, secret, self.session, self.owner)
-        if values and not self._defer("event", params=values):
-            return self._apply_event(values)
-        return False
+class Speaker(models.Model):
+    _name = "cc.waha.speaker"
+    _description = "Observed WhatsApp group author"
+    _rec_name = "guest_id"
+    group_id = fields.Many2one("cc.waha.group", required=True, ondelete="cascade")
+    guest_id = fields.Many2one("mail.guest", required=True, ondelete="restrict", index=True)
+    pn = fields.Char()
+    lid = fields.Char()
+    _sql_constraints = [
+        ("address", "CHECK (pn IS NOT NULL OR lid IS NOT NULL)", "Missing participant."),
+        ("phone", "unique(group_id,pn)", "Phone already linked."),
+        ("lid", "unique(group_id,lid)", "LID already linked."),
+    ]
+
+
+class Reaction(reactions.Reaction, models.Model):
+    _name = "cc.waha.reaction"
+    _description = "WhatsApp reaction state"
+    _rec_name = "ref"
+    connection_id = fields.Many2one("cc.waha.connection", required=True, ondelete="cascade")
+    peer = fields.Char(required=True, index=True)
+    alternate = fields.Char(index="btree_not_null")
+    ref = fields.Char(required=True, index=True)
+    target = fields.Char(required=True)  # in/out or group-scoped speaker address
+    actor = fields.Char(required=True)  # in/out or stable group speaker ID
+    speaker_id = fields.Many2one("cc.waha.speaker", ondelete="cascade")
+    operation = fields.Char(required=True)
+    stamp_ms = fields.Float(required=True)
+    emoji = fields.Char()
+    _sql_constraints = [
+        ("scope", "unique(connection_id,peer,ref,target,actor)", "Repeated reaction.")
+    ]
+
+
+class Action(interactive.Action, actions.Action, models.Model):
+    _name = "cc.waha.action"
+    _description = "WhatsApp message action"
+    _rec_name = "kind"
+    message_id = fields.Many2one("mail.message", required=True, index=True, ondelete="cascade")
+    connection_id = fields.Many2one("cc.waha.connection", required=True, ondelete="cascade")
+    episode_id = fields.Many2one("cc.episode", required=True, ondelete="cascade")
+    user_id = fields.Many2one("res.users", required=True, ondelete="cascade")
+    generation = fields.Char(required=True)
+    destination = fields.Char(required=True)
+    request_key = fields.Char(required=True)
+    kind = fields.Char(required=True)
+    digest = fields.Char(required=True)
+    original = fields.Char(required=True)
+    state = fields.Selection(
+        [(s, s) for s in ("pending", "unknown", "accepted", "confirmed", "failed")],
+        required=True,
+        default="pending",
+    )
+    reserved_at = fields.Datetime()
+    _sql_constraints = [("request", "unique(user_id,request_key)", "Duplicate action.")]
+
+
+class Receipt(receipts.Receipt, models.Model):
+    _name = "cc.waha.group.receipt"
+    _description = "Individual WhatsApp group receipt"
+    _rec_name = "ref"
+    group_id = fields.Many2one("cc.waha.group", required=True, ondelete="cascade")
+    ref = fields.Char(required=True)
+    pn = fields.Char()
+    lid = fields.Char()
+    level = fields.Integer(required=True)
+    _sql_constraints = [
+        ("scope_pn", "unique(group_id,ref,pn)", "Repeated phone receipt."),
+        ("scope_lid", "unique(group_id,ref,lid)", "Repeated LID receipt."),
+        ("actor", "CHECK (pn IS NOT NULL OR lid IS NOT NULL)", "Missing participant."),
+    ]
+
+
+class Avatar(group_tools.Avatar, models.Model):
+    _name = "cc.waha.avatar"
+    _description = "Private WAHA conversation thumbnail"
+    channel_id = fields.Many2one(CHANNEL, required=True, ondelete="cascade")
+    generation = fields.Char(required=True)
+    image = fields.Binary(attachment=False, required=True)
+    _sql_constraints = [("channel_unique", "unique(channel_id)", "One thumbnail per conversation.")]
+
+
+class GroupChange(group_tools.GroupChange, models.Model):
+    _name = "cc.waha.group.change"
+    _description = "WhatsApp group action"
+    _rec_name = "action"
+    connection_id = fields.Many2one("cc.waha.connection", index=True, required=True, ondelete="cascade")
+    user_id = fields.Many2one("res.users", required=True, ondelete="cascade")
+    action = fields.Char(required=True)
+    generation = fields.Char(required=True)
+    target = fields.Char()
+    digest = fields.Char(required=True)
+    key = fields.Char(required=True)
+    state = fields.Selection([(v, v) for v in ("pending", "unknown", "accepted", "failed")],
+                             required=True, default="pending")
+    _sql_constraints = [("request", "unique(user_id,key)", "Duplicate group action.")]
+
+
+class Work(processing.Work, models.Model):
+    _name = "cc.waha.work"
+    _description = "Private WAHA operation inputs"
+    _rec_name = "operation"
+    connection_id = fields.Many2one("cc.waha.connection", required=True, ondelete="cascade")
+    generation = fields.Char(required=True)
+    operation = fields.Char(required=True)
+    target_id = fields.Integer(index=True)
+    card_ref = fields.Char(index="btree_not_null")
+    actor_id = fields.Many2one("res.users", required=True, ondelete="cascade")
+    params = fields.Json(prefetch=False)

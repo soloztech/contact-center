@@ -4,45 +4,29 @@
         <field name="model_id" ref="model_cc_wuzapi_connection"/>
         <field name="domain_force">[('company_id', 'in', company_ids)]</field>
     </record>
-    <record id="view_list" model="ir.ui.view">
-        <field name="model">cc.wuzapi.connection</field>
-        <field name="arch" type="xml">
-            <list><field name="box_id"/><field name="server_id"/><field name="session"/><field name="owner"/><field name="enabled"/><field name="allow_send"/></list>
-        </field>
-    </record>
     <record id="view_form" model="ir.ui.view">
+        <field name="name">cc.wuzapi.connection.form</field>
         <field name="model">cc.wuzapi.connection</field>
+        <field name="inherit_id" ref="contact_center.adapter_form"/>
+        <field name="mode">primary</field>
         <field name="arch" type="xml">
-            <form duplicate="false">
-                <sheet>
-                    <group>
-                        <group string="Identificação">
-                            <field name="company_id" string="Empresa"/>
-                            <field name="box_id" string="Caixa" options="{'no_create': True}"/>
-                            <field name="server_id" string="Servidor"/>
-                            <field name="session" string="Nome da instância"/>
-                            <field name="instance_id" string="ID da instância"/>
-                            <field name="owner" string="Titular com DDI" placeholder="5511999999999"/>
-                        </group>
-                        <group string="Operação">
-                            <field name="enabled" string="Receber mensagens"/>
-                            <field name="allow_send" string="Permitir envio real"/>
-                            <field name="route_id" string="Referência da rota"/>
-                            <field name="webhook_path" string="Caminho do webhook"/>
-                            <button name="action_check_account" type="object" string="Conferir titular"/>
-                            <button name="action_recovery" type="object" string="Conferir histórico"/>
-                        </group>
-                    </group>
-                    <p>Crie a conexão desativada. Configure as credenciais e a origem do webhook no ambiente do servidor. Salvar esta tela não altera a instância remota. A identidade só pode ser definida na criação.</p>
-                </sheet>
-            </form>
+            <field name="server_id" position="attributes">
+                <attribute name="domain">[('provider','=','wuzapi'), ('company_id','=',company_id)]</attribute>
+                <attribute name="readonly">connection_id</attribute>
+            </field>
+            <field name="session" position="attributes">
+                <attribute name="readonly">connection_id</attribute>
+            </field>
+            <field name="session" position="after">
+                <field name="instance_id" string="ID da instância" readonly="connection_id"/>
+            </field>
+            <field name="owner" position="attributes">
+                <attribute name="string">Titular com DDI</attribute>
+            </field>
+            <group name="operations" position="inside">
+                <button name="action_check_account" type="object" string="Conferir titular"/>
+                <button name="action_recovery" type="object" string="Conferir histórico"/>
+            </group>
         </field>
     </record>
-    <record id="action" model="ir.actions.act_window">
-        <field name="name">WuzAPI</field>
-        <field name="res_model">cc.wuzapi.connection</field>
-        <field name="view_mode">list,form</field>
-    </record>
-    <menuitem id="menu" name="WuzAPI" parent="contact_center.menu_technical"
-              groups="base.group_system" action="action" sequence="36"/>
 </odoo>

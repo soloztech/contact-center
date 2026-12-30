@@ -5,49 +5,15 @@ import logging
 import re
 
 from markupsafe import escape
-from odoo import _, fields, models
+from odoo import _, fields
 from odoo.addons.contact_center.connection import PROGRESS, advance
 
-from .gows import peer_prefix
 
 _logger = logging.getLogger(__name__)
 
 
-class EarlyUpdate(models.Model):
-    """Only for updates received before the original. No raw JSON or second history."""
-
-    _name = "cc.waha.delta"
-    _description = "Unmatched WAHA update"
-    _rec_name = "ref"
-
-    connection_id = fields.Many2one("cc.waha.connection", required=True, ondelete="cascade")
-    peer = fields.Char(required=True, index=True)
-    alternate = fields.Char(index="btree_not_null")
-    direction = fields.Char(required=True)
-    ref = fields.Char(required=True)
-    state = fields.Char()
-    revoked = fields.Boolean()
-    edited_at = fields.Datetime()
-    replacement = fields.Text()
-    _sql_constraints = [
-        ("delta_key", "unique(connection_id,ref,direction,peer)", "Duplicate update.")
-    ]
-
-
-class Event(models.Model):
-    _inherit = "cc.waha.connection"
-
-    def _addresses(self, ch):
-        prefix = peer_prefix(self.owner)
-        return [
-            a.key
-            for a in self.env["cc.alias"].search([("channel_id", "=", ch.id)], order="id")
-            if a.key.startswith(prefix)
-        ]
-
-    def _disputed(self, addresses):
-        held = self.env["cc.address.review"]._blocked_keys(self.box_id)
-        return any((self.box_id.id, key) in held for key in addresses)
+class Event:
+    __slots__ = ()
 
     def _updates(self, keys, ref=None, direction=None, paired=False):
         domain = [
@@ -438,10 +404,8 @@ class Event(models.Model):
             msg._cc_progress(state)
 
 
-class Receipt(models.Model):
-    _inherit = "mail.message"
-
-    cc_quote_author = fields.Char(copy=False, groups="base.group_system")
+class Receipt:
+    __slots__ = ()
 
     def _cc_expire_content(self, media_only=False):
         result = super()._cc_expire_content(media_only=media_only)
@@ -456,8 +420,8 @@ class Receipt(models.Model):
         return result
 
 
-class Inbox(models.Model):
-    _inherit = "cc.inbox"
+class Inbox:
+    __slots__ = ()
 
     def _retention_exceptions(self):
         lines = super()._retention_exceptions()

@@ -5,8 +5,9 @@ from unittest.mock import patch
 
 from psycopg2 import IntegrityError
 
-from odoo.exceptions import AccessError, UserError
-from odoo.tests import tagged
+from odoo.addons.contact_center.inbox import AddressConflict
+from odoo.exceptions import AccessError, UserError, ValidationError
+from odoo.tests import Form, tagged
 from odoo.tests.common import TransactionCase, new_test_user
 from odoo.tools import mute_logger
 
@@ -26,12 +27,16 @@ class TestAdapters(TransactionCase):
         cls.addClassCleanup(network.assert_not_called)
         cls.agent = new_test_user(cls.env, login="adapter_agent", groups="contact_center.group_agent")
         cls.panel = cls.env["cc.inbox"].with_user(cls.agent)
-        server = dict(name="Test", url="https://example.invalid")
-        cls.server = cls.env["cc.whatsapp.server"].sudo().create(server)
+        cls.servers = {
+            provider: cls.env["cc.server"].sudo().create(
+                dict(provider=provider, name="Test", url="https://example.invalid")
+            )
+            for provider in ("wuzapi", "evolution", "waha")
+        }
         cls.wuz = cls._connect("wuzapi", cls._box("W"), "990000000001")
         cls.evo = cls._connect("evolution", cls._box("E"), "990000000002")
         cls.wa = cls.env["cc.waha.connection"].sudo().create(dict(
-            box_id=cls._box("A").id, server_id=cls.env["cc.waha.server"].sudo().create(server).id,
+            box_id=cls._box("A").id, server_id=cls.servers["waha"].id,
             session="test", owner="990000000003@c.us", enabled=True, allow_send=True,
         ))
         cls.wa.box_id._receive("whatsapp:pn:990000000003:" + PEER, "Guest", "Hi", "IN",
@@ -46,7 +51,7 @@ class TestAdapters(TransactionCase):
 
     @classmethod
     def _connect(cls, provider, box, owner):
-        values = dict(box_id=box.id, server_id=cls.server.id, owner=owner,
+        values = dict(box_id=box.id, server_id=cls.servers[provider].id, owner=owner,
                       session=provider + owner, enabled=True, allow_send=True)
         if provider == "evolution":
             values["instance_id"] = "9054bed5-a87b-4914-8afc-6804e2808c15"
@@ -65,9 +70,74 @@ class TestAdapters(TransactionCase):
             ("box_id", "=", route.box_id.id), ("key", "=", key),
         ]).channel_id.ensure_one()
 
+    def test_single_configuration_by_provider_and_company(self):
+        manager = new_test_user(self.env, login="manager_cc", groups="contact_center.group_manager")
+        system = new_test_user(self.env, login="system_cc", groups="base.group_system,contact_center.group_agent")
+        both = new_test_user(self.env, login="both_cc", groups="base.group_system,contact_center.group_manager")
+        Server, Route = self.env["cc.server"], self.env["cc.connection"]
+        other = self.env["res.company"].sudo().create({"name": "Outside"})
+        Server.sudo().create(dict(
+            name="Remote", company_id=other.id, provider="waha", url="https://other.invalid"
+        ))
+        for user, providers in (
+            (manager, {"waha"}), (system, {"wuzapi", "evolution"}), (both, set(self.servers)),
+        ):
+            menus = self.env["ir.ui.menu"].with_user(user).load_menus(False)
+            setup = menus[self.env.ref("contact_center.admin_root").id]["children"]
+            self.assertEqual(self.env.ref("contact_center.menu_boxes").id in setup, user != system)
+            for key, model in (("servers", Server), ("connections", Route)):
+                menu = self.env.ref("contact_center.menu_" + key)
+                self.assertIn(menu.id, setup)
+                self.assertEqual(menu.action.res_model, model._name)
+            servers = Server.with_user(user).search([])
+            self.assertEqual(set(servers.mapped("provider")), providers)
+            self.assertNotIn(other.id, servers.company_id.ids)
+            routes = Route.with_user(user).search([])
+            self.assertEqual(set(routes.mapped("provider")), providers)
+            for route in routes:
+                server = route.server_id
+                self.assertEqual(server.provider, route.provider)
+                create = server.action_new_connection()
+                self.assertEqual(create["context"]["default_server_id"], server.id)
+                action = route.action_configure()
+                self.assertEqual(action["res_model"], create["res_model"])
+                adapter = self.env[action["res_model"]].with_user(user).browse(action["res_id"])
+                self.assertEqual(adapter.connection_id.id, route.id)
+                self.assertEqual(adapter.session, route.session)
+                self.assertEqual(adapter._cc_provider_label, route.provider_name)
+                self.assertTrue(adapter._check_company_auto)
+                self.assertEqual(adapter.enabled, route.enabled)
+                self.assertIn('name="server_id"', adapter.get_view(view_type="form")["arch"])
+                with self.assertRaises(AccessError):
+                    route.write({"outbound": False})
+        with self.assertRaises(AccessError):
+            self.servers["wuzapi"].with_user(manager).action_new_connection()
+        with self.assertRaises(AccessError):
+            self.wa.connection_id.with_user(system).action_configure()
+        with self.assertRaises(AccessError):
+            Server.with_user(self.agent).search([])
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.wa.copy(dict(box_id=self._box("C").id, server_id=self.servers["wuzapi"].id,
+                              session="invalid", owner="990000000006@c.us"))
+
+    def test_create_from_shared_server_form(self):
+        user = new_test_user(self.env, login="form_cc", groups="base.group_system,contact_center.group_manager")
+        for provider, server in self.servers.items():
+            action = server.with_user(user).action_new_connection()
+            form = Form(self.env[action["res_model"]].with_user(user).with_context(**action["context"]))
+            self.assertEqual(form.server_id.id, server.id)
+            form.box_id = self._box("New " + provider).with_user(user)
+            form.session = "test" + provider
+            form.owner = "990000000083" + ("@c.us" if provider == "waha" else "")
+            if provider != "waha":
+                form.instance_id = "newinstance"
+            adapter = form.save()
+            self.assertFalse(adapter.enabled or adapter.connection_id.outbound)
+            self.assertEqual(adapter.connection_id.server_id.id, server.id)
+
     def _send(self, route, key="a", **changes):
         ch = self._channel(route)
-        value = dict(key=key * 32, provider=route.connection_id.provider,
+        value = dict(key=key * 32, provider=route.connection_id.provider, route_revision=route.generation,
                      text="First", destination=PEER, reply_to=False)
         with patch.object(type(route), "_schedule") as schedule:
             self.panel.perform(ch.id, "send", dict(value, **changes))
@@ -82,6 +152,7 @@ class TestAdapters(TransactionCase):
             self.assertEqual((box["provider"], box["mode"]), (route.connection_id.provider, "live"))
             self.assertEqual(rows[box["id"]]["destination"], PEER)
             self.assertIn("text", box["capabilities"])
+            self.assertEqual(box["route_revision"], route.generation)
         for route in (self.wuz, self.evo):
             with patch.object(type(route), "_client") as client, patch.object(type(route), "_verify") as verify, \
                     patch.object(route._protocol, "lookup", return_value=(PEER, None)) as lookup:
@@ -115,11 +186,32 @@ class TestAdapters(TransactionCase):
     def test_stale_browser_cannot_react_or_send_poll_through_replacement(self):
         ch = self._channel(self.evo)
         with self.assertRaises(AccessError):
-            self.panel.message_action(ch.id, ch.cc_latest_id.id, "react", "👍", "c" * 32, provider="wuzapi")
+            self.panel.message_action(ch.id, ch.cc_latest_id.id, "react", "👍", "c" * 32, provider="wuzapi", route_revision=self.evo.generation)
         with self.assertRaises(AccessError):
             self.panel.send_interactive(ch.id, PEER, "e" * 32,
-                                        dict(kind="poll", title="Time?", options=["AM", "PM"]), provider="wuzapi")
+                                        dict(kind="poll", title="Time?", options=["AM", "PM"]), provider="wuzapi", route_revision=self.evo.generation)
         self.assertEqual(len(self.panel.get_messages(ch.id)), 1)
+
+    def test_reconfigured_route_blocks_previous_tab(self):
+        for route in (self.wuz, self.evo):
+            ch = self._channel(route)
+            old = route.generation
+            route.allow_send = False
+            route.allow_send = True
+            self.assertNotEqual(route.generation, old)
+            for revision in (None, old):
+                with self.assertRaises(UserError):
+                    self._send(route, route_revision=revision)
+                with self.assertRaises(UserError):
+                    self._send(route, text="", upload=dict(name="sample.pdf", raw=PDF), route_revision=revision)
+                with self.assertRaises(UserError):
+                    self.panel.message_action(ch.id, ch.cc_latest_id.id, "react", "👍", "e" * 32,
+                                              route_revision=revision)
+                with self.assertRaises(UserError):
+                    self.panel.send_interactive(ch.id, PEER, "d" * 32, dict(kind="poll"), route_revision=revision)
+            with self.assertRaises(AccessError):
+                self.panel.communication(ch.id, PEER, old, "typing")
+            self.assertEqual(len(self.panel.get_messages(ch.id)), 1)
 
     def test_quote_double_click_receipt_and_replay(self):
         for route, key in ((self.wuz, "a"), (self.evo, "b")):
@@ -184,6 +276,104 @@ class TestAdapters(TransactionCase):
         expected = self.wuz._event(dict(event))
         self.assertEqual([other.cc_state, foreign_peer.cc_state, expected.cc_state],
                          ["accepted", "accepted", "read"])
+
+    def test_early_events_follow_verified_aliases_only(self):
+        lid = "lid:990000000088"
+        media = dict(kind="pdf", name="sample.pdf", mime="application/pdf", base64=b64encode(PDF).decode())
+        for route in (self.wuz, self.evo):
+            route._event(self._incoming("PAIR", aliases=[lid]))
+            for peer, original in ((PEER, lid), (lid, PEER)):
+                ref = "EARLY_" + peer.split(":")[0]
+                route._event(dict(action="revoke", direction="in", peer=peer, ref=ref))
+                route._event(dict(action="ack", direction="out", peer=peer, ref=ref, state="read"))
+                document = self._incoming(ref, media=media)
+                other = route._event(dict(document, peer="pn:990000000077"))
+                msg = route._event(dict(document, peer=original))
+                echo = route._event(dict(action="message", direction="out", peer=original, ref=ref, text="Echo"))
+                self.assertTrue(msg.cc_revoked)
+                self.assertFalse(msg.attachment_ids)
+                self.assertEqual(echo.cc_state, "read")
+                self.assertFalse(other.cc_revoked)
+                self.assertEqual(other._cc_file().raw, PDF)
+                row = next(r for r in self.panel.get_messages(msg.cc_channel_id.id) if r["id"] == msg.id)
+                self.assertTrue(row["revoked"])
+                self.assertFalse(row["media"])
+                self.assertFalse(self.env["cc.whatsapp.receipt"].sudo().search_count([
+                    ("connection_id", "=", route.connection_id.id), ("ref", "=", ref),
+                ]))
+
+    def test_late_verified_link_reconciles_only_matching_pending_events(self):
+        lid, phone = "lid:990000000088", "pn:990000000077"
+        media = dict(kind="pdf", name="sample.pdf", mime="application/pdf", base64=b64encode(PDF).decode())
+        for route in (self.wuz, self.evo):
+            route._event(dict(action="revoke", direction="in", peer=phone, ref="DOC"))
+            route._event(dict(action="ack", direction="out", peer=phone, ref="ACK", state="read"))
+            route._event(dict(action="revoke", direction="in", peer=phone, ref="NEXT"))
+            doc = route._event(dict(self._incoming("DOC", media=media), peer=lid))
+            other = route._event(self._incoming("DOC"))
+            echo = route._event(dict(action="message", direction="out", peer=lid, ref="ACK", text="Echo"))
+            self.assertEqual(doc._cc_file().raw, PDF)
+            self.assertEqual(echo.cc_state, "accepted")
+            if route == self.wuz:
+                route._event(dict(self._incoming("PROOF", aliases=[phone]), peer=lid))
+            else:
+                with patch.object(type(route), "_client"), patch.object(type(route), "_verify"), patch.object(
+                        route._protocol, "lookup", return_value=(phone, lid)):
+                    self.panel.start_conversation(route.box_id.id, phone[3:])
+            self.assertTrue(doc.cc_revoked)
+            self.assertFalse(doc._cc_file())
+            self.assertEqual(echo.cc_state, "read")
+            self.assertFalse(other.cc_revoked)
+            self.assertTrue(route._event(dict(self._incoming("NEXT"), peer=lid)).cc_revoked)
+
+    def test_reconcile_committed_race_without_republishing(self):
+        receipts = self.env["cc.whatsapp.receipt"].sudo()
+        for route in (self.wuz, self.evo):
+            media = dict(kind="pdf", name="sample.pdf", mime="application/pdf", base64=b64encode(PDF).decode())
+            doc = route._event(self._incoming("RACE", media=media))
+            route._remember(route._prefix() + PEER, "in", {"RACE": "revoked", "OTHER": "revoked"})
+            route._remember(route._prefix() + PEER, "out", {"RACE": "read"})
+            self.env.flush_all()
+            receipts._cron_reconcile()
+            self.assertTrue(doc.cc_revoked)
+            self.assertFalse(doc._cc_file())
+            self.assertFalse(route._event(self._incoming("RACE", media=media)))
+            self.assertFalse(doc._cc_file())
+            self.assertEqual(receipts.search_count([("connection_id", "=", route.connection_id.id)]), 2)
+            self.assertTrue(route._event(self._incoming("OTHER")).cc_revoked)
+
+    def test_conflicting_update_cannot_delete_or_acknowledge(self):
+        lid, unknown = "lid:990000000088", "lid:990000000077"
+        for route in (self.wuz, self.evo):
+            route._event(self._incoming("PAIR", aliases=[lid]))
+            for peer, alternate in ((PEER, unknown), (unknown, PEER)):
+                ref = "BAD_" + peer.split(":")[0]
+                delete = dict(action="revoke", direction="in", peer=peer, aliases=[alternate], ref=ref)
+                ack = dict(delete, action="ack", direction="out", state="read")
+                route._event(delete)
+                route._event(ack)
+                self.assertFalse(self.env["cc.whatsapp.receipt"].sudo().search_count([
+                    ("connection_id", "=", route.connection_id.id), ("ref", "=", ref),
+                ]))
+                msg = route._event(dict(self._incoming(ref), peer=lid))
+                echo = route._event(dict(action="message", direction="out", peer=lid, ref=ref, text="Echo"))
+                route._event(delete)
+                route._event(ack)
+                self.assertFalse(msg.cc_revoked)
+                self.assertEqual(echo.cc_state, "accepted")
+                route._event(dict(ack, peer=PEER, aliases=[lid]))
+                self.assertEqual(echo.cc_state, "read")
+                self.assertEqual(set(route._addresses(msg.cc_channel_id)), {route._prefix() + k for k in (PEER, lid)})
+
+    def test_conflicting_alias_cannot_consume_early_deletion(self):
+        lid = "lid:990000000088"
+        for route in (self.wuz, self.evo):
+            route._event(dict(self._incoming("OTHER"), peer=lid))
+            route._event(dict(action="revoke", direction="in", peer=PEER, ref="CONFLICT"))
+            with self.assertRaises(AddressConflict):
+                route._event(self._incoming("CONFLICT", aliases=[lid]))
+            self.assertFalse(route._event(dict(self._incoming("CONFLICT"), peer=lid)).cc_revoked)
+            self.assertTrue(route._event(self._incoming("CONFLICT")).cc_revoked)
 
     def test_stale_route_wrong_peer_and_cross_box_requests(self):
         other = self._channel(self.evo).cc_latest_id

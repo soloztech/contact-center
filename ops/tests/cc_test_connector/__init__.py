@@ -1,5 +1,7 @@
 # License AGPL-3.0-or-later
 """Test-only text adapter. No telephone, credentials or external transport."""
+from uuid import uuid4
+
 from odoo import api, fields, models
 from odoo.exceptions import UserError
 
@@ -33,6 +35,7 @@ class Fixture(models.Model):
     _description = "In-process text fixture"
     _rec_name = "connection_id"
 
+    generation = fields.Char(required=True, default=lambda self: uuid4().hex, copy=False)
     connection_id = fields.Many2one("cc.connection", required=True, ondelete="cascade")
     _sql_constraints = [("one", "unique(connection_id)", "Duplicate fixture.")]
 

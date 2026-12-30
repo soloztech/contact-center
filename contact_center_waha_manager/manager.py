@@ -7,8 +7,8 @@ import os
 from urllib.parse import urlsplit
 
 from odoo import _, api, fields, models
-from odoo.addons.contact_center_whatsapp_waha.gows import EVENTS, jid
-from odoo.addons.contact_center_whatsapp_waha.transport import Client, Missing, Unconfirmed
+from odoo.addons.contact_center_whatsapp.waha.gows import EVENTS, jid
+from odoo.addons.contact_center_whatsapp.waha.transport import Client, Missing, Unconfirmed
 from odoo.exceptions import AccessError, UserError
 
 INTERACTIVE_EVENTS = EVENTS + ("poll.vote", "poll.vote.failed", "event.response", "event.response.failed")

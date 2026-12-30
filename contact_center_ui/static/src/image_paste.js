@@ -46,6 +46,7 @@ export function useImagePaste(inbox) {
         const { current, drafts, screen } = inbox.state;
         const draft = drafts[current?.id];
         if (current?.id !== request.id || current.box.provider !== request.provider || current.destination !== request.destination
+            || current.box.route_revision !== request.revision
             || screen !== request.screen || !eligible(current, draft)
             || draft !== request.draft || draft.file !== request.previous) {
             cancel();
@@ -92,7 +93,8 @@ export function useImagePaste(inbox) {
         if (error) return warn(error);
 
         const request = job = {
-            draft, previous: draft.file, id: current.id, provider: current.box.provider, destination: current.destination, screen,
+            draft, previous: draft.file, id: current.id, provider: current.box.provider, revision: current.box.route_revision,
+            destination: current.destination, screen,
         };
         state.pending = true;
         try {

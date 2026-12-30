@@ -62,6 +62,10 @@ class Adapter(models.AbstractModel):
                     context={"default_connection_id": self.connection_id.id})
 
 
+def default_start(record):
+    return fields.Datetime.now() - timedelta(minutes=30)
+
+
 class Recovery(models.TransientModel):
     _name = "cc.whatsapp.recovery"
     _description = "WhatsApp direct recovery"
@@ -69,7 +73,7 @@ class Recovery(models.TransientModel):
     connection_id = fields.Many2one("cc.connection", readonly=True, required=True)
     box_id = fields.Many2one(related="connection_id.box_id")
     channel_id = fields.Many2one(CHANNEL, required=True)
-    start = fields.Datetime(required=True, default=lambda self: fields.Datetime.now() - timedelta(minutes=30))
+    start = fields.Datetime(required=True, default=default_start)
     stop = fields.Datetime(required=True, default=fields.Datetime.now)
     fingerprint = fields.Char(readonly=True)
     summary = fields.Text(readonly=True)
@@ -77,7 +81,7 @@ class Recovery(models.TransientModel):
     def _scope(self):
         self.ensure_one()
         conn = self.connection_id._adapters().get(self.connection_id.id)
-        if not getattr(conn, "_cc_whatsapp", False):
+        if not getattr(conn, "_cc_direct", False):
             raise AccessError(_("Conexão indisponível."))
         conn = conn.with_user(self.env.uid)
         conn._check_recovery()

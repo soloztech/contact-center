@@ -15,8 +15,11 @@ _logger = logging.getLogger(__name__)
 @contextmanager
 def _optional_crm(channel, operation):
     """A failed CRM rule must not reject a message or prevent joining."""
+    # Odoo flushes earlier work when opening the savepoint. Errors from that
+    # flush belong to the caller, before the optional CRM operation starts.
+    savepoint = channel.env.cr.savepoint()
     try:
-        with channel.env.cr.savepoint():
+        with savepoint:
             yield
     except (InterfaceError, OperationalError, MemoryError):
         # Keep connection failures and PostgreSQL retries in Odoo's hands.

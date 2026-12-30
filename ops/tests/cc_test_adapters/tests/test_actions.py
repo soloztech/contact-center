@@ -26,9 +26,11 @@ class TestAdapterActions(TransactionCase):
         cls.addClassCleanup(network.assert_not_called)
         user = new_test_user(cls.env, login="cc_action_test", groups="contact_center.group_agent")
         cls.panel = cls.env["cc.inbox"].with_user(user)
-        server = cls.env["cc.whatsapp.server"].sudo().create(dict(name="Test", url="https://example.invalid"))
         cls.routes = []
         for provider, owner in (("wuzapi", "990000000008"), ("evolution", "990000000009")):
+            server = cls.env["cc.server"].sudo().create(
+                dict(provider=provider, name="Test", url="https://example.invalid")
+            )
             box = cls.env["cc.inbox"].sudo().create(dict(name=provider, user_ids=[(4, user.id)]))
             route = cls.env["cc.%s.connection" % provider].sudo().create(dict(
                 box_id=box.id, server_id=server.id, owner=owner, session=provider, instance_id=owner,
@@ -45,10 +47,10 @@ class TestAdapterActions(TransactionCase):
             ch = msg.cc_channel_id
             args = ch.id, msg.id, "react", "👍", key
             with self.assertRaises(AccessError):
-                self.panel.message_action(*args, provider="waha")
+                self.panel.message_action(*args, provider="waha", route_revision=route.generation)
             with patch.object(type(Intent), "_schedule") as schedule:
                 for _ in range(2):
-                    self.assertEqual(self.panel.message_action(*args), "pending")
+                    self.assertEqual(self.panel.message_action(*args, route_revision=route.generation), "pending")
                 schedule.assert_called_once()
             item = Intent.search([("message_id", "=", msg.id)]).ensure_one()
             if index:
@@ -59,7 +61,7 @@ class TestAdapterActions(TransactionCase):
                 self.assertEqual(item._reserve(), (PEER, "FIRST", False, "👍"))
                 self.assertEqual(item.state, "unknown")
                 self.assertFalse(item._reserve())
-                self.assertEqual(self.panel.message_action(*args), "unknown")
+                self.assertEqual(self.panel.message_action(*args, route_revision=route.generation), "unknown")
             msg._cc_expire_content()
             self.assertFalse(item.exists())
 
@@ -106,11 +108,17 @@ class TestAdapterActions(TransactionCase):
             other = second.cc_channel_id
             self.panel.perform(other.id, "join")
             target = dict(id=other.id, destination=peer, box_id=other.cc_box_id.id,
-                          box=other.cc_box_id.name, group=False, name=other.name)
+                          box=other.cc_box_id.name, group=False, name=other.name,
+                          source_revision=route.generation, route_revision=route.generation)
             args = "Hi", False, target, str(index) * 32
-            wrong = self.routes[1-index][1]
+            for field in ("source_revision", "route_revision"):
+                with self.assertRaises(UserError):
+                    self.panel.forward_message(msg.cc_channel_id.id, msg.id, "Hi", False,
+                                               dict(target, **{field: "stale"}), args[-1])
+            wrong_route, wrong = self.routes[1-index]
             with self.assertRaises(AccessError):
-                self.panel.forward_message(wrong.cc_channel_id.id, wrong.id, *args)
+                self.panel.forward_message(wrong.cc_channel_id.id, wrong.id, "Hi", False,
+                                           dict(target, source_revision=wrong_route.generation), args[-1])
             with patch.object(type(route), "_schedule") as schedule:
                 for _ in range(2):
                     self.panel.forward_message(msg.cc_channel_id.id, msg.id, *args)
@@ -123,15 +131,15 @@ class TestAdapterActions(TransactionCase):
         ch = second.cc_channel_id
         key = "a" * 32
         with self.assertRaises(UserError):
-            panel.send_interactive(first.cc_channel_id.id, PEER, key, dict(POLL, multiple=False))
+            panel.send_interactive(first.cc_channel_id.id, PEER, key, dict(POLL, multiple=False), route_revision=wuz.generation)
         with self.assertRaises(UserError):
-            panel.send_interactive(ch.id, PEER, key, dict(POLL, options=["A", "a"]))
+            panel.send_interactive(ch.id, PEER, key, dict(POLL, options=["A", "a"]), route_revision=evo.generation)
         with patch.object(type(evo), "_schedule") as schedule:
             for _ in range(2):
-                self.assertEqual(panel.send_interactive(ch.id, PEER, key, POLL), "pending")
+                self.assertEqual(panel.send_interactive(ch.id, PEER, key, POLL, route_revision=evo.generation), "pending")
             schedule.assert_called_once()
             with self.assertRaises(UserError):
-                panel.send_interactive(ch.id, PEER, key, dict(POLL, multiple=False))
+                panel.send_interactive(ch.id, PEER, key, dict(POLL, multiple=False), route_revision=evo.generation)
         msg = ch.cc_latest_id
         self.assertEqual(evo._reserve(msg)[3], POLL)
         self.assertFalse(evo._reserve(msg))
@@ -160,7 +168,7 @@ class TestAdapterActions(TransactionCase):
                           target="in", stamp=STAMP, emoji="👍"))
         Intent = self.env["cc.whatsapp.reaction"].sudo()
         with patch.object(type(Intent), "_schedule"):
-            self.panel.message_action(ch.id, first.id, "react", "👍", "e" * 32)
+            self.panel.message_action(ch.id, first.id, "react", "👍", "e" * 32, route_revision=route.generation)
         item = Intent.search([("message_id", "=", first.id)]).ensure_one()
         route.allow_send = False
         row = self.panel.get_messages(ch.id)[-1]

@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from odoo import api, release
 from odoo.addons.contact_center.inbox import CHANNEL
-from odoo.addons.contact_center_whatsapp_waha.transport import Client
+from odoo.addons.contact_center_whatsapp.waha.transport import Client
 
 SIZE = 2000
 ROUNDS = 5
@@ -33,7 +33,7 @@ def check(ok, reason):
 
 def recovery(db, uid):
     box = db["cc.inbox"].create(dict(name="Gap", user_ids=[(6, 0, [uid])]))
-    server = db["cc.waha.server"].create(dict(name="Mock", url="https://example.invalid"))
+    server = db["cc.server"].create(dict(provider="waha", name="Mock", url="https://example.invalid"))
     conn = db["cc.waha.connection"].create(dict(
         owner="901@c.us", session="support", server_id=server.id, box_id=box.id, enabled=True,
     ))

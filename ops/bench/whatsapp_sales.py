@@ -40,11 +40,13 @@ def run(db):
     partner = db["res.partner"].create(dict(name="Synthetic buyer", user_id=uid)).id
     product = db["product.product"].create(dict(name="Bench service", type="service"))
     pid, unit = product.id, product.uom_id.id
-    server = db["cc.whatsapp.server"].create(dict(name="Synthetic", url="https://example.invalid"))
     routes = {}
     secret = uuid4().hex
     jid = "990000000088@s.whatsapp.net"
     for kind in ("wuzapi", "evolution"):
+        server = db["cc.server"].create(
+            dict(provider=kind, name="Synthetic", url="https://example.invalid")
+        )
         model = "cc.%s.connection" % kind
         box = db["cc.inbox"].create(dict(name=kind, user_ids=[(4, uid)]))
         owner = "99" + str(uuid4().int)[:11]

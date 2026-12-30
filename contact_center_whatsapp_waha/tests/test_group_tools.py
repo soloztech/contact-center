@@ -15,9 +15,9 @@ from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.sql_db import db_connect
 from odoo.tests.common import new_test_user
 
-from ..gows import group_key, peer_prefix
-from ..group_tools import _dispatch_group, _picture
-from ..transport import Client, Unconfirmed
+from odoo.addons.contact_center_whatsapp.waha.gows import group_key, peer_prefix
+from odoo.addons.contact_center_whatsapp.waha.group_tools import _dispatch_group, _picture
+from odoo.addons.contact_center_whatsapp.waha.transport import Client, Unconfirmed
 from .test_waha import WahaCase
 
 
@@ -44,7 +44,7 @@ class TestGroupTools(WahaCase):
         ).cc_channel_id
         cls.panel = cls.box.with_user(cls.agent)
         cls.panel.perform(cls.channel.id, "join")
-        cls.admin = cls.route.with_user(cls.manager)
+        cls.admin = cls.route.connection_id.with_user(cls.manager)
 
     def setUp(self):
         super().setUp()
@@ -82,7 +82,8 @@ class TestGroupTools(WahaCase):
         self.assertEqual([r["tag"] for r in choices], ["@Maria_Silva"])
         self.assertNotIn("990000000002", str(choices))
         self.assertNotIn("123456@", str(choices))
-        data = dict(key="a" * 32, text="Olá @Maria_Silva! @Maria_Silva_2", mentions=[choices[0]["key"]])
+        data = dict(key="a" * 32, text="Olá @Maria_Silva! @Maria_Silva_2", mentions=[choices[0]["key"]],
+                    route_revision=self.route.generation)
         self.panel.perform(self.channel.id, "send", data)
         msg = self.channel.cc_latest_id
         self.panel.perform(self.channel.id, "send", data)
@@ -97,7 +98,8 @@ class TestGroupTools(WahaCase):
 
     def test_reject_recipient_change_before_reservation(self):
         key = self.panel.group_people(self.channel.id)[0]["key"]
-        data = dict(key="b" * 32, text="@Maria_Silva", mentions=[key])
+        data = dict(key="b" * 32, text="@Maria_Silva", mentions=[key],
+                    route_revision=self.route.generation)
         for choices in (["990000000002@c.us"], [key, key]):
             with self.assertRaises(ValidationError):
                 self.panel.perform(self.channel.id, "send", dict(data, mentions=choices))
@@ -250,7 +252,7 @@ class TestGroupTools(WahaCase):
         with self.assertRaises(ValidationError):
             self.admin.change_group(*params, False)
         with self.assertRaises(AccessError):
-            self.route.with_user(self.agent).change_group(*params, True)
+            self.route.connection_id.with_user(self.agent).change_group(*params, True)
         for _ in range(2):
             self.assertEqual(self.admin.change_group(*params, True), "pending")
         self.http.assert_not_called()

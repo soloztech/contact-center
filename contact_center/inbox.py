@@ -413,6 +413,10 @@ class Inbox(models.Model):
         return {cid: (bool(pin), until, draft, reminder)
                 for cid, pin, until, draft, reminder in self.env.cr.fetchall()}
 
+    def _panel_routes(self, rows, routes):
+        """Enrich visible rows and inboxes using the same authorized route selection."""
+        return {box.id: box._delivery_options(routes) for box in self}
+
     @api.model
     def get_panel(self, focus_id=False, filters=None, offset=0, draft_ids=None):
         self = self.with_context(active_test=True)
@@ -498,6 +502,7 @@ class Inbox(models.Model):
             )
         boxes._group_panel(rows, modes)
         boxes._contact_avatars(rows, contacts)
+        options = boxes._panel_routes(rows, routes)
         group_boxes = {
             bid for bid, source in boxes._group_sources(routes).items()
             if boxes._can_manage_group_source(source)
@@ -509,7 +514,7 @@ class Inbox(models.Model):
             boxes=[
                 dict(id=b.id, name=b.name, mode=modes[b.id], user_ids=pool[b.id].ids,
                      can_manage_groups=b.id in group_boxes and self.env.user in pool[b.id],
-                     **b._delivery_options(routes))
+                     **options[b.id])
                 for b in boxes
             ],
             agents=[dict(id=u.id, name=u.name) for u in users],

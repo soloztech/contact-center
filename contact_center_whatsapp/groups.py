@@ -41,6 +41,15 @@ def member(primary, alternate=None):
     return key
 
 
+class Group(models.Model):
+    _inherit = "cc.group"
+
+    def _participant_guests(self, keys):
+        return super()._participant_guests(keys) | self.env["mail.guest"].search([
+            ("cc_box_id", "=", self.box_id.id), ("cc_wa_person", "in", keys),
+        ])
+
+
 class Guest(models.Model):
     _inherit = "mail.guest"
 
@@ -56,9 +65,33 @@ class Message(models.Model):
     cc_wa_mention_keys = fields.Json(copy=False, prefetch=False, groups="base.group_system")
 
 
+class WhatsApp(models.AbstractModel):
+    _inherit = "cc.whatsapp.base"
+
+    def _cc_cancel_groups(self, group=None, channel=None):
+        if group and not channel:
+            return
+        domain = ("cc_channel_id", "=", channel.id) if channel else ("cc_channel_id.cc_is_group", "=", True)
+        self.env["mail.message"]._cancel_whatsapp_pending([
+            ("cc_connection_id", "=", self.connection_id.id), domain,
+        ])
+
+    def _mention_selection(self, ch, value):
+        keys = value.get("mentions", [])
+        if keys == []:
+            return False
+        if (not ch.cc_is_group or value.get("upload") is not None or not isinstance(keys, list)
+                or not 1 <= len(keys) <= 32 or not isinstance(value.get("text"), str) or not TAG.search(value["text"])
+                or any(not isinstance(k, str) or not re.fullmatch("[a-f0-9]{64}", k) for k in keys)
+                or len(set(keys)) != len(keys)):
+            raise ValidationError(_("Selecione participantes de uma mensagem de grupo."))
+        if "mentions" not in self._cc_capabilities():
+            raise AccessError(_("Menções indisponíveis nesta conexão."))
+        return keys
+
+
 class Adapter(models.AbstractModel):
     _inherit = "cc.whatsapp.adapter"
-    _cc_group_source = True
 
     def _cc_capabilities(self):
         caps = super()._cc_capabilities()
@@ -72,11 +105,17 @@ class Adapter(models.AbstractModel):
     def _speaker(self, policy, author, name):
         if jid(author).endswith("@g.us") or author == "pn:" + self.owner:
             raise Invalid()
-        guests = self.env["mail.guest"]
+        if policy.box_id != self.box_id or not policy.key.startswith(self._prefix() + "group:"):
+            raise Invalid()
         key = policy.key + "/" + author
-        guest = guests.search([("cc_box_id", "=", self.box_id.id), ("cc_wa_person", "=", key)], limit=1)
-        return guest or guests.create(dict(name=name or _("Participante ••••%s") % author[-4:],
-                                           cc_box_id=self.box_id.id, cc_wa_person=key))
+        guest = policy._participant_guest([key])
+        if guest:
+            if not guest.cc_wa_person:
+                guest.cc_wa_person = key
+            return guest
+        return self.env["mail.guest"].create(dict(
+            name=name or _("Participante ••••%s") % author[-4:], cc_box_id=self.box_id.id, cc_wa_person=key,
+        ))
 
     def _group_policy(self, keys, reply=False, lock=False):
         if len(keys) != 1 or not keys[0].startswith(self._prefix() + "group:"):
@@ -91,15 +130,6 @@ class Adapter(models.AbstractModel):
             if not self.env.cr.fetchone():
                 return False
         return policy
-
-    def _cc_cancel_groups(self, group=None, channel=None):
-        if group and not channel:
-            return
-        domain = ("cc_channel_id", "=", channel.id) if channel else ("cc_channel_id.cc_is_group", "=", True)
-        self.env["mail.message"].sudo().search([
-            ("cc_connection_id", "=", self.connection_id.id), ("cc_state", "=", "pending"),
-            ("cc_sender_id", "!=", False), ("cc_external_id", "=", False), domain,
-        ]).write({"cc_state": "failed"})
 
     def _cc_bind_group(self, policy):
         # This adapter uses the existing cc.group row directly.
@@ -241,14 +271,3 @@ class Adapter(models.AbstractModel):
         if len(body) > 8000:
             raise Invalid()
         return body, [jid(people[k]["address"]) for k in choices]
-
-    def _mention_selection(self, ch, value):
-        keys = value.get("mentions", [])
-        if keys == []:
-            return False
-        if (not ch.cc_is_group or value.get("upload") is not None or not isinstance(keys, list)
-                or not 1 <= len(keys) <= 32 or not TAG.search(value.get("text") or "")
-                or any(not isinstance(k, str) or not re.fullmatch("[a-f0-9]{64}", k) for k in keys)
-                or len(set(keys)) != len(keys)):
-            raise ValidationError(_("Selecione participantes de uma mensagem de grupo."))
-        return keys

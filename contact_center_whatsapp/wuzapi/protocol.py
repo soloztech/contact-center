@@ -10,7 +10,7 @@ from odoo.addons.contact_center_whatsapp.wire import Invalid, content, peer, pho
 from . import actions, groups
 
 CAPS = ("participants", "mentions", "forward", "react", "poll", "poll_group",
-        "start", "text", "reply", "receipts", "image", "audio", "video", "file")
+        "start", "text", "reply", "receipts", "image", "audio", "audio_no_caption", "video", "file")
 _MEDIA = {"pdf": "document", "file": "document", "image": "image", "audio": "audio", "video": "video"}
 
 

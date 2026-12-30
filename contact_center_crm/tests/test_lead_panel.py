@@ -6,6 +6,7 @@ from psycopg2.errors import SerializationFailure
 
 from odoo import fields
 from odoo.addons.contact_center.inbox import BATCH_REFRESH
+from odoo.addons.contact_center_crm.intake import _optional_crm
 from odoo.exceptions import AccessError, ValidationError
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase, new_test_user
@@ -196,8 +197,16 @@ class TestLeadPanel(TransactionCase):
         lead = self.box._crm_links(ch).lead_id
         owner = new_test_user(self.env, login="crm_owner", groups="sales_team.group_sale_salesman")
         lead.with_context(tracking_disable=True).user_id = owner
+        # Finish the owner's changes before simulating the other agent's request.
+        self.env.flush_all()
         self.panel.perform(ch.id, "join")
         self.assertEqual(lead.user_id, owner)
+
+    def test_prior_flush_error_is_not_an_optional_assignment(self):
+        with patch.object(type(self.env.cr), "savepoint", side_effect=AccessError("Prior operation")):
+            with self.assertRaisesRegex(AccessError, "Prior operation"):
+                with _optional_crm(self.channel, "assign"):
+                    self.fail("The assignment must not run")
 
     def test_intake_ignores_history_and_simulation(self):
         route = self._intake()

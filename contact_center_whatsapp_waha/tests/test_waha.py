@@ -14,9 +14,9 @@ from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase, new_test_user
 
-from .. import delivery
-from ..gows import history_text
-from ..transport import Client
+from odoo.addons.contact_center_whatsapp.waha import delivery
+from odoo.addons.contact_center_whatsapp.waha.gows import history_text
+from odoo.addons.contact_center_whatsapp.waha.transport import Client
 
 
 @tagged("post_install", "-at_install")
@@ -30,9 +30,9 @@ class WahaCase(TransactionCase):
             cls.env["cc.inbox"].sudo().create({"name": "Inbox", "user_ids": [(4, cls.agent.id)]})
         )
         cls.server = (
-            cls.env["cc.waha.server"]
+            cls.env["cc.server"]
             .with_user(cls.tech)
-            .create({"name": "Host", "url": "https://example.invalid"})
+            .create({"provider": "waha", "name": "Host", "url": "https://example.invalid"})
         )
         cls.owner = "990000000001@c.us"
         cls.route = (
@@ -104,7 +104,10 @@ class WahaCase(TransactionCase):
         agent = self.box.with_user(self.agent)
         ch = msg.cc_channel_id
         agent.perform(ch.id, "join")
-        return agent, ch, {"key": "a" * 32, "text": "Teste & 1 < 2\nlinha 2", "reply_to": msg.id}
+        return agent, ch, {
+            "key": "a" * 32, "text": "Teste & 1 < 2\nlinha 2", "reply_to": msg.id,
+            "route_revision": self.route.generation,
+        }
 
     def review_admin(self):
         admin = new_test_user(
@@ -137,7 +140,7 @@ class TestWaha(WahaCase):
         admin = self.env.ref("contact_center.group_manager")
         delegate = self.env.ref("contact_center.group_manage_groups")
         menus = {
-            self.env.ref("contact_center_whatsapp_waha.menu_" + name).id
+            self.env.ref("contact_center.menu_" + name).id
             for name in ("servers", "connections")
         }
         self.assertFalse(self.env.ref("contact_center_whatsapp_waha.group_waha",
@@ -256,8 +259,8 @@ class TestWaha(WahaCase):
         with self.assertRaises(ValidationError):
             self.server.write({"provider": "other"})
         for menu, title in (("servers", "Servidores"), ("connections", "Conexões")):
-            self.assertEqual(self.env.ref("contact_center_whatsapp_waha.menu_" + menu).name, title)
-            self.assertEqual(self.env.ref("contact_center_whatsapp_waha." + menu).name, title)
+            self.assertEqual(self.env.ref("contact_center.menu_" + menu).name, title)
+            self.assertEqual(self.env.ref("contact_center." + menu).name, title)
 
     def test_alias_replay_and_own_echo(self):
         msg = self.process(self.event())
@@ -342,9 +345,9 @@ class TestWaha(WahaCase):
 
     def test_two_servers_and_rotation(self):
         second = (
-            self.env["cc.waha.server"]
+            self.env["cc.server"]
             .with_user(self.tech)
-            .create({"name": "Other", "url": "https://other.invalid"})
+            .create({"provider": "waha", "name": "Other", "url": "https://other.invalid"})
         )
         self.assertFalse(self.env["cc.waha.connection"].with_user(self.tech)._default_server())
         other = self.env["cc.inbox"].sudo().create({"name": "Other inbox"})
@@ -380,7 +383,7 @@ class TestWaha(WahaCase):
             user.sudo().write({"company_ids": [(4, other.id)]})
         tech = self.env["cc.waha.connection"].with_user(self.tech)
         ctx = tech.with_context(allowed_company_ids=[other.id])
-        server = ctx.env["cc.waha.server"].create({"name": "Other", "url": "https://b.invalid"})
+        server = ctx.env["cc.server"].create({"provider": "waha", "name": "Other", "url": "https://b.invalid"})
         box = ctx.env["cc.inbox"].sudo().create({"name": "Other", "user_ids": [(4, self.agent.id)]})
         self.assertEqual(ctx._default_server(), server.id)
         self.assertEqual(tech.with_company(self.box.company_id)._default_server(), self.server.id)
@@ -541,7 +544,10 @@ class TestWaha(WahaCase):
         agent = self.box.with_user(self.agent)
         agent.perform(ch.id, "join")
         for key in ("a", "b"):
-            agent.perform(ch.id, "send", {"text": "Reply", "key": key * 32, "reply_to": quote.id})
+            agent.perform(ch.id, "send", {
+                "text": "Reply", "key": key * 32, "reply_to": quote.id,
+                "route_revision": self.route.generation,
+            })
             if key == "a":
                 reserved = ch.cc_latest_id
                 self._reserve(reserved, "reserved")
@@ -635,6 +641,8 @@ class TestWaha(WahaCase):
         self.route.allow_send = True
         with self.assertRaises(UserError):
             agent.perform(ch.id, "send", "stale simulation")
+        payload["route_revision"] = agent.get_panel()["boxes"][0]["route_revision"]
+        self.assertEqual(payload["route_revision"], self.route.generation)
         agent.perform(ch.id, "send", payload)
         msg = ch.cc_latest_id
         self.assertEqual(msg.cc_state, "pending")
@@ -652,9 +660,34 @@ class TestWaha(WahaCase):
         self.assertFalse(msg._allowed(False))
         self.assertEqual(msg.cc_state, "failed")
 
-    def test_pending_author_after_transfer(self):
-        agent, ch, payload = self.prepare_send()
+    def test_send_requires_current_route_revision(self):
         self.route.allow_send = True
+        agent, ch, payload = self.prepare_send()
+        incoming = ch.cc_latest_id
+        self.route.enabled = False
+        self.route.write({"enabled": True, "allow_send": True})
+        self.assertNotEqual(payload["route_revision"], self.route.generation)
+        with patch.object(type(incoming), "_after_commit") as schedule:
+            with self.assertRaises(UserError):
+                agent.perform(ch.id, "send", payload)
+            payload.pop("route_revision")
+            with self.assertRaises(UserError):
+                agent.perform(ch.id, "send", payload)
+            schedule.assert_not_called()
+            self.assertEqual(ch.cc_latest_id, incoming)
+            payload["route_revision"] = self.route.generation
+            agent.perform(ch.id, "send", payload)
+            schedule.assert_called_once()
+            self.assertEqual(ch.cc_latest_id.cc_state, "pending")
+            self.route.allow_send = False
+            self.route.allow_send = True
+            with self.assertRaises(ValidationError):
+                agent.perform(ch.id, "send", dict(payload, route_revision=self.route.generation))
+            schedule.assert_called_once()
+
+    def test_pending_author_after_transfer(self):
+        self.route.allow_send = True
+        agent, ch, payload = self.prepare_send()
         user = new_test_user(self.env, login="cc_second", groups="contact_center.group_agent")
         self.box.write({"user_ids": [(4, user.id)]})
         agent.perform(ch.id, "send", payload)
@@ -667,8 +700,8 @@ class TestWaha(WahaCase):
             self.box.with_user(user).perform(ch.id, "resume", msg.id)
 
     def test_foreign_quote(self):
-        agent, ch, payload = self.prepare_send()
         self.route.allow_send = True
+        agent, ch, payload = self.prepare_send()
         other = self.process(self.event("other", "990000000003@c.us", "000124@lid"))
         with self.assertRaises(AccessError):
             agent.perform(ch.id, "send", dict(payload, reply_to=other.id))
@@ -677,8 +710,8 @@ class TestWaha(WahaCase):
             agent.perform(ch.id, "send", payload)
 
     def test_native_id_reservation_and_early_echo(self):
-        agent, ch, payload = self.prepare_send()
         self.route.allow_send = True
+        agent, ch, payload = self.prepare_send()
         agent.perform(ch.id, "send", payload)
         msg = ch.cc_latest_id
         with patch.dict(
@@ -700,7 +733,7 @@ class TestWaha(WahaCase):
             self.assertEqual(ch.cc_episode_id.last_agent_id, self.agent)
 
     def test_pinned_origin(self):
-        from ..transport import Unconfirmed
+        from odoo.addons.contact_center_whatsapp.waha.transport import Unconfirmed
 
         with patch.dict(
             os.environ,
@@ -718,8 +751,8 @@ class TestWaha(WahaCase):
         self.assertFalse(self.box.with_user(self.agent).get_panel()["conversations"])
 
     def test_late_ack_preserves_due(self):
-        agent, ch, payload = self.prepare_send()
         self.route.allow_send = True
+        agent, ch, payload = self.prepare_send()
         agent.perform(ch.id, "send", payload)
         msg = ch.cc_latest_id
         msg.write({"cc_external_id": "X_1", "cc_state": "uncertain"})
@@ -742,7 +775,9 @@ class TestWaha(WahaCase):
     def _intent(self, ch, key="b"):
         agent = self.box.with_user(self.agent)
         agent.perform(ch.id, "join")
-        agent.perform(ch.id, "send", {"key": key * 32, "text": "Test"})
+        agent.perform(ch.id, "send", {
+            "key": key * 32, "text": "Test", "route_revision": self.route.generation,
+        })
         return ch.cc_latest_id
 
     def test_late_address_reconciles_other_ids(self):
@@ -870,7 +905,8 @@ class TestWaha(WahaCase):
         self.assertIn("pn:990000000002", peers)
         with self.assertRaises(UserError):
             self.box.with_user(self.agent).perform(
-                ch.id, "send", {"text": "Test", "key": "c" * 32, "destination": "pn:999"}
+                ch.id, "send", {"text": "Test", "key": "c" * 32, "destination": "pn:999",
+                                "route_revision": self.route.generation}
             )
 
     def test_failure_recalculates_demand(self):
@@ -1113,7 +1149,7 @@ class TestWaha(WahaCase):
         )
 
     def _lookup(self, reply=None):
-        from ..transport import Client
+        from odoo.addons.contact_center_whatsapp.waha.transport import Client
 
         self.route.allow_send = True
         env = patch.dict(
@@ -1162,7 +1198,8 @@ class TestWaha(WahaCase):
             agent.perform(
                 result["id"],
                 "send",
-                {"text": "User confirmed", "key": "d" * 32, "destination": row["destination"]},
+                {"text": "User confirmed", "key": "d" * 32, "destination": row["destination"],
+                 "route_revision": self.route.generation},
             )
             send.assert_called_once()
         self.assertEqual(len(agent.get_messages(result["id"])), 1)
@@ -1376,8 +1413,8 @@ class TestWaha(WahaCase):
         self.assertEqual(msg.cc_state, "read")
 
     def test_reserved_id_with_early_revocation_still_reconciles(self):
-        panel, ch, payload = self.prepare_send()
         self.route.allow_send = True
+        panel, ch, payload = self.prepare_send()
         panel.perform(ch.id, "send", payload)
         msg = ch.cc_latest_id
         event = self.event("operation", out=True)

@@ -1,4 +1,4 @@
-# Central de Atendimento para Odoo · 0.33.1 Alpha
+# Central de Atendimento para Odoo · 0.37.0 Alpha
 
 **Em homologação.** Use a árvore da sua série Odoo, `16.0` ou `18.0`.
 Instale em uma base limpa, com apenas uma cópia de cada módulo no caminho de
@@ -8,17 +8,18 @@ addons. Comece pelo [painel em uma base isolada](#experimentar-em-uma-base-isola
 ## Módulos
 
 O núcleo e a interface funcionam sem conector ou aplicativos comerciais.
-Para usar WhatsApp, instale o conector do provedor escolhido. A WAHA
-funciona sem as outras extensões de WhatsApp.
+Para usar WhatsApp, instale a extensão do provedor escolhido. Cada extensão
+depende exclusivamente de `contact_center_whatsapp`. É possível instalar uma,
+duas ou as três na mesma base.
 
 | Addon | Responsabilidade |
 |---|---|
 | `contact_center` | Caixas, participação em canais nativos, episódios, permissões, aliases e histórico em Mail. |
 | `contact_center_ui` | Painel OWL, filtros, convites, transferências, notas, marcadores e arquivo pessoal. |
-| `contact_center_whatsapp_waha` | Conector opcional de texto e mídia em conversas diretas e grupos autorizados GOWS: entrada, saída, citação, reações, edição, revogação, recibos e conciliação por ID. |
-| `contact_center_whatsapp` | Suporte compartilhado por WuzAPI e Evolution. |
-| `contact_center_whatsapp_wuzapi` | Conector WuzAPI para conversas individuais e grupos. |
-| `contact_center_whatsapp_evolution` | Conector Evolution para conversas individuais e grupos. |
+| `contact_center_whatsapp` | Ponte operacional, protocolos e ação OWL de gestão de grupos. Depende do núcleo e de `web`. |
+| `contact_center_whatsapp_waha` | Registro opcional da WAHA com GOWS, campos, permissões e formulários. |
+| `contact_center_whatsapp_wuzapi` | Registro opcional da WuzAPI, permissões e formulário. |
+| `contact_center_whatsapp_evolution` | Registro opcional da Evolution, permissões e formulário. |
 | `contact_center_waha_manager` | Extensão opcional: provisionamento de sessão, pareamento delegado e verificação do titular. |
 | `contact_center_debug` | Monitor opcional de webhooks para desenvolvimento. Requer o conector WAHA, não o gestor. Desativado por conexão inicialmente. |
 | `contact_center_queue_job` | Perfis opcionais por provedor e execução via OCA. |
@@ -32,12 +33,48 @@ em conjunto com HTTP e cron desligados. Verifique permissões, caixas, rotas,
 mensagens e anexos privados antes de reabrir. Recarregue as abas. Antes de
 reverter uma base que voltou a receber eventos, concilie as novas entradas.
 
+## Ponte WhatsApp
+
+A ponte usa o registro de modelos da própria base. Ao instalá-la sozinha, nenhum
+provedor é habilitado. A implementação fica em `contact_center_whatsapp`. Os
+três addons de ativação declaram os modelos concretos, o esquema opcional e
+a configuração. Preservar essa propriedade evita mover tabelas, campos, ACLs
+e identificadores XML entre módulos durante uma atualização.
+
+* [Configuração](contact_center_whatsapp/config.py) define `cc.whatsapp.base`.
+  Uma conexão gera uma única rota. A mudança de geração invalida a autorização
+  pendente e o aviso da caixa. Uma reserva já realizada continua inconclusa
+  até a conciliação.
+* [Entrada](contact_center_whatsapp/controllers.py) atende apenas os modelos
+  WhatsApp instalados na base. Os protocolos validam a origem e autenticam os
+  eventos conforme a API. Os caminhos de webhook existentes são preservados.
+* [Painel](contact_center_whatsapp/panel.py) usa a seleção de rotas do núcleo,
+  resolve endereços em lote e separa o histórico por conexão de origem.
+  [Envio](contact_center_whatsapp/delivery.py) valida a intenção, compara a chave
+  de repetição e grava mensagem, citação, menções e mídia antes do despacho.
+* Os pacotes internos [waha](contact_center_whatsapp/waha),
+  [wuzapi](contact_center_whatsapp/wuzapi) e [evolution](contact_center_whatsapp/evolution)
+  tratam os contratos distintos de autenticação, eventos, IDs, recuperação e
+  confirmação. WuzAPI e Evolution compartilham o adaptador de instâncias
+  `cc.whatsapp.adapter`. A sessão GOWS usa o titular em JID e a fila opcional.
+  As classes de comportamento não registram modelos por conta própria.
+* Os [testes de fronteira](ops/tests/cc_test_adapters/tests/test_boundary.py)
+  verificam as dependências e as declarações. Os [testes de troca](ops/tests/cc_test_adapters/tests/test_bridge.py)
+  cobrem exclusividade, revogação, tentativas reservadas e histórico.
+
+Ao atualizar uma instalação com WAHA, inclua explicitamente a ponte no
+mesmo comando de manutenção (`-i contact_center_whatsapp` se ausente).
+Atualize o núcleo, a ponte e todos os módulos instalados da Central com
+`-u`. Recarregue o cliente web e confira a tela de grupos e os webhooks.
+Mantenha os provedores configurados. Desinstalar apaga os dados próprios da
+extensão removida, inclusive dados de suporte do protocolo.
+
 ## Conexão de origem e capacidades
 
 A mensagem usa `mail.message.cc_connection_id` para indicar a conexão de origem.
 `cc.connection` guarda caixa, provedor, rede, titular normalizado e autorização de saída.
-A conexão técnica aponta para esse registro por `connection_id`. Sessão, credenciais
-e detalhes de transporte ficam na extensão. A saída é única por caixa e por par
+A conexão técnica aponta para esse registro por `connection_id`. Os dados da sessão ficam no modelo
+concreto e as credenciais são lidas do ambiente. A saída é única por caixa e por par
 rede e titular dentro da base. Uma caixa sem conexão pode simular. Uma caixa com
 histórico de conexão e sem saída selecionada fica em observação.
 
@@ -46,11 +83,35 @@ Mantenha a extensão instalada para preservar os dados próprios da conexão,
 incluindo votos, menções e reações. Concilie operações de resultado incerto
 na origem antes de iniciar outro envio.
 
-Um adaptador registra sua chave em `cc.connection._provider_models()` com `super()`.
-Implementa `_can_send`, `_cc_capabilities` e, conforme os recursos disponíveis,
-`_cc_start` e `_cc_send`. Pode reduzir `_cc_max_send` em bytes. Deve validar a
+O núcleo resolve os modelos por `cc.connection._provider_models()`.
+Para WhatsApp a ponte registra as classes concretas de `cc.whatsapp.base`
+e rejeita chaves em conflito. Cada classe informa sua chave e capacidades
+e segue o contrato comum de início e envio. Pode reduzir `_cc_max_send` em bytes. Deve validar a
 operação, o destino, a autoria e a geração no servidor. Ao enriquecer o painel,
 trate apenas as caixas do próprio provedor e as mensagens da conexão correta.
+
+A cada criação ou reconfiguração de rota, o adaptador gera um novo valor opaco
+em `generation`. As caixas com envio ativo expõem esse valor como `route_revision`.
+Guarde a revisão ao preparar texto, mídia, interativo ou ação. Envie a mesma
+revisão na confirmação. Para encaminhar, inclua também `source_revision` da
+origem no destino. Uma revisão ausente ou antiga impede o agendamento. Reabra
+a Central após a atualização e confira o destino ao retomar um rascunho antigo.
+A revisão não concede acesso. A reserva revalida a participação e a geração.
+
+Na WuzAPI e na Evolution, uma exclusão ou um recibo
+antecipado pode chegar por outro endereço confirmado. A pendência local é
+conciliada ao receber a mensagem ou confirmar o vínculo. Se duas transações
+terminarem sem enxergar uma à outra, uma ação agendada a cada minuto confere
+até 100 pares de conversa e conexão por execução. Mantenha o agendador ativo.
+A conciliação é local, sem chamadas ao provedor. A pendência é temporária
+(24 h). Sem confirmação de identidade, o conteúdo pode continuar visível.
+
+A capacidade `communication` anuncia operações remotas por caixa. O adaptador
+fornece as opções e o token, e implementa `_cc_communication` para verificar
+cada recurso e seu escopo. Os participantes de grupo podem ser reconhecidos
+entre adaptadores por `cc.group._participant_guests`, usando apenas endereços
+confirmados para o mesmo grupo e caixa. Conflitos impedem a associação.
+
 O exemplo em `ops/tests/cc_test_connector` é exclusivo de bases descartáveis.
 Inclua `ops/tests` no caminho de addons somente na bancada.
 
@@ -71,19 +132,33 @@ divergente ou um mapa inválido bloqueia a saída. Sem o mapa, o controle
 rota, suspenda o envio e confira as pendências. Atualize todos os processos
 antes de habilitar a nova saída. Essa alteração não dispara reenvios.
 
+## Configuração dos provedores
+
+**Configuração → Servidores** reúne os provedores instalados. Selecione o
+provedor e a empresa ao cadastrar uma origem HTTPS. Clique em **Nova conexão**
+no servidor desejado. Em **Configuração → Conexões**, escolha a caixa e a sessão
+para consultar ou editar. As duas listas filtram os registros por empresa e perfil.
+A WAHA exige Configuração da Central. WuzAPI e Evolution continuam exigindo
+Administração / Definições. O acesso a uma caixa continua separado.
+
+O núcleo mantém um único cadastro de servidores (`cc.server`) e um registro
+de rotas (`cc.connection`). Cada adaptador estende a ficha comum (`cc.adapter`)
+com seus controles, mantendo a linha usada pelos bloqueios de entrega. A lista
+lê o estado dos adaptadores por provedor sem consultar a rede. Instalar uma
+extensão não habilita envio nem troca o titular de uma rota.
+
 ## WuzAPI e Evolution
 
 Instale `contact_center_whatsapp_wuzapi`, `contact_center_whatsapp_evolution` ou
-ambos. O Odoo inclui `contact_center_whatsapp`, suporte comum opcional para
+ambos. O Odoo inclui `contact_center_whatsapp`, a ponte comum para
 conversas individuais e grupos. Cada extensão funciona sem WAHA e sem a outra.
 Os adaptadores usam o painel existente e a origem genérica de cada mensagem.
 O envio de um documento comercial continua dependendo da ponte correspondente
 e do acesso ao registro original. Uma cópia recebida por eco com o mesmo conteúdo
 de um PDF comercial privado fica indisponível como anexo comum.
 
-1. Em **Técnico → Servidores WhatsApp**, cadastre a empresa e a origem HTTPS
-   sem caminho, parâmetros ou credenciais. Em **Técnico → WuzAPI** ou
-   **Técnico → Evolution**, informe a caixa, nome e ID da instância e o
+1. Em **Configuração → Servidores**, cadastre a empresa e a origem HTTPS
+   sem caminho, parâmetros ou credenciais. Na linha do servidor, clique em **Nova conexão**. Informe a caixa, nome e ID da instância e o
    telefone do titular com DDI, somente dígitos. Use uma instância dedicada.
    Salve com recepção e envio desligados. A identidade da conexão é imutável.
 2. Para cada processo Odoo, configure as variáveis `CC_<PROVEDOR>_<CAMPO>_<ROTA>`.
@@ -128,7 +203,7 @@ comerciais privados. A Evolution permite criar enquetes de escolha única ou
 múltipla. Na WuzAPI a criação exige grupo e escolha única. Consulte os votos
 no WhatsApp. A interface não estima totais.
 
-Para verificar lacunas abra **Técnico → WuzAPI** ou **Técnico → Evolution**
+Para verificar lacunas abra **Configuração → Conexões**, selecione a conexão
 e escolha **Conferir histórico** na conexão. Exige administrador com acesso à
 caixa e conversa individual existente. O provedor precisa ter o histórico.
 Prévia e aplicação conferem a mesma janela de até uma hora nas últimas 24 h,
@@ -449,7 +524,7 @@ a raiz, sem ação fixa. Cada addon acrescenta somente os menus que oferece:
   pareamento: a conexão ainda precisa estar autorizada para o operador.
 - **Central de Atendimento / Configuração** administra caixas, marcadores e
   conflitos de endereço. Com a WAHA instalada, o mesmo perfil administra
-  **Conexões** e **Servidores**. Ao retirar o perfil, o acesso administrativo
+  **Conexões** e **Servidores** da WAHA. Ao retirar o perfil, o acesso administrativo
   à WAHA também termina. Confira se outro perfil ainda o concede por herança.
   O provisionamento e a delegação de pareamento continuam independentes.
 - **Técnico** exige Administração / Definições (`base.group_system`). O modo
@@ -1191,9 +1266,9 @@ parcial e revalida a conversa. Falhas de permissão limpam o painel.
 | Respostas rápidas | [quick_reply.py](contact_center/quick_reply.py), [quick_replies.js](contact_center_ui/static/src/quick_replies.js) | [Escopo, participação e arquivamento](contact_center/tests/test_quick_reply.py) |
 | Arquivos e contexto | [gallery.py](contact_center/gallery.py), [files.js](contact_center_ui/static/src/files.js), [files.xml](contact_center_ui/static/src/files.xml) | [Cursor, fuso, revogação, empresa e leitura](contact_center/tests/test_gallery.py) |
 | Texto e mídia privada | [media.py](contact_center/media.py) e [controllers.py](contact_center/controllers.py) | [Anexo não confere autorização ao canal](contact_center_whatsapp_waha/tests/test_media.py) |
-| Evento novo | [gows.py](contact_center_whatsapp_waha/gows.py) normaliza, [events.py](contact_center_whatsapp_waha/events.py) aplica | [Autoria, ordem e endereço](contact_center_whatsapp_waha/tests/test_waha.py) |
-| Alterar mensagem | [actions.py](contact_center_whatsapp_waha/actions.py) e [reactions.py](contact_center_whatsapp_waha/reactions.py) | [Reserva e autorização](contact_center_whatsapp_waha/tests/test_actions.py) e [reações antes do original](contact_center_whatsapp_waha/tests/test_reactions.py) |
-| Grupo | [receipts.py](contact_center_whatsapp_waha/receipts.py) para o passado; [participants.py](contact_center_whatsapp_waha/participants.py) para a lista atual | [Recibo individual](contact_center_whatsapp_waha/tests/test_groups.py) e [consulta pontual](contact_center_whatsapp_waha/tests/test_participants.py) |
+| Evento novo | [gows.py](contact_center_whatsapp/waha/gows.py) normaliza, [events.py](contact_center_whatsapp/waha/events.py) aplica | [Autoria, ordem e endereço](contact_center_whatsapp_waha/tests/test_waha.py) |
+| Alterar mensagem | [actions.py](contact_center_whatsapp/waha/actions.py) e [reactions.py](contact_center_whatsapp/waha/reactions.py) | [Reserva e autorização](contact_center_whatsapp_waha/tests/test_actions.py) e [reações antes do original](contact_center_whatsapp_waha/tests/test_reactions.py) |
+| Grupo | [receipts.py](contact_center_whatsapp/waha/receipts.py) para o passado; [participants.py](contact_center_whatsapp/waha/participants.py) para a lista atual | [Recibo individual](contact_center_whatsapp_waha/tests/test_groups.py) e [consulta pontual](contact_center_whatsapp_waha/tests/test_participants.py) |
 
 A caixa determina quem lê; o episódio determina quem pode responder. O bus
 avisa, mas não autoriza. A lista de arquivos não consulta o provedor. O ACK

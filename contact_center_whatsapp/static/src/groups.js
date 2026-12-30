@@ -4,7 +4,7 @@ import { Component, onWillStart, useRef, useState } from "@odoo/owl";
 import { registry } from "@web/core/registry";
 import { useService } from "@web/core/utils/hooks";
 
-const MODEL = "cc.waha.connection";
+const MODEL = "cc.connection";
 const normalize = text => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
 class Groups extends Component {
@@ -75,5 +75,5 @@ class Groups extends Component {
     }
 
 }
-Groups.template = "contact_center_whatsapp_waha.Groups";
-registry.category("actions").add("contact_center_whatsapp_waha.groups", Groups);
+Groups.template = "contact_center_whatsapp.Groups";
+registry.category("actions").add("contact_center_whatsapp.groups", Groups);

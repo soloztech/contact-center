@@ -11,7 +11,12 @@ function plain(d) {
 
 export function changed(d) {
     const text = plain(d);
-    return text !== d.saved || (!!text && d.note !== d.savedNote);
+    return text !== d.saved || (!!text && (d.note !== d.savedNote || d.routeRevision !== d.savedRoute));
+}
+
+export function draftRoute(row, data, body) {
+    // Never rebind restored text (including older drafts) on a passive refresh.
+    return body && row.mode === "live" ? data.route_revision || false : row.box.route_revision;
 }
 
 export function useTextDraft(inbox) {
@@ -23,7 +28,9 @@ export function useTextDraft(inbox) {
     async function load(row) {
         const data = await inbox.orm.call("cc.inbox", "get_draft", [row.id, row.episode_id]);
         const body = data.mode === row.mode && (!row.blocked || data.note) ? data.body || "" : "";
+        const routeRevision = draftRoute(row, data, body);
         return {
+            routeRevision, savedRoute: routeRevision,
             mode: row.mode, episode: row.episode_id, revision: data.revision, body,
             saved: body, savedNote: !!data.note, note: !!(data.note || row.mode === "observe" || row.blocked),
             replyTo: false, saveState: body ? "restored" : "",
@@ -35,15 +42,17 @@ export function useTextDraft(inbox) {
         if (!changed(d)) return;
         const text = plain(d);
         const note = d.note;
+        const route = d.routeRevision;
         d.saveState = "saving";
         const promise = inbox.orm.call("cc.inbox", "save_draft", [
-            id, d.episode, d.revision, text, note, d.mode,
+            id, d.episode, d.revision, text, note, d.mode, route,
         ]);
         pending.set(id, promise);
         try {
             d.revision = await promise;
             d.saved = text;
             d.savedNote = note;
+            d.savedRoute = route;
             d.saveState = text ? "saved" : "";
         } catch (error) {
             if (error.data?.name === "odoo.exceptions.AccessError") {
@@ -76,7 +85,7 @@ export function useTextDraft(inbox) {
     }, () => {
         const d = current();
         return [d, d?.body, d?.note, d?.replyTo, d?.file, d?.recording, d?.mentions?.length,
-            d?.saved, d?.savedNote, state.busy];
+            d?.saved, d?.savedNote, d?.routeRevision, d?.savedRoute, state.busy];
     });
     useExternalListener(document, "visibilitychange", () => { if (document.hidden) flush(); });
     onWillDestroy(() => { clearTimeout(timer); });

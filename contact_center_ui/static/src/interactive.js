@@ -17,7 +17,7 @@ function useSend(component) {
             const key = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
             state.pending = true;
             try {
-                await orm.call("cc.inbox", "send_interactive", [c.id, destination, key, data, c.box.provider]);
+                await orm.call("cc.inbox", "send_interactive", [c.id, destination, key, data, c.box.provider, c.box.route_revision]);
                 notification.add(_t("Envio solicitado. Aguarde a confirmação."), { type: "info" });
             } catch (error) {
                 notification.add(error.data?.message || _t("Envio incerto. Confira a conversa antes de repetir."),

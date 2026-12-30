@@ -11,7 +11,7 @@ from urllib.parse import quote, urlsplit
 
 from PIL import Image, ImageDraw
 
-from odoo import SUPERUSER_ID, _, api, fields, models
+from odoo import SUPERUSER_ID, _, fields
 from odoo.exceptions import AccessError, ValidationError
 
 from .actions import WAIT, _digest
@@ -353,7 +353,7 @@ def _flag(conn):
 def _enabled(conn, ch, peers, uid):
     box = ch.cc_box_id
     return bool(_flag(conn) and box.active and conn.box_id == box and ch.cc_episode_id
-                and peers and conn._can_send() and not conn._disputed(peers)
+                and peers and conn._can_send() and not conn._blocked(peers)
                 and uid in ch._cc_active(box._eligible()).ids
                 and (not ch.cc_is_group or conn._group_for_channel(ch).mode == "reply"))
 
@@ -373,8 +373,8 @@ def _encode(data):
     return json.dumps(data, sort_keys=True, separators=(",", ":"))
 
 
-class Connection(models.Model):
-    _inherit = "cc.waha.connection"
+class Connection:
+    __slots__ = ()
 
     def _apply_event(self, values, *, origin="live"):
         card = values.pop("interactive", None)
@@ -499,10 +499,8 @@ class Connection(models.Model):
         return msg
 
 
-class Message(models.Model):
-    _inherit = "mail.message"
-
-    cc_interactive = fields.Json(copy=False, groups="base.group_system", prefetch=False)
+class Message:
+    __slots__ = ()
 
     def _allowed(self, check, *, refresh=False):
         return super()._allowed(check, refresh=refresh) and (
@@ -540,8 +538,8 @@ def send_action(client, action, chat, value):
     return result["id"]
 
 
-class Action(models.Model):
-    _inherit = "cc.waha.action"
+class Action:
+    __slots__ = ()
 
     def _record_outgoing(self, serialized_id, value=None):
         """Record the provider's actual ID, never the temporary webhook body."""
@@ -640,8 +638,8 @@ class Action(models.Model):
         return self.kind, chat, None, value
 
 
-class Inbox(models.Model):
-    _inherit = "cc.inbox"
+class Inbox:
+    __slots__ = ()
 
     def _action_controls(self, rows, messages, conn, peers):
         # Keep ballot JSON out of ordinary mail prefetches and batch the authorized page.
@@ -702,7 +700,8 @@ class Inbox(models.Model):
                 raise ValidationError(conflict)
             if previous:
                 return previous.cc_state
-            self.perform(ch.id, "send", dict(key=key, text=card["text"], destination=destination))
+            self.perform(ch.id, "send", dict(key=key, text=card["text"], destination=destination,
+                                              route_revision=conn.generation))
             ch.cc_latest_id.cc_interactive = card
             return "pending"
         # A vote targets one authorized poll. Other sends use the latest message only

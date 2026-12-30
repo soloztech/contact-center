@@ -3,7 +3,7 @@ from unittest.mock import Mock, call
 
 from odoo.tests.common import BaseCase
 
-from .. import protocol as api
+from odoo.addons.contact_center_whatsapp.evolution import protocol as api
 
 
 OWNER = "990000000001"

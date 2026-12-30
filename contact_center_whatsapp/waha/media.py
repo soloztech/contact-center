@@ -6,7 +6,7 @@ import logging
 import threading
 from functools import partial
 
-from odoo import SUPERUSER_ID, _, api, models
+from odoo import SUPERUSER_ID, _, api
 from odoo.addons.contact_center.media import MAX_RECEIVE, prepare_download, prepare_file
 from odoo.exceptions import AccessError, UserError, ValidationError
 from psycopg2.errors import SerializationFailure
@@ -16,8 +16,8 @@ from .transport import MediaError, TemporaryMediaError
 _logger = logging.getLogger(__name__)
 
 
-class Connection(models.Model):
-    _inherit = "cc.waha.connection"
+class Connection:
+    __slots__ = ()
 
     def _schedule_media(self, msg, media):
         if msg.cc_revoked or msg.cc_media_expired:
@@ -84,8 +84,8 @@ class Connection(models.Model):
         return bool(group and msg.date >= group.since)
 
 
-class Message(models.Model):
-    _inherit = "mail.message"
+class Message:
+    __slots__ = ()
 
     def _cc_can_retry(self, actor):
         box = self.cc_channel_id.cc_box_id

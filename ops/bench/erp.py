@@ -177,7 +177,7 @@ def fixtures(db, password=None, debug="full"):
     channel = None
     if not native:
         box = db["cc.inbox"].create(dict(name="Bench", user_ids=[(4, user.id)]))
-        server = db["cc.waha.server"].create(dict(name="Fake", url=ORIGIN))
+        server = db["cc.server"].create(dict(provider="waha", name="Fake", url=ORIGIN))
         conn = db["cc.waha.connection"].create(dict(
             owner=OWNER, session="fixture", server_id=server.id, box_id=box.id, route_id=ROUTE,
             enabled=True, allow_send=True,
@@ -252,10 +252,10 @@ def webhook(port, raw, headers, scheduled):
     return now - scheduled, now - posted
 
 
-def send(browser, cid, key, start):
+def send(browser, cid, key, start, revision):
     wait_until(start + .05)
     t = monotonic()
-    call(browser, "cc.inbox", "perform", cid, "send", dict(text="Bench", key=key))
+    call(browser, "cc.inbox", "perform", cid, "send", dict(text="Bench", key=key, route_revision=revision))
     return t, round((monotonic() - t) * 1000)
 
 
@@ -283,6 +283,7 @@ def phase(db, fixture, mock, seq, mode, port, rate):
     channel_filter.append(('id', '>', last))
     db.cr.commit()
     db.registry.signal_changes()
+    revision = channel.cc_box_id._live_adapter().generation if rate else None
     sender = requests.Session()
     sender.cookies.update(browser.cookies)
     raw = {ref: signed(kind, ref) for ref, kind in events.items()}
@@ -293,7 +294,7 @@ def phase(db, fixture, mock, seq, mode, port, rate):
     start = monotonic() + .2
     with ThreadPoolExecutor(5) as pool, ThreadPoolExecutor(2) as extra:
         if rate:
-            sent = extra.submit(send, sender, channel.id, key, start)
+            sent = extra.submit(send, sender, channel.id, key, start, revision)
             account = extra.submit(enqueue_invoice, db.registry, uid, invoice, mark, start)
         hooks = {ref: pool.submit(webhook, port, *data, start + i / rate)
                  for i, (ref, data) in enumerate(raw.items())}

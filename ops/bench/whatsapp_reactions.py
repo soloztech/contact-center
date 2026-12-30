@@ -19,10 +19,12 @@ def run(env):
         raise RuntimeError("Fresh dedicated database required")
     agent = new_test_user(env, login="wa_probe", groups="contact_center.group_agent")
     panel = env["cc.inbox"].with_user(agent)
-    server = env["cc.whatsapp.server"].sudo().create(dict(name="Mock", url="https://example.invalid"))
     peer = "pn:990000000099"
     jid = peer[3:] + "@s.whatsapp.net"
     for provider, owner in (("wuzapi", "990000000011"), ("evolution", "990000000012")):
+        server = env["cc.server"].sudo().create(
+            dict(provider=provider, name="Mock", url="https://example.invalid")
+        )
         wuz = provider == "wuzapi"
         instance = "1" if wuz else str(uuid4())
         box = env["cc.inbox"].sudo().create(dict(name=provider, user_ids=[(4, agent.id)]))
@@ -74,7 +76,7 @@ def run(env):
         with patch.object(requests.Session, "request", side_effect=request):
             for index, emoji in enumerate(("👍", "")):
                 key = uuid4().hex
-                args = [cid, mid, "react", emoji, key, None, provider]
+                args = [cid, mid, "react", emoji, key, None, provider, conn.generation]
                 panel.message_action(*args)
                 env.cr.rollback()
                 assert len(posts) == index

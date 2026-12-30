@@ -1,7 +1,7 @@
 # License AGPL-3.0-or-later
 from urllib.parse import quote
 
-from odoo import _, api, fields, models
+from odoo import _, api
 from odoo.addons.contact_center.groups import group_mode
 from odoo.exceptions import AccessError, UserError, ValidationError
 
@@ -9,8 +9,13 @@ from .gows import group_key, peer_prefix
 from .transport import Unconfirmed
 
 
-class Access(models.Model):
-    _inherit = "cc.group"
+class Access:
+    __slots__ = ()
+
+    def _participant_guests(self, keys):
+        return super()._participant_guests(keys) | self.env["cc.waha.speaker"].search([
+            ("group_id.policy_id", "=", self.id), "|", ("pn", "in", keys), ("lid", "in", keys),
+        ]).guest_id
 
     def write(self, vals):
         result = super().write(vals)
@@ -22,23 +27,9 @@ class Access(models.Model):
         return result
 
 
-class Group(models.Model):
+class Group:
     """Transport identity. Speakers and receipt evidence keep their original IDs."""
-
-    _name = "cc.waha.group"
-    _description = "WhatsApp group identity"
-
-    connection_id = fields.Many2one("cc.waha.connection", required=True, ondelete="cascade")
-    jid = fields.Char(required=True)
-    policy_id = fields.Many2one("cc.group", required=True, ondelete="restrict")
-    name = fields.Char(related="policy_id.name", readonly=False)
-    mode = fields.Selection(related="policy_id.mode", readonly=False)
-    since = fields.Datetime(related="policy_id.since", readonly=False)
-
-    _sql_constraints = [
-        ("scope", "unique(connection_id,jid)", "Group already configured."),
-        ("policy", "unique(policy_id)", "Group already linked."),
-    ]
+    __slots__ = ()
 
     @api.constrains("policy_id", "connection_id", "jid")
     def _check_policy(self):
@@ -52,7 +43,8 @@ class Group(models.Model):
         """Match only participant addresses proven in this group; never merge two guests."""
         self.ensure_one()
         fields_by_key = {k.split("/")[-1].split(":")[0]: k for k in keys}
-        if len(fields_by_key) != len(keys) or not set(fields_by_key) <= {"pn", "lid"}:
+        if (not keys or len(fields_by_key) != len(keys) or not set(fields_by_key) <= {"pn", "lid"}
+                or any(k.partition("/")[0] != self.policy_id.key for k in keys)):
             raise ValidationError(_("Conflicting participant addresses."))
         Member = self.env["cc.waha.speaker"]
         person = Member.search(
@@ -66,11 +58,12 @@ class Group(models.Model):
         if person:
             extra = {field: key for field, key in fields_by_key.items() if not person[field]}
             if extra:
+                self.policy_id._participant_guest(keys)
                 person.write(extra)
                 learned = True
             keys.update(k for k in (person.pn, person.lid) if k)
         elif name:
-            guest = self.env["mail.guest"].create(
+            guest = self.policy_id._participant_guest(keys) or self.env["mail.guest"].create(
                 {"name": name, "cc_box_id": self.connection_id.box_id.id}
             )
             person = Member.create(dict(fields_by_key, group_id=self.id, guest_id=guest.id))
@@ -78,44 +71,8 @@ class Group(models.Model):
         return person, learned
 
 
-class Speaker(models.Model):
-    _name = "cc.waha.speaker"
-    _description = "Observed WhatsApp group author"
-    _rec_name = "guest_id"
-
-    group_id = fields.Many2one("cc.waha.group", required=True, ondelete="cascade")
-    guest_id = fields.Many2one("mail.guest", required=True, ondelete="restrict", index=True)
-    pn = fields.Char()
-    lid = fields.Char()
-    _sql_constraints = [
-        ("address", "CHECK (pn IS NOT NULL OR lid IS NOT NULL)", "Missing participant."),
-        ("phone", "unique(group_id,pn)", "Phone already linked."),
-        ("lid", "unique(group_id,lid)", "LID already linked."),
-    ]
-
-
-class Connection(models.Model):
-    _inherit = "cc.waha.connection"
-
-    def _group_admin(self):
-        self.ensure_one()
-        if (
-            not self.env.user.has_group("contact_center.group_manager")
-            or self.company_id != self.env.company
-            or not self.box_id.active
-            or self.box_id not in self.env["cc.inbox"]._authorized()
-            or self.env.user not in self.box_id._eligible()
-        ):
-            raise AccessError(_("Group configuration requires access to this inbox."))
-
-    def action_groups(self):
-        self._group_admin()
-        return {
-            "type": "ir.actions.client",
-            "name": _("Grupos do WhatsApp"),
-            "tag": "contact_center_whatsapp_waha.groups",
-            "params": {"connection_id": self.id},
-        }
+class Connection:
+    __slots__ = ()
 
     def _group(self, jid, *, configured=False):
         self.ensure_one()
@@ -162,9 +119,7 @@ class Connection(models.Model):
             return
         channel_field = "cc_channel_id" if group else "cc_channel_id.cc_is_group"
         target = channel.id if group else True
-        self.env["mail.message"]._cancel_waha_pending([
-            ("cc_connection_id", "=", self.connection_id.id), (channel_field, "=", target),
-        ])
+        super()._cc_cancel_groups(group, channel)
         self.env["cc.waha.action"].sudo().search(
             pending + [("message_id." + channel_field, "=", target)]
         ).write({"state": "failed"})
@@ -227,7 +182,7 @@ class Connection(models.Model):
         except (KeyError, TypeError, ValueError, AttributeError, Unconfirmed):
             raise UserError(_("Não foi possível confirmar este grupo.")) from None
 
-    def group_options(self, offset=-1):
+    def _wa_group_options(self, offset=-1):
         self._group_admin()
         policy = self.box_id.group_policy
         domain = [("connection_id", "=", self.id)]
