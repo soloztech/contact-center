@@ -9,7 +9,7 @@ from markupsafe import escape
 from odoo import _, fields, models
 from odoo.addons.contact_center.connection import advance
 from odoo.addons.contact_center.inbox import BATCH_REFRESH, CHANNEL
-from odoo.addons.contact_center.media import MAX_RECEIVE, TYPES, prepare_download, prepare_file
+from odoo.addons.contact_center.media import MAX_RECEIVE, prepare_received
 from odoo.exceptions import ValidationError
 
 from .groups import jid
@@ -70,11 +70,7 @@ def _attach(msg, media):
         return
     try:
         raw = base64.b64decode(encoded, validate=True)
-        name, mime = media["name"], media["mime"]
-        if media["kind"] == "file" and mime not in TYPES:
-            content = prepare_download(raw, name, mime)
-        else:
-            content = prepare_file(raw, name, expected=mime, voice=media["kind"] == "voice")
+        content = prepare_received(raw, media["name"], media["mime"], media["kind"])
     except (TypeError, ValueError, ValidationError):
         msg.cc_media_state = "unsupported"
         return

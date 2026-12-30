@@ -4,7 +4,15 @@
         <t t-set="m" t-value="props.media"/>
         <div class="cc_media" t-ref="card">
             <span t-if="!url" class="cc_meta"><t t-esc="label"/> · <t t-esc="status"/></span>
-            <span t-elif="s.failed" role="status">Prévia indisponível. Use a opção Baixar.</span>
+            <a t-elif="s.failed or m.kind === 'file'" class="cc_line cc_download" t-att-href="url + '?download=1'"
+               t-att-download="m.name" t-att-title="m.name" referrerpolicy="no-referrer">
+                <i class="fa fa-download" aria-hidden="true"/>
+                <span class="cc_grow"><bdi class="cc_cut" t-esc="m.name"/>
+                    <span class="cc_meta">Baixar · <t t-esc="size"/>
+                        <t t-if="s.failed or m.mime === 'application/octet-stream'"> · Sem prévia</t>
+                    </span>
+                </span>
+            </a>
             <audio t-elif="m.kind === 'voice' or m.kind === 'audio'" controls="controls" preload="none"
                    t-att-src="url" t-att-aria-label="label" t-on-error="() => s.failed = true"/>
             <video t-elif="m.kind === 'video' or m.kind === 'ptv' or (m.kind === 'gif' and m.mime === 'video/mp4')"
@@ -12,15 +20,6 @@
                    t-att-src="url" t-att-aria-label="label" t-on-error="() => s.failed = true"/>
             <img t-elif="m.kind === 'sticker' or m.kind === 'gif'" class="cc_animation" loading="lazy"
                  decoding="async" t-att-src="url" t-att-alt="label" t-on-error="() => s.failed = true"/>
-            <a t-elif="m.kind === 'file'" class="cc_line cc_download" t-att-href="url + '?download=1'"
-               t-att-download="m.name" t-att-title="m.name" referrerpolicy="no-referrer">
-                <i class="fa fa-download" aria-hidden="true"/>
-                <span class="cc_grow"><bdi class="cc_cut" t-esc="m.name"/>
-                    <span class="cc_meta">Baixar · <t t-esc="size"/>
-                        <t t-if="m.mime === 'application/octet-stream'"> · Sem prévia</t>
-                    </span>
-                </span>
-            </a>
             <button t-elif="m.kind === 'image'" class="cc_photo" aria-label="Ampliar imagem" t-on-click="open">
                 <img t-if="s.visible" t-att-src="url + '?thumbnail=1'" t-att-alt="m.name"
                      loading="lazy" decoding="async" t-on-error="() => s.failed = true"/>

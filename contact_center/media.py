@@ -75,8 +75,15 @@ def _format(raw):
                 if image.width * image.height > 20000000 or image.format not in ("JPEG", "PNG", "GIF"):
                     return None
                 if image.format == "JPEG" and not raw.endswith(b"\xff\xd9"):
-                    return None
-                image.verify()
+                    # Some cameras append one JFXX extension after EOI. Check
+                    # the APP0 length and decode the scan, keeping the original.
+                    end = raw.rfind(b"\xff\xd9\xff\xe0", -65539)
+                    if (end < 0 or not raw.startswith(b"JFXX\0", end + 6)
+                            or int.from_bytes(raw[end + 4:end + 6], "big") != len(raw) - end - 4):
+                        return None
+                    image.load()
+                else:
+                    image.verify()
                 return Image.MIME[image.format]
         except (OSError, ValueError, Image.DecompressionBombError, SyntaxError):
             return None
@@ -166,20 +173,32 @@ def prepare_file(raw, name, *, voice=False, expected=None, note=False):
 DOWNLOAD_MIME = "application/octet-stream"
 
 
+def prepare_received(raw, name, mime, kind, *, download_only=False):
+    """Keep a private download when the received media has no safe preview."""
+    if mime in TYPES and not download_only:
+        try:
+            return prepare_file(raw, name, expected=mime, voice=kind == "voice", note=kind == "ptv")
+        except ValidationError:
+            pass  # Apply the stricter download policy below.
+    return prepare_download(raw, name, mime)
+
+
 def prepare_download(raw, name, mime):
-    """Received documents only. Never infer an inline type or parse the document."""
+    """Never infer an inline type or extract received files."""
     leaf = re.split(r"[\\/]", name or "")[-1]
     stem, _, ext = leaf.rpartition(".")
     ext = ext.lower()
-    if (not raw or len(raw) > MAX_RECEIVE or mime in TYPES
+    head = raw[:4096].removeprefix(b"\xef\xbb\xbf").lstrip().lower()
+    if (not raw or len(raw) > MAX_RECEIVE
             or raw.startswith((b"MZ", b"\x7fELF", b"#!"))
-            or ext in {v[1] for v in TYPES.values()}
+            or mime in ("text/html", "image/svg+xml", "application/javascript", "text/javascript")
+            or (mime in ("text/xml", "application/xml") and ext != "xml")
+            or head.startswith((b"<!doctype", b"<html", b"<svg", b"<script"))
             or ext in {"exe", "com", "bat", "cmd", "ps1", "msi", "apk", "scr", "js",
                        "vbs", "html", "htm", "svg", "lnk", "url", "hta"}):
         raise ValidationError(_("Documento indisponível."))
     # Only keep .xml for ordinary XML, including electronic invoices.
     if ext == "xml" and mime in ("text/xml", "application/xml", DOWNLOAD_MIME):
-        head = raw[:4096].removeprefix(b"\xef\xbb\xbf").lstrip().lower()
         # Require a root element within the bounded prefix, without a DTD or stylesheet.
         root = re.match(rb"(?:<\?xml\s[^<>]*\?>\s*)?<([a-z_][\w.:-]*)(?=[\s/>])", head)
         if (not root or root[1].split(b":")[-1] in (b"html", b"svg", b"script")

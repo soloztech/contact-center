@@ -395,6 +395,51 @@ class TestMediaFlow(WahaCase):
         with self.assertRaises(UserError):
             msg.with_user(admin).action_cc_retry_capture()
 
+    def test_received_jfxx_and_private_fallback(self):
+        image = BytesIO()
+        Image.new("RGB", (32, 24), "green").save(image, format="JPEG")
+        jpeg = image.getvalue()
+        footer = b"\xff\xe0\x00\x12JFXX\0" + bytes(11)
+        with self.assertRaises(ValidationError):
+            prepare_file(jpeg + footer[:-1], "out.jpg")
+        panel, source, _ = self.prepare_send()
+        self.route.allow_send = True
+        dest, target = self._forward_target(panel)
+        for ref, mime, raw, expected in (
+            ("J1", "image/jpeg", jpeg + footer, "image"),
+            ("J2", "image/jpeg", jpeg + footer[:-1], "file"),
+            ("J3", "image/jpeg", jpeg + b"unknown", "file"),
+            ("J4", "image/heic", b"\x00\x00\x00\x18ftypheic", "file"),
+            ("J5", "image/gif", b"unrecognized", "file"),
+            ("J6", "image/jpeg", jpeg[:-2], "file"),
+        ):
+            e = self.document(ref)
+            payload = e["payload"]
+            payload["media"]["url"] = "/api/files/fixture/" + ref + ".bin"
+            payload["_data"]["Message"] = {"imageMessage": dict(
+                mimetype=mime, fileLength=len(raw), fileName="image.jpg",
+                fileSHA256=base64.b64encode(hashlib.sha256(raw).digest()).decode(),
+            )}
+            msg, params = self._admit_media(e)
+            self._capture(msg, params, raw)
+            msg.invalidate_recordset()
+            f = msg._cc_file()
+            self.assertEqual((msg.cc_media_state, msg.cc_media_kind, f.raw), ("ready", expected, raw))
+            self.assertFalse(f.public or f.access_token)
+            if expected == "file":
+                self.assertTrue(f.name.endswith(".bin"))
+                self.assertEqual(f.mimetype, "application/octet-stream")
+                self.assertFalse(msg._forwardable_media())
+            else:
+                panel.forward_message(source.id, msg.id, "", f.id, target, "a" * 32)
+                self.assertEqual(dest.cc_latest_id._cc_file().raw, raw)
+            with self.assertRaises(AccessError):
+                f.with_user(self.tech).check("read")
+            self.assertEqual(self.process(e), msg)
+            self.assertEqual(len(msg.attachment_ids), 1)
+            self.process(self.update(ref))
+            self.assertFalse(msg._cc_file())
+
     def test_private_document_download_only(self):
         for ref, name, mime, raw, expected in (
             ("X1", "../nota.xml", "text/xml", b'<?xml version="1.0"?><nfe/>', "nota.xml"),

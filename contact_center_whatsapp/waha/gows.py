@@ -109,10 +109,8 @@ def _media(data, session, ref):
     expected_kind = {"ptv": "video", "voice": "audio"}.get(kind, kind)
     if kind == "gif" and mime == "video/mp4":
         expected_kind = "video"
-    if kind == "file" and mime not in TYPES:
+    if mime not in TYPES or TYPES[mime][0] != expected_kind:
         result["download_only"] = True
-    elif mime not in TYPES or TYPES[mime][0] != expected_kind:
-        return dict(result, error="unsupported")
     try:
         size = int(node.get("fileLength") or 0)
         if size < 0 or size > MAX_RECEIVE:

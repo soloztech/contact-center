@@ -1,7 +1,7 @@
 {
     "name": "Central de Atendimento - Caixa de entrada",
     "summary": "Caixas de atendimento, participantes e histórico de conversas",
-    "version": "18.0.0.38.0",
+    "version": "18.0.0.39.1",
     "development_status": "Alpha",
     "category": "Productivity/Discuss",
     "license": "AGPL-3",

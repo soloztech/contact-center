@@ -71,6 +71,20 @@ class TestAdapters(TransactionCase):
             ("box_id", "=", route.box_id.id), ("key", "=", key),
         ]).channel_id.ensure_one()
 
+    def test_base64_unpreviewable_media(self):
+        raw = b"original audio"
+        media = dict(mime="audio/ogg", kind="voice", name="voice.oga", base64=b64encode(raw).decode())
+        for route in (self.wuz, self.evo):
+            msg = route._event(self._incoming("FALLBACK", media=media))
+            f = msg._cc_file()
+            self.assertEqual((msg.cc_media_kind, f.name, f.raw), ("file", "voice_oga.bin", raw))
+            self.assertEqual(f.mimetype, "application/octet-stream")
+            self.assertFalse(f.public or f.access_token)
+            for idx, encoded in enumerate(("invalid|base64", b64encode(b"MZfile").decode())):
+                msg = route._event(self._incoming("UNSAFE%d" % idx, media=dict(media, base64=encoded)))
+                self.assertEqual(msg.cc_media_state, "unsupported")
+                self.assertFalse(msg.attachment_ids)
+
     def test_single_configuration_by_provider_and_company(self):
         manager = new_test_user(self.env, login="manager_cc", groups="contact_center.group_manager")
         system = new_test_user(self.env, login="system_cc", groups="base.group_system,contact_center.group_agent")
