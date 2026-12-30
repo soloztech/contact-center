@@ -152,7 +152,10 @@ class Adapter(models.AbstractModel):
         return "pn:" + vals["owner"]
 
     def _cc_capabilities(self):
-        return list(self._protocol.CAPS) if self._can_send() else []
+        caps = list(self._protocol.CAPS) if self._can_send() else []
+        if self.enabled:
+            caps.append("recover_media")
+        return caps
 
     def _client(self):
         origin = self.server_id.url.rstrip("/")

@@ -96,10 +96,14 @@ class Connection:
             return False
         if restore is not None and (not restore or not actor or actor != history_actor):
             return False
+        if actor:
+            permission = msg._cc_recovery_capability() if restore else "capture_retry"
+            if permission not in self._cc_capabilities() or msg.cc_generation != self.generation:
+                return False
         if history_actor:
             group = msg.cc_channel_id.cc_is_group
             if (msg.cc_direction != "in" or msg.cc_expired or (group and not restore)
-                    or not self._history_media_allowed(msg.date, group=group)):
+                    or not self.box_id._cc_history_media_allowed(msg.date, group=group)):
                 return False
             reader = self.with_user(history_actor).with_context(
                 {}, allowed_company_ids=[self.company_id.id],
@@ -115,58 +119,36 @@ class Connection:
         group = self._group_for_channel(msg.cc_channel_id)
         return bool(group and msg.date >= group.since)
 
+    def _cc_capture_retries(self, messages):
+        return self.env["cc.waha.work"]._capture_retries(messages)
 
-class Message:
-    __slots__ = ()
-
-    def _cc_can_retry(self, actor):
-        box = self.cc_channel_id.cc_box_id
-        user = self.env["res.users"].browse(actor)
-        if user not in box._eligible() or self.env.ref("base.group_system") not in user.groups_id:
-            return False
-        reader = self.with_user(user).with_context({}, allowed_company_ids=[box.company_id.id])
-        return bool(reader.search([("id", "=", self.id)], limit=1))
-
-    def _cc_missing_media(self):
-        return (self.cc_media_state in ("unsupported", "unavailable")
-                and self.cc_direction == "in" and not self.cc_edited_at and not self.cc_revoked
-                and not self.cc_expired and not self.cc_media_expired)
-
-    def action_cc_retry_capture(self):
-        """Consume a temporary GET reference or look up one missing original."""
-        self.ensure_one()
-        msg = self.sudo(False).with_context({}, allowed_company_ids=[self.env.company.id])
-        if not msg.env.user.has_group("base.group_system"):
-            raise AccessError(_("Apenas administradores podem recuperar a mídia."))
-        boxes = msg.env["cc.inbox"]._authorized()
-        if not msg.search([("id", "=", msg.id), ("cc_channel_id.cc_box_id", "in", boxes.ids)]):
-            raise AccessError(_("Mensagem indisponível."))
-        msg = msg.sudo()
+    def _cc_recover_media(self, msg, ticket):
         msg.cc_channel_id._cc_lock(change=True)
-        work = msg.env["cc.waha.work"]
-        conn = msg._waha_connection()
-        ticket = work._capture_retries(msg).get(msg.id)
+        work = self.env["cc.waha.work"]
         params = {}
-        if (ticket and ticket.connection_id == conn and ticket.generation == conn.generation
+        if (ticket and ticket.connection_id == self and ticket.generation == self.generation
                 and ticket.params["ref"] == msg.cc_external_id):
             params = ticket.params
-        elif conn and msg._cc_missing_media():
-            scope = conn._restore_scope(msg)
+        elif not ticket and msg._cc_missing_media():
+            scope = self._restore_scope(msg)
             if scope:
                 params = dict(history_actor=self.env.uid, restore=scope)
         if (
             not params
-            or not conn._can_capture(
-                msg, conn.generation, state=msg.cc_media_state, actor=self.env.uid,
+            or not self._can_capture(
+                msg, self.generation, state=msg.cc_media_state, actor=self.env.uid,
                 history_actor=params.get("history_actor"), restore=params.get("restore"),
             )
             or work.search_count([("operation", "=", "capture"), ("target_id", "=", msg.id)])
         ):
             raise UserError(_("Captura indisponível, já agendada ou expirada."))
-        conn._schedule_media(msg, dict(params, retry_actor=self.env.uid))
+        self._schedule_media(msg, dict(params, retry_actor=self.env.uid))
         if ticket:
             ticket.unlink()
-        return {"type": "ir.actions.client", "tag": "reload"}
+
+
+class Message:
+    __slots__ = ()
 
     def _cc_revoke_file(self):
         if self.cc_media_state in ("pending", "failed"):

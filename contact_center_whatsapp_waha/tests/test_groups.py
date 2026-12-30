@@ -303,7 +303,8 @@ class TestGroups(TransactionCase):
         self.process(self.event())
         self.process(self.update("later"))
         for name in ("delta", "groups", "speakers", "pending", "outbox"):
-            action = self.env.ref("contact_center_whatsapp_waha.action_tech_" + name)
+            module = "contact_center" if name in ("pending", "outbox") else "contact_center_whatsapp_waha"
+            action = self.env.ref(module + ".action_tech_" + name)
             with self.assertRaises(AccessError):
                 action.with_user(self.manager).run()
         self.manager.sudo().write({"groups_id": [(4, self.env.ref("base.group_system").id)]})
