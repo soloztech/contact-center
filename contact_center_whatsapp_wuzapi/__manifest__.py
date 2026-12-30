@@ -1,6 +1,6 @@
 {
     "name": "Central de Atendimento - WuzAPI",
-    "version": "16.0.0.34.4",
+    "version": "16.0.0.37.0",
     "license": "AGPL-3",
     "development_status": "Alpha",
     "author": "Contact Center Contributors",

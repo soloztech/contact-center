@@ -13,8 +13,8 @@ from time import perf_counter
 
 from odoo import SUPERUSER_ID, _, api, fields, http, models
 from odoo.addons.contact_center.inbox import CHANNEL
-from odoo.addons.contact_center_whatsapp_waha.controllers import Webhook
-from odoo.addons.contact_center_whatsapp_waha.gows import EVENTS, is_bot_chat, jid
+from odoo.addons.contact_center_whatsapp.controllers import Webhook
+from odoo.addons.contact_center_whatsapp.waha.gows import EVENTS, is_bot_chat, jid
 from odoo.exceptions import AccessError
 from odoo.http import request
 
@@ -219,13 +219,15 @@ def _snapshot(trace, status, elapsed):
 
 class WebhookMonitor(Webhook):
     @http.route()
-    def incoming(self, route_id, **kw):
+    def incoming(self, route_id, provider, **kw):
+        if provider != "waha":
+            return super().incoming(route_id, provider, **kw)
         trace = {}
         token = _TRACE.set(trace)
         start = perf_counter()
         status = 500
         try:
-            response = super().incoming(route_id, **kw)
+            response = super().incoming(route_id, provider, **kw)
             status = response.status_code
             return response
         finally:

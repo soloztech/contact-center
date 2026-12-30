@@ -90,39 +90,30 @@ class Message(models.Model):
         self.cc_channel_id.cc_box_id._notify_agents()
 
 
-class Inbox(models.Model):
-    _inherit = "cc.inbox"
+class Adapter(models.AbstractModel):
+    _inherit = "cc.whatsapp.adapter"
 
-    def _wa_action_rows(self, rows):
-        messages = self.env["mail.message"].sudo().browse([row["id"] for row in rows])
-        registry = self.env["cc.connection"]._provider_models()
-        providers = {key for key, model in registry.items() if getattr(self.env[model], "_cc_whatsapp", False)}
-        links = messages.cc_connection_id.filtered(lambda link: link.provider in providers)
-        if not links:
-            return
-        owned = messages.filtered(lambda msg: msg.cc_connection_id in links)
-        owned.read(["cc_wa_poll", "cc_wa_reactions", "cc_snapshot_id"], load=None)
-        active = links.filtered("outbound")
-        conn = active and active.box_id._live_adapter()
+    def _message_rows(self, panel, rows, messages):
+        messages.read(["cc_wa_poll", "cc_wa_reactions", "cc_snapshot_id"], load=None)
         latest = {}
         now = fields.Datetime.now()
         for intent in self.env["cc.whatsapp.reaction"].sudo().search([
-            ("message_id", "in", owned.ids), ("user_id", "=", self.env.uid),
+            ("message_id", "in", messages.ids), ("user_id", "=", self.env.uid),
         ], order="id desc"):
             latest.setdefault(intent.message_id.id, intent._status(now))
-        ch = owned.cc_channel_id
-        enabled = bool(conn and conn.connection_id == active and conn._destination(ch))
-        caps = conn._cc_capabilities() if enabled else ()
+        ch = messages.cc_channel_id
+        enabled = self._can_send() and self._destination(ch)
+        caps = self._cc_capabilities() if enabled else ()
         for msg, row in zip(messages, rows):
-            if msg.cc_connection_id not in links or msg.cc_revoked or msg.cc_expired:
+            if msg.cc_revoked or msg.cc_expired:
                 continue
             if msg.cc_wa_poll:
                 poll = msg.cc_wa_poll
                 row["quotable"] = False
                 row["poll"] = dict(options=[dict(name=n, votes="") for n in poll["options"]],
                                    multiple=poll["multiple"], selected=[], can_vote=False, untracked=True)
-            if enabled and _usable(msg, active):
-                row["forwardable"] = "forward" in caps and conn._can_copy(msg, ch)
+            if enabled and _usable(msg, self.connection_id):
+                row["forwardable"] = "forward" in caps and self._can_copy(msg, ch)
                 row["can_react"] = not ch.cc_is_group and "react" in caps
                 row["quotable"] = ("reply" in caps and not ch.cc_is_group
                                   and not msg.cc_wa_poll and not msg.cc_media_kind)
@@ -134,10 +125,6 @@ class Inbox(models.Model):
                     entry["mine"] |= author == "out"
                     entry["authors"].append(_("Esta conta") if author == "out" else ch.cc_guest_id.name)
             row["reactions"] = list(reactions.values())
-
-
-class Adapter(models.AbstractModel):
-    _inherit = "cc.whatsapp.adapter"
 
     def _revoke(self, msg):
         super()._revoke(msg)
@@ -155,8 +142,8 @@ class Adapter(models.AbstractModel):
         if item["peer"].startswith("group:"):
             return
         keys = [self._prefix() + key for key in [item["peer"], *item.get("aliases", ())]]
-        ch = self.env["cc.alias"].search([("box_id", "=", self.box_id.id), ("key", "in", keys)]).channel_id
-        if len(ch) != 1 or ch.cc_is_group or self._blocked(keys):
+        ch = self._update_channel(keys)
+        if not ch or ch.cc_is_group:
             return
         ch._cc_lock(change=True)
         msg = self.env["mail.message"].search([
@@ -204,7 +191,8 @@ class Adapter(models.AbstractModel):
         ], limit=1)
         if prior and prior.cc_wa_poll != poll:
             raise ValidationError(_("Identificador de envio já utilizado."))
-        panel.perform(ch.id, "send", dict(text=title, key=key, destination=destination, provider=self._provider))
+        panel.perform(ch.id, "send", dict(text=title, key=key, destination=destination, provider=self._provider,
+                                          route_revision=self.generation))
         if prior:
             return prior.cc_state
         msg = ch.cc_latest_id
@@ -284,7 +272,7 @@ class Reaction(models.Model):
     def _route(self):
         msg = self.message_id
         route = msg.cc_channel_id.cc_box_id._live_adapter()
-        if (route and getattr(route, "_cc_whatsapp", False) and route.generation == self.generation
+        if (route and getattr(route, "_cc_direct", False) and route.generation == self.generation
                 and msg.cc_channel_id.cc_episode_id == self.episode_id
                 and route._reaction_destination(msg, self.user_id.id) == self.destination):
             return route

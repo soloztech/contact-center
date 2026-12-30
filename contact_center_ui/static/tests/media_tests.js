@@ -24,13 +24,28 @@ QUnit.module("Contact Center media", () => {
         assert.ok(checkAttachment(draft, { size: box.max_send, name: "x.pdf" }, box));
     });
 
+    QUnit.test("only restrict incompatible audio combinations on the selected inbox", assert => {
+        const file = { size: 12, name: "audio.ogg" };
+        const box = { capabilities: ["audio", "voice", "reply"] };
+        const caption = { body: "legenda" };
+        const reply = { body: "", replyTo: 9 };
+        assert.notOk(checkAttachment(caption, file, box));
+        assert.notOk(checkAttachment(reply, file, box, "voice"));
+        box.capabilities.push("audio_no_caption", "voice_no_reply");
+        assert.ok(checkAttachment(caption, file, box));
+        assert.ok(checkAttachment(reply, file, box, "voice"));
+        assert.notOk(checkAttachment(reply, file, box));
+        assert.notOk(checkAttachment({ body: "" }, file, box, "voice"));
+    });
+
     QUnit.test("recover partial selection without resending the first attachment", async assert => {
         const [file, second, third] = ["a", "b", "c"].map(name => new File(["x"], name));
         const draft = { file, more: [second, third], body: "caption", replyTo: 9,
-            attempt: { file, text: "caption", reply_to: 9, key: "1", destination: "peer" } };
+            attempt: { file, text: "caption", reply_to: 9, key: "1", destination: "peer", route_revision: "original" } };
         const seen = [];
         let key = 1;
         const send = async (id, data) => {
+            assert.strictEqual(data.route_revision, "original");
             seen.push([id, data.file.name, data.key, data.text, data.reply_to, data.destination]);
             if (seen.length === 2) throw new Error("lost");
         };

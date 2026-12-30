@@ -9,7 +9,7 @@ from odoo.exceptions import AccessError, ValidationError
 
 from odoo.tools import html2plaintext
 
-from ..transport import Unconfirmed
+from odoo.addons.contact_center_whatsapp.waha.transport import Unconfirmed
 from .test_reactions import reaction
 from .test_waha import WahaCase
 
@@ -17,9 +17,9 @@ from .test_waha import WahaCase
 class TestActions(WahaCase):
     def setUp(self):
         super().setUp()
+        self.route.allow_send = True
         self.panel, self.ch, payload = self.prepare_send()
         self.incoming = self.ch.cc_latest_id
-        self.route.allow_send = True
         self.flag = "CC_WAHA_ACTIONS_" + self.route.route_id.upper()
         ctx = patch.dict(
             os.environ,
@@ -37,7 +37,8 @@ class TestActions(WahaCase):
     def request_action(self, kind="edit", value="novo", msg=None, key="b"):
         target = msg or self.msg
         return self.panel.message_action(
-            self.ch.id, target.id, kind, value, key * 32, html2plaintext(target.body or "")
+            self.ch.id, target.id, kind, value, key * 32, html2plaintext(target.body or ""),
+            route_revision=self.route.generation,
         )
 
     def latest(self):
@@ -176,16 +177,21 @@ class TestActions(WahaCase):
         second.perform(self.ch.id, "join")
         for kind, value in [("edit", "abc"), ("delete", "")]:
             with self.assertRaises(AccessError):
-                second.message_action(self.ch.id, self.msg.id, kind, value, "f" * 32)
+                second.message_action(
+                    self.ch.id, self.msg.id, kind, value, "f" * 32, route_revision=self.route.generation,
+                )
         self.assertEqual(
-            second.message_action(self.ch.id, self.msg.id, "react", "👍", "f" * 32), "pending"
+            second.message_action(
+                self.ch.id, self.msg.id, "react", "👍", "f" * 32, route_revision=self.route.generation,
+            ), "pending"
         )
         self.assertFalse(self.panel.get_messages(self.ch.id)[-1]["action_status"])
 
     def test_stale_dialog_and_parallel_attempts(self):
         with self.assertRaises(ValidationError):
             self.panel.message_action(
-                self.ch.id, self.msg.id, "delete", "", "a" * 32, "desatualizada"
+                self.ch.id, self.msg.id, "delete", "", "a" * 32, "desatualizada",
+                route_revision=self.route.generation,
             )
         self.assertFalse(self.latest())
         self.request_action()

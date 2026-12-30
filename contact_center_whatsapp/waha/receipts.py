@@ -3,25 +3,12 @@
 
 import hashlib
 
-from odoo import _, fields, models
+from odoo import _
 from odoo.exceptions import ValidationError
 
 
-class Receipt(models.Model):
-    _name = "cc.waha.group.receipt"
-    _description = "Individual WhatsApp group receipt"
-    _rec_name = "ref"
-
-    group_id = fields.Many2one("cc.waha.group", required=True, ondelete="cascade")
-    ref = fields.Char(required=True)
-    pn = fields.Char()
-    lid = fields.Char()
-    level = fields.Integer(required=True)
-    _sql_constraints = [
-        ("scope_pn", "unique(group_id,ref,pn)", "Repeated phone receipt."),
-        ("scope_lid", "unique(group_id,ref,lid)", "Repeated LID receipt."),
-        ("actor", "CHECK (pn IS NOT NULL OR lid IS NOT NULL)", "Missing participant."),
-    ]
+class Receipt:
+    __slots__ = ()
 
     def _record(self, group, ref, readers, level):
         # Only compare identities within this message. No roster, partner or guest creation.
@@ -77,8 +64,8 @@ class Receipt(models.Model):
         return {ref: dict(delivered=d, read=r, played=p) for ref, d, r, p in self.env.cr.fetchall()}
 
 
-class Connection(models.Model):
-    _inherit = "cc.waha.connection"
+class Connection:
+    __slots__ = ()
 
     def _group_receipt(self, group, values):
         ref = values["native_id"]

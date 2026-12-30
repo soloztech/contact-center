@@ -8,8 +8,8 @@ from unittest.mock import patch
 from odoo import SUPERUSER_ID, fields
 from odoo.exceptions import AccessError, UserError
 
-from .. import delivery
-from ..transport import Client
+from odoo.addons.contact_center_whatsapp.waha import delivery
+from odoo.addons.contact_center_whatsapp.waha.transport import Client
 from .test_waha import WahaCase
 
 
@@ -103,8 +103,8 @@ class TestDeferredWaha(WahaCase):
         self.assertFalse(item.exists())
 
     def test_queued_send_keeps_user_and_blocks_direct_resume(self):
-        panel, ch, payload = self.prepare_send()
         self.route.allow_send = True
+        panel, ch, payload = self.prepare_send()
         with self.queued(), patch.object(type(self.box), "_cc_enqueue", return_value=True) as enqueue:
             panel.perform(ch.id, "send", payload)
         msg = ch.cc_latest_id
@@ -119,8 +119,8 @@ class TestDeferredWaha(WahaCase):
             self.system._cc_execute("waha", "outbound", item.id)
 
     def test_queued_send_cannot_follow_session_or_server_change(self):
-        panel, ch, payload = self.prepare_send()
         self.route.allow_send = True
+        panel, ch, payload = self.prepare_send()
         with self.queued(), patch.object(type(self.box), "_cc_enqueue", return_value=True) as enqueue:
             panel.perform(ch.id, "send", payload)
         msg = ch.cc_latest_id
@@ -140,8 +140,8 @@ class TestDeferredWaha(WahaCase):
         self.assertFalse(msg.cc_external_id)
 
     def test_remote_owner_change_stops_before_new_id_and_post(self):
-        panel, ch, payload = self.prepare_send()
         self.route.allow_send = True
+        panel, ch, payload = self.prepare_send()
         panel.perform(ch.id, "send", payload)
         msg = ch.cc_latest_id
         session = {"name": self.route.session, "status": "WORKING", "me": {"id": "903@c.us"}}

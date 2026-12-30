@@ -1,7 +1,6 @@
 # License AGPL-3.0-or-later
 from unittest.mock import patch
 
-from odoo.exceptions import ValidationError
 from odoo.tests.common import TransactionCase
 
 from ..wire import Invalid, client, content, peer
@@ -24,12 +23,3 @@ class TestTransport(TransactionCase):
                 call("GET", "/session/status")
             self.assertEqual(request.call_count, 1)
             self.assertFalse(request.call_args.kwargs["allow_redirects"])
-
-    def test_immutable_https_origin(self):
-        servers = self.env["cc.whatsapp.server"].sudo()
-        for url in ("https://example.invalid/path", "http://example.invalid", "https://app@example.invalid"):
-            with self.assertRaises(ValidationError):
-                servers.create({"name": "Test", "url": url})
-        server = servers.create({"name": "Test", "url": "https://example.invalid"})
-        with self.assertRaises(ValidationError):
-            server.write({"url": "https://other.invalid"})

@@ -7,7 +7,7 @@ from unittest.mock import patch
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase, new_test_user
 
-from ..protocol import Invalid
+from odoo.addons.contact_center_whatsapp.evolution.protocol import Invalid
 
 
 @tagged("post_install", "-at_install")
@@ -15,7 +15,9 @@ class TestEvolutionInbox(TransactionCase):
     def test_direct_inbound(self):
         agent = new_test_user(self.env, login="evolution_fixture", groups="contact_center.group_agent")
         box = self.env["cc.inbox"].sudo().create(dict(name="Evolution", user_ids=[(4, agent.id)]))
-        server = self.env["cc.whatsapp.server"].sudo().create(dict(name="Lab", url="https://example.invalid"))
+        server = self.env["cc.server"].sudo().create(
+            dict(provider="evolution", name="Lab", url="https://example.invalid")
+        )
         conn = self.env["cc.evolution.connection"].sudo().create(dict(
             box_id=box.id, server_id=server.id, session="lab", owner="990000000001",
             instance_id="c0240a87-6b38-47f3-9e88-02dd6aeac1a9", enabled=True, allow_send=True,

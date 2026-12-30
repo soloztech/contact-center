@@ -46,9 +46,13 @@ class TestConnector(TransactionCase):
             self.incoming.with_user(self.agent).read(["cc_connection_id"])
 
     def test_text_and_revocation(self):
-        row = self.panel.get_panel(filters={})["conversations"][0]
+        panel = self.panel.get_panel(filters={})
+        row = panel["conversations"][0]
         self.assertEqual(row["destination"], self.peer)
         value = dict(key="a" * 32, text="Local only", destination=row["destination"], reply_to=False, provider="fixture")
+        with self.assertRaises(UserError):
+            self.panel.perform(self.ch.id, "send", value)
+        value["route_revision"] = panel["boxes"][0]["route_revision"]
         with self.assertRaises(AccessError):
             self.panel.perform(self.ch.id, "send", dict(value, provider="another"))
         with self.assertRaises(AccessError):
@@ -66,6 +70,17 @@ class TestConnector(TransactionCase):
         with self.assertRaises(AccessError):
             self.panel.perform(self.ch.id, "send", dict(value, key="b" * 32))
         self.assertEqual(self.ch.cc_latest_id, sent)
+
+    def test_draft_keeps_original_route_on_restore(self):
+        args = self.ch.id, self.ch.cc_episode_id.id
+        old = self.panel.get_panel()["boxes"][0]["route_revision"]
+        self.panel.save_draft(*args, 0, "Draft", False, "live", old)
+        self.box._live_adapter().generation = "replacement"
+        self.assertEqual(self.panel.get_draft(*args)["route_revision"], old)
+        with self.assertRaises(UserError):
+            self.panel.perform(self.ch.id, "send", dict(key="a" * 32, text="Draft", destination=self.peer,
+                                                         route_revision=old))
+        self.assertEqual(self.panel.get_draft(*args)["body"], "Draft")
 
     def test_disabled_route_never_simulates(self):
         self.route.outbound = False
@@ -102,7 +117,9 @@ class TestConnector(TransactionCase):
         if "cc.waha.connection" not in self.env:
             self.skipTest("Requires the optional WAHA connector.")
         box = self.env["cc.inbox"].sudo().create({"name": "WA", "user_ids": [(4, self.agent.id)]})
-        server = self.env["cc.waha.server"].sudo().create({"name": "WA", "url": "https://example.invalid"})
+        server = self.env["cc.server"].sudo().create(
+            {"provider": "waha", "name": "WA", "url": "https://example.invalid"}
+        )
         return self.env["cc.waha.connection"].sudo().create(dict(
             box_id=box.id, server_id=server.id, session="trial", owner="990000000001@c.us",
             enabled=True, allow_send=True,

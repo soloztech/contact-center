@@ -1,76 +1,35 @@
 <odoo>
-    <record id="server_list" model="ir.ui.view">
-        <field name="name">cc.waha.server.list</field>
-        <field name="model">cc.waha.server</field>
-        <field name="arch" type="xml">
-            <tree>
-                <field name="name" string="Servidor"/>
-                <field name="provider"/>
-                <field name="url" string="URL"/>
-                <field name="company_id" string="Empresa" groups="base.group_multi_company"/>
-            </tree>
-        </field>
-    </record>
-    <record id="conn_list" model="ir.ui.view">
-        <field name="name">cc.waha.connection.list</field>
-        <field name="model">cc.waha.connection</field>
-        <field name="arch" type="xml">
-            <tree>
-                <field name="box_id" string="Caixa"/>
-                <field name="provider"/>
-                <field name="server_id" string="Servidor"/>
-                <field name="session" string="Sessão"/>
-                <field name="enabled" string="Recepção"/>
-                <field name="allow_send" string="Envio"/>
-                <field name="company_id" string="Empresa" groups="base.group_multi_company"/>
-            </tree>
-        </field>
-    </record>
-    <record id="server_form" model="ir.ui.view">
-        <field name="name">cc.waha.server.form</field>
-        <field name="model">cc.waha.server</field>
-        <field name="arch" type="xml">
-            <form><sheet>
-                <group>
-                    <field name="id" invisible="1"/>
-                    <field name="name" string="Nome"/>
-                    <field name="provider" attrs="{'readonly':[('id','!=',False)]}"/>
-                    <field name="url" string="URL"/>
-                    <field name="company_id" string="Empresa"/>
-                </group>
-            </sheet></form>
-        </field>
-    </record>
     <record id="conn_form" model="ir.ui.view">
         <field name="name">cc.waha.connection.form</field>
         <field name="model">cc.waha.connection</field>
+        <field name="inherit_id" ref="contact_center.adapter_form"/>
+        <field name="mode">primary</field>
         <field name="arch" type="xml">
-            <form><sheet>
-                <div class="alert alert-info" role="alert">GOWS · message.any, message.ack, message.edited e message.revoked. Configure os segredos fora do Odoo. Habilitar o envio permite mensagens reais aos clientes desta caixa.</div>
-                <group>
-                    <field name="id" invisible="1"/>
-                    <field name="company_id" attrs="{'readonly':[('id','!=',False)]}"/>
-                    <field name="box_id" attrs="{'readonly':[('id','!=',False)]}"/>
-                    <field name="eligible_author_ids" invisible="1"/>
-                    <field name="technical_author_id" placeholder="Sem atribuição"
-                           domain="[('id','in',eligible_author_ids)]"
-                           options="{'no_create': True, 'no_open': True}"/>
-                    <field name="server_id" string="Servidor" options="{'no_quick_create': True}"/>
-                    <field name="provider"/>
-                    <field name="session" string="Sessão"/>
-                    <field name="owner" attrs="{'readonly':[('id','!=',False)]}"/>
-                    <field name="webhook_path"/>
-                    <field name="secret_ref"/>
-                    <field name="origin_ref" string="Variável da URL autorizada"/>
-                    <field name="api_ref" string="Variável da chave da sessão"/>
-                    <field name="enabled" string="Receber eventos"/>
-                    <field name="allow_send" string="Permitir envio real"/>
-                </group>
+            <field name="server_id" position="attributes">
+                <attribute name="domain">[('provider','=','waha'), ('company_id','=',company_id)]</attribute>
+            </field>
+            <field name="owner" position="attributes">
+                <attribute name="string">Titular (JID)</attribute>
+                <attribute name="placeholder">5511999999999@c.us</attribute>
+            </field>
+            <field name="owner" position="after">
+                <field name="eligible_author_ids" invisible="1"/>
+                <field name="technical_author_id" placeholder="Sem atribuição"
+                       domain="[('id','in',eligible_author_ids)]"
+                       options="{'no_create': True, 'no_open': True}"/>
+            </field>
+            <group name="operations" position="inside">
+                <field name="secret_ref" string="Variável do segredo do webhook"/>
+                <field name="origin_ref" string="Variável da URL autorizada"/>
+                <field name="api_ref" string="Variável da chave da sessão"/>
+            </group>
+            <xpath expr="//sheet" position="inside">
+                <p>GOWS · message.any, message.ack, message.edited e message.revoked.</p>
                 <button name="action_groups" type="object" string="Grupos do WhatsApp"
                     groups="contact_center.group_agent" class="btn-primary me-2"/>
                 <button name="action_recovery" type="object" string="Conferir intervalo"
                     groups="contact_center.group_agent" class="btn-secondary"/>
-            </sheet></form>
+            </xpath>
         </field>
     </record>
     <record id="recovery_form" model="ir.ui.view">
@@ -101,16 +60,4 @@
             </form>
         </field>
     </record>
-    <record id="servers" model="ir.actions.act_window">
-        <field name="name">Servidores</field>
-        <field name="res_model">cc.waha.server</field>
-        <field name="view_mode">tree,form</field>
-    </record>
-    <record id="connections" model="ir.actions.act_window">
-        <field name="name">Conexões</field>
-        <field name="res_model">cc.waha.connection</field>
-        <field name="view_mode">tree,form</field>
-    </record>
-    <menuitem id="menu_servers" name="Servidores" sequence="50" action="servers" groups="contact_center.group_manager" parent="contact_center.admin_root"/>
-    <menuitem id="menu_connections" name="Conexões" sequence="40" action="connections" groups="contact_center.group_manager" parent="contact_center.admin_root"/>
 </odoo>

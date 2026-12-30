@@ -37,8 +37,9 @@ class Inbox(models.Model):
         return pref
 
     @api.model
-    def save_draft(self, channel_id, episode_id, revision, body, note, mode):
+    def save_draft(self, channel_id, episode_id, revision, body, note, mode, route_revision=False):
         if (not isinstance(body, str) or len(body) > 8000 or "\x00" in body
+                or (route_revision is not False and (not isinstance(route_revision, str) or len(route_revision) > 64))
                 or type(note) is not bool or mode not in ("live", "observe", "simulation")):
             raise ValidationError(_("Rascunho inválido."))
         self = self.sudo(False).with_context({}, allowed_company_ids=[self.env.company.id])
@@ -48,6 +49,8 @@ class Inbox(models.Model):
         data = {"episode": episode_id, "revision": revision + 1}
         if body.strip():
             data.update(body=body, note=note, mode=mode)
+            if mode == "live":
+                data["route_revision"] = route_revision
         if not pref:
             # Serialize concurrent first writes to the same personal preference.
             ch._cc_lock(change=True)

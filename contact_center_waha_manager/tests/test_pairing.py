@@ -3,8 +3,8 @@ import base64
 import os
 from unittest.mock import patch
 
-from odoo.addons.contact_center_whatsapp_waha.gows import EVENTS
-from odoo.addons.contact_center_whatsapp_waha.transport import Client, Missing, Unconfirmed
+from odoo.addons.contact_center_whatsapp.waha.gows import EVENTS
+from odoo.addons.contact_center_whatsapp.waha.transport import Client, Missing, Unconfirmed
 from odoo.exceptions import AccessError, UserError
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase, new_test_user
@@ -29,9 +29,9 @@ class TestPairing(TransactionCase):
             .create({"name": "Demo", "user_ids": [(6, 0, [cls.op.id, cls.other.id])]})
         )
         cls.server = (
-            cls.env["cc.waha.server"]
+            cls.env["cc.server"]
             .with_user(cls.admin)
-            .create({"name": "Test", "url": "https://example.invalid"})
+            .create({"provider": "waha", "name": "Test", "url": "https://example.invalid"})
         )
         cls.conn = (
             cls.env["cc.waha.connection"]

@@ -11,7 +11,7 @@ from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase, new_test_user
 
-from ..transport import Client, Unconfirmed
+from odoo.addons.contact_center_whatsapp.waha.transport import Client, Unconfirmed
 
 GROUP = "12077701@g.us"
 GROUP_KEY = "whatsapp:pn:990000000001:group:12077701"
@@ -38,9 +38,9 @@ class TestGroups(TransactionCase):
             .create({"name": "Team", "user_ids": [(6, 0, [cls.manager.id, cls.agent.id])]})
         )
         cls.server = (
-            cls.env["cc.waha.server"]
+            cls.env["cc.server"]
             .sudo()
-            .create({"name": "Test", "url": "https://example.invalid"})
+            .create({"provider": "waha", "name": "Test", "url": "https://example.invalid"})
         )
         cls.conn = (
             cls.env["cc.waha.connection"]
@@ -56,7 +56,7 @@ class TestGroups(TransactionCase):
                 }
             )
         )
-        cls.admin = cls.conn.with_user(cls.manager)
+        cls.admin = cls.conn.connection_id.with_user(cls.manager)
         cls.panel = cls.box.with_user(cls.agent)
 
     def setUp(self):
@@ -167,7 +167,9 @@ class TestGroups(TransactionCase):
         self.assertLess(policy.since, fields.Datetime.now() - timedelta(minutes=1))
         ch = self.process(self.event()).cc_channel_id
         self.panel.perform(ch.id, "join")
-        self.panel.perform(ch.id, "send", {"key": "e" * 32, "text": "Pending"})
+        self.panel.perform(ch.id, "send", {
+            "key": "e" * 32, "text": "Pending", "route_revision": self.conn.generation,
+        })
         pending = ch.cc_latest_id
         with patch.object(fields.Datetime, "now", return_value=policy.since):
             self.box.group_policy = "none"
@@ -190,7 +192,9 @@ class TestGroups(TransactionCase):
         with self.assertRaises(AccessError):
             self.panel.group_participants(ch.id)
         with self.assertRaises(AccessError):
-            self.panel.perform(ch.id, "send", {"key": "d" * 32, "text": "Blocked"})
+            self.panel.perform(ch.id, "send", {
+                "key": "d" * 32, "text": "Blocked", "route_revision": self.conn.generation,
+            })
         direct = self.event("direct")
         payload = direct["payload"]
         payload.update({"from": PERSON, "id": "false_" + PERSON + "_direct"})
@@ -347,7 +351,10 @@ class TestGroups(TransactionCase):
         self.panel.perform(a.cc_channel_id.id, "join")
         with self.assertRaises(UserError):
             self.panel.perform(
-                a.cc_channel_id.id, "send", {"key": "b" * 32, "text": "Ambiguous", "reply_to": a.id}
+                a.cc_channel_id.id, "send", {
+                    "key": "b" * 32, "text": "Ambiguous", "reply_to": a.id,
+                    "route_revision": self.conn.generation,
+                }
             )
         self.process(self.update("A_1", body="Edited"))
         self.assertIn("Edited", a.body)
@@ -406,7 +413,9 @@ class TestGroups(TransactionCase):
         ch = self.process(self.event()).cc_channel_id
         self.panel.perform(ch.id, "join")
         with self.assertRaises(AccessError):
-            self.panel.perform(ch.id, "send", {"key": "a" * 32, "text": "No"})
+            self.panel.perform(ch.id, "send", {
+                "key": "a" * 32, "text": "No", "route_revision": self.conn.generation,
+            })
         self.panel.perform(ch.id, "note", "Team note")
         echo = self.process(self.event("echo", out=True))
         self.assertEqual(echo.cc_external_source, "external_device")
@@ -420,7 +429,9 @@ class TestGroups(TransactionCase):
         self.permit("reply")
         ch = self.process(self.event()).cc_channel_id
         self.panel.perform(ch.id, "join")
-        self.panel.perform(ch.id, "send", {"key": "b" * 32, "text": "May be cancelled"})
+        self.panel.perform(ch.id, "send", {
+            "key": "b" * 32, "text": "May be cancelled", "route_revision": self.conn.generation,
+        })
         msg = ch.cc_latest_id
         self.access("receive", "reply")
         self.assertFalse(msg._reserve(self.conn._client(), "x", False))
@@ -433,7 +444,9 @@ class TestGroups(TransactionCase):
         original = self.process(self.event())
         ch = original.cc_channel_id
         self.panel.perform(ch.id, "join")
-        self.panel.perform(ch.id, "send", {"key": "c" * 32, "text": "Group"})
+        self.panel.perform(ch.id, "send", {
+            "key": "c" * 32, "text": "Group", "route_revision": self.conn.generation,
+        })
         ch.cc_latest_id._reserve(self.conn._client(), "shared_ref", False)
         event = self.event("shared_ref", out=True)
         p = event["payload"]
@@ -451,7 +464,8 @@ class TestGroups(TransactionCase):
         ch = original.cc_channel_id
         self.panel.perform(ch.id, "join")
         self.panel.perform(
-            ch.id, "send", {"key": "c" * 32, "text": "Reply", "reply_to": original.id}
+            ch.id, "send", {"key": "c" * 32, "text": "Reply", "reply_to": original.id,
+                            "route_revision": self.conn.generation}
         )
         msg = ch.cc_latest_id
         client = self.conn._client()
@@ -584,9 +598,13 @@ class TestGroups(TransactionCase):
         self.panel.perform(ch.id, "join")
         with patch.dict(os.environ, {"CC_WAHA_ACTIONS_" + self.conn.route_id.upper(): "1"}):
             with self.assertRaises(AccessError):
-                self.panel.message_action(ch.id, msg.id, "react", "👏", "f" * 32)
+                self.panel.message_action(
+                    ch.id, msg.id, "react", "👏", "f" * 32, route_revision=self.conn.generation,
+                )
             self.access("reply", "receive")
-            self.panel.message_action(ch.id, msg.id, "react", "👏", "f" * 32)
+            self.panel.message_action(
+                ch.id, msg.id, "react", "👏", "f" * 32, route_revision=self.conn.generation,
+            )
             item = self.env["cc.waha.action"].sudo().search([("message_id", "=", msg.id)])
             self.access("off", "reply")
             self.assertEqual(item.state, "failed")
@@ -699,7 +717,9 @@ class TestGroups(TransactionCase):
         (row,) = self.panel.get_panel()["conversations"]
         self.assertEqual((row["group_mode"], row["read_only"]), ("receive", True))
         with self.assertRaises(AccessError):
-            self.panel.perform(ch.id, "send", {"key": "e" * 32, "text": "Blocked"})
+            self.panel.perform(ch.id, "send", {
+                "key": "e" * 32, "text": "Blocked", "route_revision": self.conn.generation,
+            })
         with patch.dict(os.environ, {"CC_WAHA_GROUP_ADMIN_" + self.conn.route_id.upper(): "1"}):
             with self.assertRaises(AccessError):
                 self.admin.change_group("subject", GROUP, "Blocked", "", "f" * 32, True)

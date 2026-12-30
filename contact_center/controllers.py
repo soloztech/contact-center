@@ -134,6 +134,7 @@ class Media(http.Controller):
                         "key": form["key"],
                         "text": form.get("text", "").strip(),
                         "destination": form["destination"],
+                        "route_revision": form.get("route_revision"),
                         **({"provider": form["provider"]} if "provider" in form else {}),
                         "reply_to": int(form.get("reply_to") or 0) or False,
                     },

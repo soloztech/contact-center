@@ -10,6 +10,7 @@ from html import unescape
 from psycopg2.errors import SerializationFailure, UniqueViolation
 
 from odoo import SUPERUSER_ID, _, api, models
+from odoo.addons.contact_center.inbox import CHANNEL
 from odoo.addons.contact_center.media import prepare_file
 from odoo.exceptions import AccessError, UserError, ValidationError
 
@@ -17,11 +18,6 @@ from .wire import Invalid
 
 _logger = logging.getLogger(__name__)
 TRANSPORT_ERRORS = (ValueError, KeyError, TypeError, OSError, AttributeError)
-
-
-def _plain(msg):
-    body = str(msg.body or "")
-    return unescape(body[3:-4] if body.startswith("<p>") and body.endswith("</p>") else body)
 
 
 def _dispatch(registry, model, cid, mid):
@@ -45,7 +41,7 @@ def _dispatch(registry, model, cid, mid):
         if selected:
             with registry.cursor() as cr:
                 conn, msg = load(cr)
-                wire_text, mentions = conn._mention_targets(call, msg, _plain(msg))
+                wire_text, mentions = conn._mention_targets(call, msg, msg._plain())
     except TRANSPORT_ERRORS:
         with registry.cursor() as cr:
             conn, msg = load(cr)
@@ -92,6 +88,126 @@ def _dispatch(registry, model, cid, mid):
                 _logger.warning("Pending delivery reconciliation for message %s", mid)
 
 
+class Message(models.Model):
+    _inherit = "mail.message"
+
+    def _plain(self):
+        body = str(self.body or "")
+        return unescape(body[3:-4] if body.startswith("<p>") and body.endswith("</p>") else body)
+
+    def _cancel_whatsapp_pending(self, domain):
+        # Never cancel a reservation, an external echo or a different network's request.
+        registry = self.env["cc.connection"]._provider_models()
+        providers = [key for key, name in registry.items() if getattr(self.env[name], "_cc_whatsapp", False)]
+        self.sudo().search([
+            ("cc_connection_id.provider", "in", providers),
+            ("cc_sender_id", "!=", False), ("cc_state", "=", "pending"),
+            ("cc_external_id", "=", False), *domain,
+        ]).write({"cc_state": "failed"})
+
+
+class Inbox(models.Model):
+    _inherit = "cc.inbox"
+
+    def write(self, vals):
+        result = super().write(vals)
+        if {"user_ids", "active"} & vals.keys():
+            for box in self.sudo():
+                self.env["mail.message"]._cancel_whatsapp_pending([
+                    ("cc_channel_id.cc_box_id", "=", box.id),
+                    ("cc_sender_id", "not in", box.user_ids.ids if box.active else []),
+                ])
+        return result
+
+
+class Channel(models.Model):
+    _inherit = CHANNEL
+
+    def write(self, vals):
+        if "cc_episode_id" in vals and not vals["cc_episode_id"] and self.env.su:
+            self.env["mail.message"]._cancel_whatsapp_pending([("cc_channel_id", "in", self.ids)])
+        return super().write(vals)
+
+    def _cc_leave(self, uid):
+        super()._cc_leave(uid)
+        self.env["mail.message"]._cancel_whatsapp_pending([
+            ("cc_channel_id", "=", self.id), ("cc_sender_id", "=", uid),
+        ])
+
+
+class WhatsApp(models.AbstractModel):
+    _inherit = "cc.whatsapp.base"
+    _mention_field = "cc_wa_mention_keys"
+
+    def _cc_send(self, box, ch, value):
+        if not self._can_send() or self.box_id != box or ch.cc_box_id != box:
+            raise AccessError(_("Confira a conexão da caixa."))
+        key, text = value.get("key"), value.get("text")
+        if not isinstance(key, str) or not re.fullmatch("[0-9a-f]{32}", key):
+            raise ValidationError(_("Identificador de envio inválido."))
+        if "link_url" in value:
+            if (value.keys() - {"key", "text", "destination", "link_url", "reply_to"}
+                    or value.get("reply_to") or "link" not in self._cc_capabilities()):
+                raise ValidationError(_("Prévia indisponível para esta combinação."))
+            return box.send_interactive(ch.id, value.get("destination"), key, {
+                "kind": "link", "url": value["link_url"], "text": text,
+            }, route_revision=self.generation)
+        if value.keys() - {"key", "destination", "text", "reply_to", "upload", "mentions"}:
+            raise ValidationError(_("Parâmetros de envio inválidos."))
+        content = None
+        upload = value.get("upload")
+        if upload is None:
+            box._validate_text(text)
+        else:
+            if (not isinstance(upload, dict) or upload.keys() - {"raw", "name", "voice", "note"}
+                    or not isinstance(upload.get("raw"), bytes) or not isinstance(upload.get("name"), str)
+                    or not isinstance(text, str) or len(text) > 1024 or "\x00" in text):
+                raise ValidationError(_("Anexo ou legenda inválidos."))
+            content = prepare_file(upload["raw"], upload["name"], voice=upload.get("voice") is True,
+                                   note=upload.get("note") is True)
+            kind = content["kind"]
+            if ("file" if kind == "pdf" else kind) not in self._cc_capabilities():
+                raise ValidationError(_("Formato indisponível nesta conexão."))
+            if text and kind in ("voice", "ptv", "sticker"):
+                raise ValidationError(_("Voz, figurinha e nota de vídeo não admitem legenda."))
+
+        Msg = self.env["mail.message"].sudo()
+        parent = Msg
+        if value.get("reply_to"):
+            if type(value["reply_to"]) is not int or not (parent := Msg.browse(value["reply_to"]).exists()):
+                raise ValidationError(_("Citação inválida."))
+        mentions = self._mention_selection(ch, value)
+        dest = self._prepare_delivery(ch, value, parent, content)
+        prior = Msg.search([("cc_sender_id", "=", box.env.uid), ("cc_send_key", "=", key)], limit=1)
+        if prior:
+            file = prior._cc_file() if content and prior.cc_connection_id == self.connection_id else None
+            if (prior.cc_connection_id != self.connection_id or prior.cc_generation != self.generation
+                    or prior.cc_channel_id != ch or prior.cc_destination != dest or prior.cc_quote_id != parent
+                    or prior.cc_snapshot_id or prior.cc_revoked or prior.cc_expired or prior._plain() != text
+                    or prior[self._mention_field] != mentions
+                    or prior.cc_media_kind != (content["kind"] if content else False)
+                    or (content and (not file or file.name != content["name"]
+                                     or file.checksum != hashlib.sha1(content["raw"]).hexdigest()))):
+                raise ValidationError(_("Esta chave de envio já foi utilizada."))
+            return
+        self._check_action_key(box.env.uid, key)
+        msg = ch.sudo()._cc_add(text, "out", box.env.user.partner_id.id,
+                               connection=self.connection_id, generation=self.generation)
+        if msg._plain() != text:
+            raise ValidationError(_("Confira a formatação do texto."))
+        msg.write({
+            "cc_send_key": key, "cc_sender_id": box.env.uid, "cc_destination": dest,
+            "cc_quote_id": parent.id or False, "cc_state": "pending", self._mention_field: mentions,
+        })
+        if content:
+            msg._cc_attach(content)
+        ch.sudo().cc_latest_id = msg
+        self._schedule(msg)
+
+    def _check_action_key(self, uid, key):
+        """Adapters sharing their request namespace with other actions check it here."""
+
+
 class Adapter(models.AbstractModel):
     _inherit = "cc.whatsapp.adapter"
 
@@ -117,61 +233,18 @@ class Adapter(models.AbstractModel):
                 or not parent.cc_external_id or parent.cc_revoked or parent.cc_expired or parent.cc_media_kind
                 or parent.cc_state not in ("received", "accepted", "sent", "delivered", "read", "played")):
             raise AccessError(_("Citação indisponível nesta conexão."))
-        return dict(ref=parent.cc_external_id, text=_plain(parent), direction=parent.cc_direction, owner=self.owner)
+        return dict(ref=parent.cc_external_id, text=parent._plain(), direction=parent.cc_direction, owner=self.owner)
 
-    def _cc_send(self, box, ch, value):
-        if (value.keys() - {"key", "destination", "text", "reply_to", "upload", "mentions"}
-                or not isinstance(value.get("key"), str) or not re.fullmatch("[0-9a-f]{32}", value["key"])):
-            raise ValidationError(_("Parâmetros de envio inválidos."))
-        key, text = value["key"], value.get("text")
+    def _prepare_delivery(self, ch, value, parent, content):
         dest = self._destination(ch)
-        if not dest or dest != value.get("destination") or self.box_id != box or ch.cc_box_id != box:
+        if not dest or dest != value.get("destination"):
             raise AccessError(_("Confira o destino e a conexão da caixa."))
-        Msg = self.env["mail.message"].sudo()
-        parent = Msg
-        if value.get("reply_to"):
-            if type(value["reply_to"]) is not int or not (parent := Msg.browse(value["reply_to"]).exists()):
-                raise ValidationError(_("Citação inválida."))
         quoted = self._quoted(parent, ch)
-        upload = value.get("upload")
-        content = None
-        if upload is not None:
-            if (not isinstance(upload, dict) or "raw" not in upload or upload.keys() - {"raw", "name", "voice", "note"}
-                    or not isinstance(upload.get("name"), str)
-                    or not isinstance(text, str) or len(text) > 1024 or "\x00" in text or upload.get("note")):
-                raise ValidationError(_("Anexo ou legenda inválidos."))
-            content = prepare_file(upload["raw"], upload["name"], voice=upload.get("voice") is True)
-            kind = content["kind"]
-            if ("file" if kind == "pdf" else kind) not in self._cc_capabilities():
-                raise ValidationError(_("Formato indisponível nesta conexão."))
-        else:
-            box._validate_text(text)
-        mentions = self._mention_selection(ch, value)
         try:
-            self._protocol.validate(text, quoted, content and content["kind"], grouped=ch.cc_is_group)
+            self._protocol.validate(value["text"], quoted, content and content["kind"], grouped=ch.cc_is_group)
         except Invalid:
             raise ValidationError(_("Combinação de mídia, citação e legenda indisponível.")) from None
-        prior = Msg.search([("cc_sender_id", "=", box.env.uid), ("cc_send_key", "=", key)], limit=1)
-        if prior:
-            if (prior.cc_connection_id != self.connection_id or prior.cc_generation != self.generation
-                    or prior.cc_channel_id != ch or prior.cc_destination != dest or prior.cc_quote_id != parent
-                    or prior.cc_revoked or prior.cc_expired or _plain(prior) != text
-                    or prior.cc_wa_mention_keys != mentions
-                    or prior.cc_media_kind != (content["kind"] if content else False)
-                    or (content and (prior._cc_file().name != content["name"]
-                                     or prior._cc_file().raw != content["raw"]))):
-                raise ValidationError(_("Esta chave de envio já foi utilizada."))
-            return
-        msg = ch.sudo()._cc_add(text, "out", box.env.user.partner_id.id,
-                               connection=self.connection_id, generation=self.generation)
-        if _plain(msg) != text:
-            raise ValidationError(_("Confira a formatação do texto."))
-        msg.write(dict(cc_send_key=key, cc_sender_id=box.env.uid, cc_destination=dest,
-                       cc_quote_id=parent.id or False, cc_state="pending", cc_wa_mention_keys=mentions))
-        if content:
-            msg._cc_attach(content)
-        ch.sudo().cc_latest_id = msg
-        self._schedule(msg)
+        return dest
 
     def _eligible_message(self, msg):
         ch, sender = msg.cc_channel_id, msg.cc_sender_id
@@ -222,7 +295,7 @@ class Adapter(models.AbstractModel):
         reserved = "3EB0" + secrets.token_hex(9).upper() if self._reserve_id else False
         msg.write(dict(cc_state="uncertain", cc_external_id=reserved))
         self.box_id._notify_agents()
-        return msg.cc_destination, _plain(msg), quoted, media, reserved
+        return msg.cc_destination, msg._plain(), quoted, media, reserved
 
     def _confirm(self, msg, native, wire_text=None):
         if (not self.env.su or not native or msg.cc_connection_id != self.connection_id
@@ -240,7 +313,7 @@ class Adapter(models.AbstractModel):
                 # Merge only a verified native ID on the same connection. Preserve the original
                 # private file and the operator's durable intent, including the client key.
                 if (echo.cc_connection_id != self.connection_id or echo.cc_sender_id or echo.cc_revoked
-                        or echo.cc_expired or echo.cc_edited_at or _plain(echo) != (wire_text or _plain(msg))
+                        or echo.cc_expired or echo.cc_edited_at or echo._plain() != (wire_text or msg._plain())
                         or echo.cc_media_kind != msg.cc_media_kind):
                     return
                 if ch.cc_latest_id == echo:

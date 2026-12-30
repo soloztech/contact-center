@@ -45,9 +45,9 @@ class TestDebug(TransactionCase):
         )
         cls.events = cls.env["cc.debug.event"].sudo()
         server = (
-            cls.env["cc.waha.server"]
+            cls.env["cc.server"]
             .sudo()
-            .create({"name": "Test", "url": "https://example.invalid"})
+            .create({"provider": "waha", "name": "Test", "url": "https://example.invalid"})
         )
         cls.route = (
             cls.env["cc.waha.connection"]

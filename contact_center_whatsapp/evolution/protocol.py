@@ -10,7 +10,7 @@ from odoo.addons.contact_center_whatsapp.wire import Invalid, content, peer, pho
 from . import actions, groups
 
 CAPS = ("participants", "mentions", "forward", "react", "poll", "poll_multiple",
-        "start", "text", "reply", "receipts", "image", "audio", "video", "voice", "file")
+        "start", "text", "reply", "receipts", "image", "audio", "video", "voice", "voice_no_reply", "file")
 _MESSAGES = ("messages.upsert", "send.message")
 _EDITS = ("messages.edited", "send.message.update")
 _RECEIPTS = {"SERVER_ACK": "sent", "DELIVERY_ACK": "delivered", "READ": "read", "PLAYED": "played"}

@@ -32,6 +32,17 @@ class Group(models.Model):
     since = fields.Datetime()
     _sql_constraints = [("address", "unique(box_id,key)", "Group already configured.")]
 
+    def _participant_guests(self, keys):
+        """Connectors contribute guests matching exact addresses in this group."""
+        return self.env["mail.guest"]
+
+    def _participant_guest(self, keys):
+        self.ensure_one()
+        guests = self._participant_guests(list(keys))
+        if len(guests) > 1 or (guests and guests.cc_box_id != self.box_id):
+            raise ValidationError(_("Conflicting participant addresses."))
+        return guests
+
 
 class Inbox(models.Model):
     _inherit = "cc.inbox"

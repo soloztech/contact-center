@@ -53,7 +53,7 @@ def main(db):
         name="Bench", login="bench", groups_id=[(6, 0, [db.ref("contact_center.group_agent").id])],
     ))
     box = db["cc.inbox"].create(dict(name="Bench", user_ids=[(4, agent.id)]))
-    server = db["cc.waha.server"].create(dict(name="Fake", url=erp.ORIGIN))
+    server = db["cc.server"].create(dict(provider="waha", name="Fake", url=erp.ORIGIN))
     route = db["cc.waha.connection"].create(dict(
         owner=erp.OWNER, session="fixture", server_id=server.id, box_id=box.id,
         route_id=erp.ROUTE, enabled=True,

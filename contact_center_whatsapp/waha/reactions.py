@@ -1,7 +1,7 @@
 # License AGPL-3.0-or-later
 """One current reaction (including removal) per target and WhatsApp author."""
 
-from odoo import _, api, fields, models
+from odoo import _
 
 
 def _target(msg):
@@ -10,26 +10,8 @@ def _target(msg):
     return msg.cc_direction
 
 
-class Reaction(models.Model):
-    # Native mail.message.reaction requires a local partner/guest and an
-    # existing target; neither is guaranteed for an early WhatsApp update.
-    _name = "cc.waha.reaction"
-    _description = "WhatsApp reaction state"
-    _rec_name = "ref"
-
-    connection_id = fields.Many2one("cc.waha.connection", required=True, ondelete="cascade")
-    peer = fields.Char(required=True, index=True)
-    alternate = fields.Char(index="btree_not_null")
-    ref = fields.Char(required=True, index=True)
-    target = fields.Char(required=True)  # in/out or group-scoped speaker address
-    actor = fields.Char(required=True)  # in/out or stable group speaker ID
-    speaker_id = fields.Many2one("cc.waha.speaker", ondelete="cascade")
-    operation = fields.Char(required=True)
-    stamp_ms = fields.Float(required=True)
-    emoji = fields.Char()
-    _sql_constraints = [
-        ("scope", "unique(connection_id,peer,ref,target,actor)", "Repeated reaction.")
-    ]
+class Reaction:
+    __slots__ = ()
 
     def _expire_targets(self, messages):
         """Match the channel, direction and group author, never just a native ID."""
@@ -62,8 +44,8 @@ class Reaction(models.Model):
         return self.stamp_ms, not self.emoji, -self.id
 
 
-class Connection(models.Model):
-    _inherit = "cc.waha.connection"
+class Connection:
+    __slots__ = ()
 
     def _reactions(self, peers, domain):
         return self.env["cc.waha.reaction"].search(
@@ -185,52 +167,32 @@ class Connection(models.Model):
                 item["authors"].append(row.speaker_id.guest_id.name or ch.cc_guest_id.name)
         return {mid: list(items.values()) for mid, items in counts.items()}
 
-
-class Inbox(models.Model):
-    _inherit = "cc.inbox"
-
-    @api.model
-    def get_messages(self, channel_id, before=False, limit=50):
-        rows = super().get_messages(channel_id, before, limit)
-        if not rows:
-            return rows
-        messages = self.env["mail.message"].sudo().browse([r["id"] for r in rows])
+    def _message_rows(self, panel, rows, messages):
         ch = messages.cc_channel_id
-        conn = ch.cc_box_id._connections()
-        if conn:
-            owned = messages.filtered(lambda m: m.cc_connection_id == conn.connection_id)
-            if not owned:
-                return rows
-            page = rows
-            if len(owned) != len(messages):
-                ids = set(owned.ids)
-                page = [row for row in rows if row["id"] in ids]
-            messages = owned
-            peers = conn._addresses(ch)
-            reactions = conn._reaction_summary(ch, messages, peers)
-            live = conn._can_send()
-            for row, msg in zip(page, messages):
-                if live:
-                    row.update(msg._waha_controls(conn))
-                row["reactions"] = reactions.get(row["id"], [])
-            self._action_controls(page, messages, conn, peers)
-            if ch.cc_is_group:
-                totals = (
-                    self.env["cc.waha.group.receipt"]
-                    .sudo()
-                    ._summaries(conn._group_for_channel(ch, history=True), messages)
-                )
-                for row, msg in zip(page, messages):
-                    if (
-                        msg.cc_direction == "out"
-                        and not msg.cc_revoked
-                        and msg.cc_external_id in totals
-                    ):
-                        counts = totals[msg.cc_external_id]
-                        row["group_receipts"] = dict(
-                            counts,
-                            played=counts["played"]
-                            if msg.cc_media_kind in ("voice", "audio")
-                            else 0,
-                        )
-        return rows
+        peers = self._addresses(ch)
+        reactions = self._reaction_summary(ch, messages, peers)
+        live = self._can_send()
+        for row, msg in zip(rows, messages):
+            if live:
+                row.update(msg._waha_controls(self))
+            row["reactions"] = reactions.get(row["id"], [])
+        panel._action_controls(rows, messages, self, peers)
+        if ch.cc_is_group:
+            totals = (
+                self.env["cc.waha.group.receipt"]
+                .sudo()
+                ._summaries(self._group_for_channel(ch, history=True), messages)
+            )
+            for row, msg in zip(rows, messages):
+                if (
+                    msg.cc_direction == "out"
+                    and not msg.cc_revoked
+                    and msg.cc_external_id in totals
+                ):
+                    counts = totals[msg.cc_external_id]
+                    row["group_receipts"] = dict(
+                        counts,
+                        played=counts["played"]
+                        if msg.cc_media_kind in ("voice", "audio")
+                        else 0,
+                    )

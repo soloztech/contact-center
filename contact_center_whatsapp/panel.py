@@ -11,35 +11,39 @@ from .wire import Invalid
 class Inbox(models.Model):
     _inherit = "cc.inbox"
 
-    # Prefetch the selected routes for the full document chooser in one query.
-    whatsapp_outbound_ids = fields.One2many(
-        "cc.connection", "box_id", domain=[("outbound", "=", True)], groups="base.group_system",
-    )
+    # Prefetch the links for the full document chooser, including changes of route.
+    whatsapp_connection_ids = fields.One2many("cc.connection", "box_id", groups="base.group_system")
 
     def _can_send_documents(self, ch):
-        link = ch.cc_box_id.sudo().whatsapp_outbound_ids
+        link = ch.cc_box_id.sudo().whatsapp_connection_ids.filtered("outbound")
         if link:
             model = link._provider_models().get(link.provider)
-            if model and getattr(self.env[model], "_cc_whatsapp", False):
-                return not ch.cc_is_group and link._selected() and "file" in self.env[model]._protocol.CAPS
+            adapter = self.env[model] if model and model in self.env else None
+            if getattr(adapter, "_cc_whatsapp", False):
+                return (not ch.cc_is_group and ch.cc_box_id.active and link._selected()
+                        and adapter._supports_documents())
         return super()._can_send_documents(ch)
 
     def _contact_phone(self, ch):
-        adapter = ch.cc_box_id._live_adapter()
-        if not getattr(adapter, "_cc_whatsapp", False):
+        adapter, live = ch.cc_box_id._routes().get(ch.cc_box_id.id, (False, False))
+        if (not getattr(adapter, "_cc_whatsapp", False) or not adapter.enabled
+                or (not live and adapter._cc_direct)):
             return super()._contact_phone(ch)
-        return adapter._phone(ch)
+        return adapter._phone(adapter._addresses(ch))
 
     def _document_route(self, ch, partner):
         adapter = ch.cc_box_id._live_adapter()
         if not getattr(adapter, "_cc_whatsapp", False):
             return super()._document_route(ch, partner)
-        destination = adapter._destination(ch)
-        phone = adapter._phone(ch)
-        if not phone or destination != "pn:" + phone[1:] or not self._can_manage_contact(ch):
-            raise AccessError(_("Confirme o telefone, o titular e a participação no atendimento."))
+        if ch.cc_is_group or not self._can_manage_contact(ch) or "file" not in adapter._cc_capabilities():
+            raise AccessError(_("Confira a permissão de envio desta conversa."))
+        addresses = adapter._addresses(ch)
+        phone = adapter._phone(addresses)
+        if not phone or (adapter._prefer_phone and addresses[0] != adapter._prefix() + "pn:" + phone[1:]):
+            raise UserError(_("Confirme o telefone e o titular da conversa."))
         self._check_document_phone(partner, phone)
-        return destination, phone, f"{adapter.connection_id.id}:{adapter.generation}"
+        # Keep the same first destination used by the panel and the reservation.
+        return addresses[0][len(adapter._prefix()):], phone, adapter
 
     @api.model
     def _cron_retention(self):
@@ -48,101 +52,124 @@ class Inbox(models.Model):
         self.env["cc.whatsapp.receipt"]._transient_vacuum()
         return result
 
+    @api.depends("active", "whatsapp_connection_ids.outbound")
+    @api.depends_context("uid", "lang")
     def _compute_delivery_notice(self):
         super()._compute_delivery_notice()
         for bid, (adapter, live) in self._routes().items():
-            if getattr(adapter, "_cc_whatsapp", False) and adapter.box_id.active:
-                mode = _("Envio real habilitado") if live else _("Envio desabilitado")
-                self.browse(bid).delivery_notice = f"{adapter._description} · {mode}"
-
-    @api.model
-    def get_panel(self, focus_id=False, filters=None, offset=0, draft_ids=None):
-        data = super().get_panel(focus_id, filters, offset, draft_ids)
-        registry = self.env["cc.connection"]._provider_models()
-        boxes = {}
-        for box in data["boxes"]:
-            model = registry.get(box.get("provider"))
-            if model and getattr(self.env[model], "_cc_whatsapp", False):
-                box.update(service="WhatsApp", address_type="phone")
-                if box["mode"] == "live":
-                    boxes[box["id"]] = box
-        if not boxes:
-            return data
-        rows = {r["id"]: r for r in [*data["conversations"], data["focus"]]
-                if r and r["box_id"] in boxes}
-        if not rows:
-            return data
-        routes = self.env["cc.connection"].sudo().search([
-            ("box_id", "in", list(boxes)), ("outbound", "=", True),
-        ])
-        prefixes = {c.box_id.id: "whatsapp:" + c.account + ":" for c in routes}
-        blocked = self.env["cc.address.review"]._blocked_keys(self.browse(list(boxes)))
-        for alias in self.env["cc.alias"].sudo().search([
-            ("channel_id", "in", list(rows)), ("box_id", "in", list(boxes)),
-        ], order="id"):
-            prefix = prefixes.get(alias.box_id.id)
-            if not prefix or not alias.key.startswith(prefix):
+            if not getattr(adapter, "_cc_whatsapp", False) or not adapter.box_id.active:
                 continue
-            row = rows[alias.channel_id.id]
-            addr = alias.key[len(prefix):]
-            if addr.startswith("group:") and row["kind"] == "group":
-                if row.get("group_mode") == "reply" and not row["read_only"]:
-                    row.update(destination=addr, destination_label=row["name"],
-                               mentions=self.env.uid in row["member_ids"])
-            elif addr.startswith(("pn:", "lid:")) and row["kind"] != "group":
-                if "destination" not in row or addr.startswith("pn:"):
-                    row["destination"] = addr
-                    row["destination_label"] = "+" + addr[3:] if addr.startswith("pn:") else addr
-            if (alias.box_id.id, alias.key) in blocked:
-                row["blocked"] = True
-            elif "photo" in boxes[alias.box_id.id]["capabilities"] and row.get("group_mode") != "off":
-                row["can_photo"] = True
-        return data
+            label = adapter._cc_provider_label
+            if not adapter._cc_direct and self.env.user.has_group(adapter._cc_config_group):
+                label += " · " + adapter.session
+            if not adapter.enabled:
+                mode = _("Conexão desativada. Recepção e envio bloqueados.")
+            elif live:
+                mode = _("Recepção e envio real habilitados. As respostas vão para o WhatsApp.")
+            else:
+                mode = _("Recepção habilitada. Envio bloqueado. Apenas notas internas.")
+            self.browse(bid).delivery_notice = f"{label} — {mode}"
+
+    def _panel_routes(self, rows, routes):
+        options = super()._panel_routes(rows, routes)
+        prefixes, tools = {}, {}
+        for bid, (adapter, live) in routes.items():
+            if not getattr(adapter, "_cc_whatsapp", False):
+                continue
+            box = options[bid]
+            box.update(service="WhatsApp", address_type="phone")
+            if live:
+                prefixes[bid] = adapter._prefix()
+                if "communication" in box["capabilities"]:
+                    box["communication"] = adapter._communication_options()
+            if "photo" in box["capabilities"] and hasattr(adapter, "_panel_thumbnails"):
+                tools.setdefault(adapter._name, {})[bid] = adapter
+        visible = {r["id"]: r for r in rows if r["box_id"] in prefixes}
+        if visible:
+            blocked = self.env["cc.address.review"]._blocked_keys(self.browse(list(prefixes)))
+            for alias in self.env["cc.alias"].sudo().search([
+                ("channel_id", "in", list(visible)), ("box_id", "in", list(prefixes)),
+            ], order="id"):
+                bid = alias.box_id.id
+                prefix = prefixes[bid]
+                if not alias.key.startswith(prefix):
+                    continue
+                row = visible[alias.channel_id.id]
+                address = alias.key[len(prefix):]
+                if (bid, alias.key) in blocked:
+                    row["blocked"] = True
+                adapter = routes[bid][0]
+                caps = options[bid]["capabilities"]
+                if address.startswith("group:") and row["kind"] == "group":
+                    reply = row.get("group_mode") == "reply" and not row["read_only"]
+                    if reply and not row.get("blocked"):
+                        row.update(destination=address, destination_label=row["name"])
+                        if "mentions" in caps:
+                            row["mentions"] = self.env.uid in row["member_ids"]
+                elif address.startswith(("pn:", "lid:")) and row["kind"] != "group":
+                    if "destination" not in row or (adapter._prefer_phone and address.startswith("pn:")):
+                        row["destination"] = address
+                        row["destination_label"] = "+" + address[3:] if address.startswith("pn:") else address
+                if "photo" in caps and row.get("group_mode") != "off":
+                    row["can_photo"] = not row.get("blocked")
+        if tools and rows:
+            for model, boxes in tools.items():
+                self.env[model]._panel_thumbnails(
+                    {r["id"]: r for r in rows if r["box_id"] in boxes}, boxes,
+                )
+        return options
 
     @api.model
     def get_messages(self, channel_id, before=False, limit=50):
         rows = super().get_messages(channel_id, before, limit)
-        if rows:
-            self._wa_action_rows(rows)
+        if not rows:
+            return rows
+        # The sender may have changed. Resolve the original routes once for this page.
+        Msg = self.env["mail.message"].sudo()
+        messages = Msg.browse([row["id"] for row in rows])
+        links = messages.cc_connection_id.filtered(lambda link: link.network == "whatsapp")
+        if not links:
+            return rows
+        pages = {}
+        for msg, row in zip(messages, rows):
+            if msg.cc_connection_id:
+                pages.setdefault(msg.cc_connection_id.id, []).append(row)
+        for lid, adapter in links._adapters().items():
+            if not getattr(adapter, "_cc_whatsapp", False):
+                continue
+            page = pages[lid]
+            owned = Msg.browse([row["id"] for row in page])
+            if owned.cc_channel_id.cc_box_id == adapter.box_id:
+                adapter._message_rows(self, page, owned)
         return rows
 
 
-class Adapter(models.AbstractModel):
-    _inherit = "cc.whatsapp.adapter"
+class WhatsApp(models.AbstractModel):
+    _inherit = "cc.whatsapp.base"
 
-    def _phone(self, ch):
-        addresses = self._addresses(ch)
+    def _phone(self, addresses):
         prefix = self._prefix() + "pn:"
         phones = {address[len(prefix):] for address in addresses if address.startswith(prefix)}
         if len(phones) == 1 and not self._blocked(addresses):
-            return "+" + phones.pop()
+            number = phones.pop()
+            if re.fullmatch(r"[1-9][0-9]{7,14}", number):
+                return "+" + number
         return ""
 
     def _cc_start(self, box, phone):
+        """Open a verified direct conversation without sending a message."""
         if not isinstance(phone, str) or len(phone) > 40:
             raise ValidationError(_("Telefone inválido."))
         number = re.sub(r"[ ().-]", "", phone.strip()).removeprefix("+")
-        if not re.fullmatch(r"[1-9][0-9]{7,14}", number) or number == self.owner:
+        if not re.fullmatch(r"[1-9][0-9]{7,14}", number) or "pn:" + number == self.connection_id.account:
             raise ValidationError(_("Confira o telefone com DDI."))
-        try:
-            call = self._client()
-            self._verify(call)
-            peer, lid = self._protocol.lookup(call, self.session, number)
-            if peer != "pn:" + number or (lid is not None and not re.fullmatch(r"lid:[1-9][0-9]{4,19}", lid)):
-                raise Invalid()
-        except (ValueError, KeyError, TypeError, OSError):
-            raise UserError(_("Não foi possível confirmar o número e a conta.")) from None
-        box._lock_team_access()
-        self.env.cr.execute("SELECT id FROM " + self._table + " WHERE id=%s FOR SHARE", [self.id])
-        if not self.env.cr.fetchone() or not self._can_send() or self.box_id != box:
+        keys = {self._prefix() + peer for peer in self._lookup_addresses(box, number)}
+        if not self._can_send() or self.box_id != box:
             raise AccessError(_("Conexão indisponível."))
-        keys = {self._prefix() + peer}
-        if lid:
-            keys.add(self._prefix() + lid)
         if self._blocked(keys):
             return {"blocked": True}
         try:
-            ch, keys, _learned = box.sudo()._resolve(keys)
+            ch, keys, _learned = self._resolve_peers(keys)
         except AddressConflict:
             return {"blocked": True}
         if self._blocked(keys):
@@ -157,3 +184,25 @@ class Adapter(models.AbstractModel):
         ]).write({"archived": False})
         box._notify_agents()
         return {"id": ch.id}
+
+
+class Adapter(models.AbstractModel):
+    _inherit = "cc.whatsapp.adapter"
+
+    def _supports_documents(self):
+        return "file" in self._protocol.CAPS
+
+    def _lookup_addresses(self, box, number):
+        try:
+            call = self._client()
+            self._verify(call)
+            peer, lid = self._protocol.lookup(call, self.session, number)
+            if peer != "pn:" + number or (lid is not None and not re.fullmatch(r"lid:[1-9][0-9]{4,19}", lid)):
+                raise Invalid()
+        except (ValueError, KeyError, TypeError, OSError):
+            raise UserError(_("Não foi possível confirmar o número e a conta.")) from None
+        box._lock_team_access()
+        self.env.cr.execute("SELECT id FROM " + self._table + " WHERE id=%s FOR SHARE", [self.id])
+        if not self.env.cr.fetchone():
+            raise AccessError(_("Conexão indisponível."))
+        return (peer, lid) if lid else (peer,)

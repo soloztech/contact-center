@@ -5,18 +5,15 @@ import re
 from datetime import timedelta
 from urllib.parse import quote
 
-from odoo import _, api, fields, models
+from odoo import _, fields
 from odoo.exceptions import AccessError
 
 from .gows import group_key, jid, peer_prefix
 from .transport import Unconfirmed
 
 
-class Group(models.Model):
-    _inherit = "cc.waha.group"
-
-    # Cache the projection, not the provider's directory. No prefetch on webhooks.
-    participant_cache = fields.Json(copy=False, prefetch=False, groups="base.group_no_one")
+class Group:
+    __slots__ = ()
 
     def write(self, vals):
         if {"policy_id", "jid", "connection_id"} & vals.keys():
@@ -94,8 +91,8 @@ class Group(models.Model):
         return items
 
 
-class Inbox(models.Model):
-    _inherit = "cc.inbox"
+class Inbox:
+    __slots__ = ()
 
     def _participant_group(self, channel_id):
         ch = self._checked(channel_id)

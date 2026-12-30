@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <templates xml:space="preserve">
-    <t t-name="contact_center_whatsapp_waha.Groups" owl="1">
+    <t t-name="contact_center_whatsapp.Groups" owl="1">
         <section class="o_action o_cc_groups" t-att-aria-busy="s.busy ? 'true' : 'false'">
             <div class="cc_wrap">
                 <h2>Grupos do WhatsApp</h2>
@@ -11,7 +11,7 @@
                 </p>
                 <div class="cc_tools mb-3">
                     <button class="btn btn-outline-secondary" t-att-disabled="s.busy" t-on-click="() => this.load(-1)">Configurados</button>
-                    <button class="btn btn-primary" t-att-disabled="s.busy || !s.box || s.group_policy === 'none'" t-on-click="() => this.load(0)"><i class="fa fa-search"/> Buscar na WAHA</button>
+                    <button class="btn btn-primary" t-att-disabled="s.busy || !s.box || s.group_policy === 'none'" t-on-click="() => this.load(0)"><i class="fa fa-search"/> Buscar no WhatsApp</button>
                     <button t-if="s.can_admin" class="btn btn-outline-secondary" t-att-disabled="s.busy"
                             t-on-click="() => this.editGroup()">Novo grupo</button>
                     <input class="form-control" type="search" t-model="s.q" placeholder="Filtrar nesta página" aria-label="Filtrar nesta página"/>
@@ -20,7 +20,7 @@
                     <p t-if="s.result" class="alert alert-info" role="status">
                         Última alteração no WhatsApp
                         <span t-if="s.result === 'pending'">aguardando confirmação. Atualize o resultado antes de repetir.</span>
-                        <span t-elif="s.result === 'accepted'">confirmada. Use “Buscar na WAHA” para atualizar a lista.</span>
+                        <span t-elif="s.result === 'accepted'">confirmada. Use “Buscar no WhatsApp” para atualizar a lista.</span>
                         <span t-elif="s.result === 'failed'">bloqueada. Confira permissões, sessão e participante.</span>
                         <span t-else="">sem confirmação. Confira no aparelho antes de repetir.</span>
                         <button type="button" class="btn btn-link" t-att-disabled="s.busy" t-on-click="() => this.load(-1)">Atualizar resultado</button>

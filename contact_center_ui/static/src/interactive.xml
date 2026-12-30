@@ -99,7 +99,7 @@
                     t-on-click="() => this.toggle(item.name)">
                 <bdi t-esc="item.name"/><strong t-if="!poll.untracked" t-esc="item.votes"/>
             </button>
-            <small t-if="poll.untracked">Confira os votos no WhatsApp.</small>
+            <small t-if="poll.untracked">Confira os votos na conta da caixa.</small>
             <small t-if="poll.failed" role="status">Alguns votos não puderam ser confirmados.</small>
             <small t-if="canVote">O voto é da conta da caixa.</small>
             <button t-if="canVote and changed" type="button" class="cc_primary"

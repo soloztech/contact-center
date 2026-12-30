@@ -19,8 +19,8 @@ class TestAdapterHooks(HttpCase):
     @mute_logger("werkzeug")
     def _exercise(self, provider, instance_id, event, **invalid):
         box = self.env["cc.inbox"].sudo().create({"name": "Webhook test"})
-        server = self.env["cc.whatsapp.server"].sudo().create(
-            {"name": "Test", "url": "https://example.invalid"}
+        server = self.env["cc.server"].sudo().create(
+            {"provider": provider, "name": "Test", "url": "https://example.invalid"}
         )
         route = self.env["cc.%s.connection" % provider].sudo().create(dict(
             box_id=box.id, server_id=server.id, owner="990000000001", session="trial",
@@ -81,7 +81,9 @@ class TestAdapterHooks(HttpCase):
     @mute_logger("werkzeug")
     def test_waha_native_bot_is_not_a_phone(self):
         box = self.env["cc.inbox"].sudo().create({"name": "Native bot"})
-        server = self.env["cc.waha.server"].sudo().create(dict(name="Fixture", url="https://example.invalid"))
+        server = self.env["cc.server"].sudo().create(
+            dict(provider="waha", name="Fixture", url="https://example.invalid")
+        )
         route = self.env["cc.waha.connection"].sudo().create(dict(
             box_id=box.id, server_id=server.id, owner="990000000001@c.us", session="bot-test", enabled=True,
         ))

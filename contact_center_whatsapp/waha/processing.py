@@ -2,7 +2,7 @@
 """Private, short-lived inputs for deferred calls. Scheduling belongs to the extension."""
 from datetime import datetime, timedelta
 
-from odoo import SUPERUSER_ID, _, api, fields, models
+from odoo import SUPERUSER_ID, _, api, fields
 from odoo.addons.contact_center.inbox import AddressConflict
 from odoo.exceptions import AccessError, UserError
 
@@ -13,18 +13,8 @@ FAMILY = {"event": "inbound", "capture": "media", "send": "outbound",
 LIFETIME = timedelta(days=1)
 
 
-class Work(models.Model):
-    _name = "cc.waha.work"
-    _description = "Private WAHA operation inputs"
-    _rec_name = "operation"
-
-    connection_id = fields.Many2one("cc.waha.connection", required=True, ondelete="cascade")
-    generation = fields.Char(required=True)
-    operation = fields.Char(required=True)
-    target_id = fields.Integer(index=True)
-    card_ref = fields.Char(index="btree_not_null")
-    actor_id = fields.Many2one("res.users", required=True, ondelete="cascade")
-    params = fields.Json(prefetch=False)
+class Work:
+    __slots__ = ()
 
     @api.model
     def _capture_active(self, ticket_id, mid):
@@ -59,8 +49,8 @@ class Work(models.Model):
         expired.unlink()
 
 
-class Connection(models.Model):
-    _inherit = "cc.waha.connection"
+class Connection:
+    __slots__ = ()
 
     def _defer(self, operation, target=0, params=None, actor=SUPERUSER_ID):
         family = FAMILY[operation]
@@ -83,8 +73,8 @@ class Connection(models.Model):
         return True
 
 
-class Inbox(models.Model):
-    _inherit = "cc.inbox"
+class Inbox:
+    __slots__ = ()
 
     def _retention_pending_sql(self):
         self.env["cc.waha.action"].flush_model(["message_id", "state"])

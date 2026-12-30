@@ -10,18 +10,17 @@ from datetime import timedelta
 from urllib.parse import quote, urlencode
 
 
-from odoo import SUPERUSER_ID, _, api, fields, models
+from odoo import SUPERUSER_ID, _, api, fields
 from odoo.addons.contact_center.avatar import picture
-from odoo.addons.contact_center.inbox import CHANNEL
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tools.image import image_process
 from odoo.tools.misc import hmac
 
+from ..groups import TAG
 from .gows import group_key, peer_prefix
 from .transport import Unconfirmed
 
 _logger = logging.getLogger(__name__)
-TAG = re.compile(r"(?<!\S)@[\w-]+")
 PHONE = re.compile(r"[1-9]\d{7,14}", re.ASCII)
 LOOKUP_ERRORS = (Unconfirmed, KeyError, TypeError, ValueError, AttributeError)
 
@@ -54,16 +53,9 @@ def _picture(result, field):
         raise Unconfirmed() from None
 
 
-class Avatar(models.Model):
+class Avatar:
     """Short-lived channel thumbnail. Members' personal photos are never stored."""
-    _name = "cc.waha.avatar"
-    _description = "Private WAHA conversation thumbnail"
-
-    channel_id = fields.Many2one(CHANNEL, required=True, ondelete="cascade")
-    generation = fields.Char(required=True)
-    image = fields.Binary(attachment=False, required=True)
-
-    _sql_constraints = [("channel_unique", "unique(channel_id)", "One thumbnail per conversation.")]
+    __slots__ = ()
 
     @api.model
     def _visible(self, ids):
@@ -77,29 +69,8 @@ class Avatar(models.Model):
         self.sudo().search([("create_date", "<=", fields.Datetime.now() - timedelta(days=1))]).unlink()
 
 
-class Inbox(models.Model):
-    _inherit = "cc.inbox"
-
-    def _group_tools(self, rows, routes):
-        photos = {bid for bid, route in routes.items() if _enabled(route, "PHOTOS")}
-        mentions = {bid for bid, route in routes.items() if _enabled(route, "MENTIONS")}
-        if not photos and not mentions:
-            return
-        for row in rows.values():
-            if row.get("blocked") or row.get("group_mode") == "off":
-                continue
-            if row["box_id"] in photos:
-                row["can_photo"] = True
-            if (row["box_id"] in mentions and row.get("group_mode") == "reply"
-                    and not row.get("read_only") and self.env.uid in row["member_ids"]):
-                row["mentions"] = True
-
-        ids = [row["id"] for row in rows.values() if row.get("can_photo") and not row.get("contact")]
-        if ids:
-            for thumb in self.env["cc.waha.avatar"]._visible(ids):
-                row = rows[thumb.channel_id.id]
-                if thumb.generation == routes[row["box_id"]].generation:
-                    row["avatar"] = f"/contact-center/avatar/{row['id']}/w{thumb.id}"
+class Inbox:
+    __slots__ = ()
 
     def _avatar_bytes(self, channel_id, version):
         if not version.startswith("w"):
@@ -117,7 +88,7 @@ class Inbox(models.Model):
         box = ch.cc_box_id
         conn = box._connections()
         peers = conn and conn._addresses(ch)
-        if (not _enabled(conn, feature) or not peers or conn._disputed(peers)
+        if (not _enabled(conn, feature) or not peers or conn._blocked(peers)
                 or self.env.user not in box._eligible()):
             raise AccessError(_("Operação indisponível nesta caixa."))
         group = self._participant_group(channel_id) if ch.cc_is_group else None
@@ -191,24 +162,9 @@ class Inbox(models.Model):
                 Avatar.create(dict(channel_id=ch.id, generation=conn.generation, image=base64.b64encode(raw)))
         return image
 
-    def _mention_selection(self, ch, value):
-        choices = value.get("mentions", [])
-        if choices == []:
-            return False
-        if (not isinstance(choices, list) or not 1 <= len(choices) <= 32
-                or any(not isinstance(k, str) or not re.fullmatch("[a-f0-9]{64}", k) for k in choices)
-                or len(set(choices)) != len(choices) or value.get("upload") is not None
-                or not isinstance(value.get("text"), str) or not TAG.search(value["text"])):
-            raise ValidationError(_("Selecione os participantes de uma mensagem de texto."))
-        if not ch.cc_is_group or not _enabled(self._connections(), "MENTIONS"):
-            raise AccessError(_("Esta conversa não aceita menções."))
-        return choices
 
-
-class Message(models.Model):
-    _inherit = "mail.message"
-
-    cc_group_mentions = fields.Json(groups="base.group_system", copy=False, prefetch=False)
+class Message:
+    __slots__ = ()
 
     def _reserve(self, client, ref, check):
         if check or not self.cc_group_mentions:
@@ -265,8 +221,19 @@ def _validate_change(action, target, text, phone):
         raise ValidationError(_("Telefone inesperado."))
 
 
-class Connection(models.Model):
-    _inherit = "cc.waha.connection"
+class Connection:
+    __slots__ = ()
+
+    def _panel_thumbnails(self, rows, routes):
+        for row in rows.values():
+            if not row.get("blocked") and row.get("group_mode") != "off":
+                row["can_photo"] = True
+        ids = [row["id"] for row in rows.values() if row.get("can_photo") and not row.get("contact")]
+        if ids:
+            for thumb in self.env["cc.waha.avatar"]._visible(ids):
+                row = rows[thumb.channel_id.id]
+                if thumb.generation == routes[row["box_id"]].generation:
+                    row["avatar"] = f"/contact-center/avatar/{row['id']}/w{thumb.id}"
 
     def _allows_admin(self):
         return self.box_id.group_policy != "none" and _enabled(self, "GROUP_ADMIN") and self._can_send()
@@ -276,8 +243,8 @@ class Connection(models.Model):
         if not self._allows_admin() or (target and self._group(target).mode != "reply"):
             raise AccessError(_("Confira a permissão para administrar este grupo."))
 
-    def group_options(self, offset=-1):
-        data = super().group_options(offset)
+    def _wa_group_options(self, offset=-1):
+        data = super()._wa_group_options(offset)
         if self._allows_admin():
             last = self.env["cc.waha.group.change"].sudo().search(
                 [("connection_id", "=", self.id), ("user_id", "=", self.env.uid)],
@@ -286,7 +253,7 @@ class Connection(models.Model):
             data.update(can_admin=True, result=last.state or "")
         return data
 
-    def change_group(self, action, target, text, phone, key, confirmed):
+    def _wa_change_group(self, action, target, text, phone, key, confirmed):
         self = self.with_context({}, allowed_company_ids=[self.env.company.id])
         _validate_change(action, target, text, phone)
         if confirmed is not True or not isinstance(key, str) or not re.fullmatch("[a-f0-9]{32}", key):
@@ -315,22 +282,9 @@ class Connection(models.Model):
         return "pending"
 
 
-class GroupChange(models.Model):
+class GroupChange:
     """Private receipt for an explicit action, without a copy of participant data."""
-    _name = "cc.waha.group.change"
-    _description = "WhatsApp group action"
-    _rec_name = "action"
-
-    connection_id = fields.Many2one("cc.waha.connection", index=True, required=True, ondelete="cascade")
-    user_id = fields.Many2one("res.users", required=True, ondelete="cascade")
-    action = fields.Char(required=True)
-    generation = fields.Char(required=True)
-    target = fields.Char()
-    digest = fields.Char(required=True)
-    key = fields.Char(required=True)
-    state = fields.Selection([(v, v) for v in ("pending", "unknown", "accepted", "failed")],
-                             required=True, default="pending")
-    _sql_constraints = [("request", "unique(user_id,key)", "Duplicate group action.")]
+    __slots__ = ()
 
     def _actor(self):
         self.ensure_one()

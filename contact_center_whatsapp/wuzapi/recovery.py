@@ -6,7 +6,7 @@ import logging
 from functools import partial
 from urllib.parse import urlencode
 
-from odoo import SUPERUSER_ID, _, api, models
+from odoo import SUPERUSER_ID, _, api
 from odoo.addons.contact_center_whatsapp.events import _attach
 from odoo.addons.contact_center_whatsapp.groups import jid as to_jid
 from odoo.addons.contact_center_whatsapp.recovery import LIMIT, MAX_BYTES
@@ -16,8 +16,8 @@ from odoo.exceptions import UserError
 _logger = logging.getLogger(__name__)
 
 
-class Connection(models.Model):
-    _inherit = "cc.wuzapi.connection"
+class Connection:
+    __slots__ = ()
 
     def _history(self, call, peer, start, stop):
         jid = to_jid(peer)
@@ -75,7 +75,6 @@ class Connection(models.Model):
         if not sep or not prefix.startswith("data:") or not prefix.endswith(";base64"):
             raise Invalid()
         return encoded
-
 
     def _receive_media(self, msg, media):
         super()._receive_media(msg, media)

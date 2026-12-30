@@ -12,9 +12,9 @@ from psycopg2.errors import SerializationFailure
 
 from odoo.exceptions import AccessError, ValidationError
 
-from ..actions import _dispatch
-from ..interactive import _build, _encode, incoming_card
-from ..transport import Client
+from odoo.addons.contact_center_whatsapp.waha.actions import _dispatch
+from odoo.addons.contact_center_whatsapp.waha.interactive import _build, _encode, incoming_card
+from odoo.addons.contact_center_whatsapp.waha.transport import Client
 from .test_waha import WahaCase
 
 
@@ -35,7 +35,9 @@ class TestInteractive(WahaCase):
         self.destination = "pn:990000000002"
 
     def send(self, data, key="b"):
-        return self.panel.send_interactive(self.ch.id, self.destination, key * 32, data)
+        return self.panel.send_interactive(
+            self.ch.id, self.destination, key * 32, data, route_revision=self.route.generation,
+        )
 
     def latest(self):
         return self.env["cc.waha.action"].sudo().search(
@@ -96,7 +98,9 @@ class TestInteractive(WahaCase):
         with patch.dict(os.environ, {self.flag: "0"}), self.assertRaises(AccessError):
             self.send(self.poll)
         with self.assertRaises(AccessError):
-            self.panel.send_interactive(self.ch.id, "pn:000", "b" * 32, self.poll)
+            self.panel.send_interactive(
+                self.ch.id, "pn:000", "b" * 32, self.poll, route_revision=self.route.generation,
+            )
         self.send(self.poll)
         msg = self.ch.cc_latest_id
         with patch.dict(os.environ, {self.flag: "0"}):
@@ -400,7 +404,7 @@ class TestInteractive(WahaCase):
         action, value = self.list_action()
         reply = {"id": "true_990000000007@c.us_BAD"}
         with patch.object(Client, "verify"), patch.object(Client, "request", return_value=reply) as send, \
-                patch("odoo.addons.contact_center_whatsapp_waha.actions._logger.warning"):
+                patch("odoo.addons.contact_center_whatsapp.waha.actions._logger.warning"):
             registry = SimpleNamespace(cursor=lambda: nullcontext(self.env.cr))
             _dispatch(registry, action.id, value)
             _dispatch(registry, action.id, value)
@@ -443,15 +447,18 @@ class TestInteractive(WahaCase):
     def test_automatic_card_preserves_text_and_skips_remote_metadata(self):
         url = "https://example.com/ajuda"
         text = "Confira aqui " + url
-        values = dict(key="d"*32, text=text, link_url=url, destination=self.destination)
+        values = dict(key="d"*32, text=text, link_url=url, destination=self.destination,
+                      route_revision=self.route.generation)
         with patch.object(Client, "request", side_effect=AssertionError("No HTTP in composer")):
             self.panel.perform(self.ch.id, "send", values)
             self.panel.perform(self.ch.id, "send", values)
         action = self.latest()
         self.assertEqual(action.kind, "link")
         with self.assertRaises(ValidationError):
-            self.panel.perform(self.ch.id, "send", dict(text=text, key=values["key"], destination=self.destination))
-        from ..interactive import _link_preview
+            plain = values.copy()
+            plain.pop("link_url")
+            self.panel.perform(self.ch.id, "send", plain)
+        from odoo.addons.contact_center_whatsapp.waha.interactive import _link_preview
         data = _link_preview(text, url)
         self.assertEqual(data["text"], text)
         self.assertEqual(data["preview"]["title"], "example.com")
@@ -526,11 +533,17 @@ class TestInteractive(WahaCase):
         ballot, = other.cc_interactive["ballots"].values()
         self.assertEqual(ballot["selected"], ["Manhã"])
         with self.assertRaises(AccessError):
-            self.panel.send_interactive(ch.id, "group:12077701", "c" * 32,
-                                        dict(kind="vote", message_id=poll.id, votes=["Manhã"]))
+            self.panel.send_interactive(
+                ch.id, "group:12077701", "c" * 32,
+                dict(kind="vote", message_id=poll.id, votes=["Manhã"]),
+                route_revision=self.route.generation,
+            )
         with self.assertRaises(AccessError):
-            self.panel.send_interactive(ch.id, "group:12077701", "d" * 32,
-                                        dict(kind="list", title="Opções", options=["A"]))
+            self.panel.send_interactive(
+                ch.id, "group:12077701", "d" * 32,
+                dict(kind="list", title="Opções", options=["A"]),
+                route_revision=self.route.generation,
+            )
 
     def test_own_group_poll_accepts_only_proven_owner_alias(self):
         group = "12077701@g.us"

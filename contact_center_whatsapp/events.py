@@ -8,7 +8,7 @@ from markupsafe import escape
 
 from odoo import _, fields, models
 from odoo.addons.contact_center.connection import advance
-from odoo.addons.contact_center.inbox import BATCH_REFRESH
+from odoo.addons.contact_center.inbox import BATCH_REFRESH, CHANNEL
 from odoo.addons.contact_center.media import MAX_RECEIVE, TYPES, prepare_download, prepare_file
 from odoo.exceptions import ValidationError
 
@@ -30,6 +30,31 @@ class Receipt(models.TransientModel):
     _sql_constraints = [
         ("receipt", "unique(connection_id,ref,peer,direction)", "Repeated receipt."),
     ]
+
+    def _cron_reconcile(self):
+        # A first message and an update can commit in separate snapshots before
+        # either knows the channel. Only revisit local pairs that now match.
+        if not self.env.su:
+            raise PermissionError()
+        self.env.cr.execute("""
+            SELECT DISTINCT a.channel_id, r.connection_id
+              FROM cc_whatsapp_receipt r
+              JOIN cc_connection c ON c.id = r.connection_id
+              JOIN cc_alias a ON a.box_id = c.box_id AND a.key = r.peer
+              JOIN mail_message m ON m.cc_channel_id = a.channel_id AND m.cc_connection_id = c.id
+                   AND m.cc_direction = r.direction AND m.cc_external_id = r.ref
+             ORDER BY a.channel_id, r.connection_id LIMIT 100
+        """)
+        pairs = self.env.cr.fetchall()
+        if not pairs:
+            return
+        adapters = self.env["cc.connection"].browse(list({cid for _, cid in pairs}))._adapters()
+        for channel_id, cid in pairs:
+            adapter = adapters.get(cid)
+            if getattr(adapter, "_cc_direct", False):
+                ch = self.env[CHANNEL].browse(channel_id)
+                ch._cc_lock(change=True)
+                adapter._reconcile_early(ch, adapter._addresses(ch))
 
 
 def _attach(msg, media, *, raw=None):
@@ -64,24 +89,7 @@ class Adapter(models.AbstractModel):
     def _receive_media(self, msg, media):
         _attach(msg, media)
 
-    def _prefix(self):
-        return "whatsapp:pn:" + self.owner + ":"
-
-    def _addresses(self, ch):
-        prefix = self._prefix()
-        keys = self.env["cc.alias"].sudo().search([("channel_id", "=", ch.id),
-            ("box_id", "=", self.box_id.id)], order="id").mapped("key")
-        return sorted((key for key in keys if key.startswith(prefix)),
-                      key=lambda key: not key.startswith(prefix + "pn:"))
-
-    def _blocked(self, keys):
-        blocked = self.env["cc.address.review"]._blocked_keys(self.box_id)
-        return any((self.box_id.id, key) in blocked for key in keys)
-
-    def _ingest(self, raw, headers):
-        self.ensure_one()
-        if not self.env.su or not self.enabled or not self.box_id.active:
-            raise PermissionError()
+    def _receive_webhook(self, raw, headers):
         try:
             self._protocol.authenticate(raw, headers, self._setting("SECRET"))
         except Invalid:
@@ -98,10 +106,21 @@ class Adapter(models.AbstractModel):
         for (peer, aliases), states in receipts.items():
             self._receipts([peer, *aliases], states)
 
+    def _update_channel(self, keys):
+        """An empty recordset allows early events. None rejects an ambiguous update."""
+        aliases = self.env["cc.alias"].search([("box_id", "=", self.box_id.id), ("key", "in", keys)])
+        ch = aliases.channel_id
+        if len(ch) > 1 or self._blocked(keys):
+            return None
+        # One side of a pair may already have a different verified counterpart.
+        if len(keys) == 2 and len(aliases) == 1 and set(self._addresses(ch)).difference(keys):
+            return None
+        return ch
+
     def _receipts(self, peers, states):
         keys = [self._prefix() + k for k in peers]
-        ch = self.env["cc.alias"].search([("box_id", "=", self.box_id.id), ("key", "in", keys)]).channel_id
-        if len(ch) > 1 or self._blocked(keys):
+        ch = self._update_channel(keys)
+        if ch is None:
             return
         if ch:
             rows = self.env["mail.message"].search([
@@ -143,13 +162,48 @@ class Adapter(models.AbstractModel):
             ("connection_id", "=", self.connection_id.id), ("direction", "=", msg.cc_direction),
             ("ref", "=", msg.cc_external_id), ("peer", "in", list(keys)),
         ])
+        if rows:
+            self._apply_early(msg, rows)
+            rows.unlink()
+
+    def _apply_early(self, msg, rows):
+        if msg.cc_revoked or msg.cc_expired:
+            return
         if "revoked" in rows.mapped("state"):
             self._revoke(msg)
         else:
             for row in rows:
                 msg._cc_progress(row.state)
-        if rows:
-            rows.unlink()
+
+    def _resolve_peers(self, keys):
+        ch, keys, learned = self.box_id._resolve(keys)
+        # Only newly confirmed links can explain older unmatched events.
+        if ch and learned:
+            self._reconcile_early(ch, keys)
+        return ch, keys, learned
+
+    def _reconcile_early(self, ch, keys):
+        if self._blocked(keys):
+            return
+        pending = self.env["cc.whatsapp.receipt"].search([
+            ("connection_id", "=", self.connection_id.id), ("peer", "in", list(keys)),
+        ])
+        if pending:
+            by_target = {}
+            for row in pending:
+                by_target.setdefault((row.direction, row.ref), []).append(row.id)
+            matched = []
+            for msg in self.env["mail.message"].search([
+                ("cc_channel_id", "=", ch.id), ("cc_connection_id", "=", self.connection_id.id),
+                ("cc_external_id", "in", pending.mapped("ref")),
+            ]):
+                ids = by_target.get((msg.cc_direction, msg.cc_external_id))
+                if ids:
+                    self._apply_early(msg, pending.browse(ids))
+                    matched.extend(ids)
+            if matched:
+                pending.browse(matched).unlink()
+                self.box_id._notify_agents()
 
     def _event(self, item):
         if not self.env.su or not self.enabled or not self.box_id.active:
@@ -171,8 +225,8 @@ class Adapter(models.AbstractModel):
         if stamp:
             stamp = datetime.fromtimestamp(stamp, timezone.utc).replace(tzinfo=None)
         if action != "message":
-            ch = self.env["cc.alias"].search([("box_id", "=", box.id), ("key", "in", keys)]).channel_id
-            if len(ch) > 1 or self._blocked(keys):
+            ch = self._update_channel(keys)
+            if ch is None:
                 return
             if ch:
                 ch._cc_lock(change=True)
@@ -202,8 +256,10 @@ class Adapter(models.AbstractModel):
             if direction == "in":
                 participant = self._speaker(policy, item["author"], name)
             name = policy.name
+        # A receipt or deletion may have arrived on a different verified alias.
+        resolved = None if grouped else self._resolve_peers(set(keys))
         msg = box._receive(keys[0], name or peers[0].split(":")[1], item["text"], ref,
-                           aliases=keys[1:], direction=direction, occurred_at=stamp, connection=link,
+                           resolved=resolved, direction=direction, occurred_at=stamp, connection=link,
                            group=grouped, participant=participant,
                            generation=self.generation, media_kind=media and media["kind"] or False,
                            external_source="unknown" if direction == "out" else False)
@@ -212,7 +268,7 @@ class Adapter(models.AbstractModel):
         if direction == "out":
             msg._cc_progress("accepted")
         if not grouped:
-            self._early(msg, keys)
+            self._early(msg, resolved[1])
         if msg.cc_revoked:
             return msg
         if media and msg.cc_media_kind and not msg.cc_sender_id:

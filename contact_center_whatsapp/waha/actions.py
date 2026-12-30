@@ -9,7 +9,7 @@ from datetime import timedelta
 
 from psycopg2.errors import SerializationFailure
 
-from odoo import SUPERUSER_ID, _, api, fields, models
+from odoo import SUPERUSER_ID, _, api, fields
 from odoo.exceptions import AccessError, ValidationError
 
 from .gows import native, peer_prefix
@@ -33,7 +33,7 @@ def _enabled(conn, ch, peers, uid):
         and peers
         and os.getenv("CC_WAHA_ACTIONS_" + conn.route_id.upper()) == "1"
         and conn._can_send()
-        and not conn._disputed(peers)
+        and not conn._blocked(peers)
         and uid in ch._cc_active(box._eligible()).ids
         and (not ch.cc_is_group or conn._group_for_channel(ch).mode == "reply")
     )
@@ -64,8 +64,8 @@ def _controls(msg, conn, uid, enabled, now):
     )
 
 
-class Inbox(models.Model):
-    _inherit = "cc.inbox"
+class Inbox:
+    __slots__ = ()
 
     def _action_controls(self, rows, messages, conn, peers):
         uid = self.env.uid
@@ -162,30 +162,9 @@ class Inbox(models.Model):
         return "pending"
 
 
-class Action(models.Model):
+class Action:
     """Durable idempotency receipt. Never keep a second copy of a message."""
-
-    _name = "cc.waha.action"
-    _description = "WhatsApp message action"
-    _rec_name = "kind"
-
-    message_id = fields.Many2one("mail.message", required=True, index=True, ondelete="cascade")
-    connection_id = fields.Many2one("cc.waha.connection", required=True, ondelete="cascade")
-    episode_id = fields.Many2one("cc.episode", required=True, ondelete="cascade")
-    user_id = fields.Many2one("res.users", required=True, ondelete="cascade")
-    generation = fields.Char(required=True)
-    destination = fields.Char(required=True)
-    request_key = fields.Char(required=True)
-    kind = fields.Char(required=True)
-    digest = fields.Char(required=True)
-    original = fields.Char(required=True)
-    state = fields.Selection(
-        [(s, s) for s in ("pending", "unknown", "accepted", "confirmed", "failed")],
-        required=True,
-        default="pending",
-    )
-    reserved_at = fields.Datetime()
-    _sql_constraints = [("request", "unique(user_id,request_key)", "Duplicate action.")]
+    __slots__ = ()
 
     def _schedule(self, value):
         if not self.connection_id._defer("action", self.id, {"value": value}, self.user_id.id):

@@ -100,6 +100,7 @@ export async function upload(id, attempt) {
     form.append("note", attempt.videoNote ? "1" : "0");
     form.append("reply_to", attempt.reply_to || "");
     if (attempt.provider) form.append("provider", attempt.provider);
+    form.append("route_revision", attempt.route_revision || "");
     for (const key of ["key", "text", "destination"]) form.append(key, attempt[key]);
     const response = await fetch("/contact-center/media/send", {
         method: "POST", body: form, credentials: "same-origin", redirect: "error",
@@ -129,6 +130,11 @@ function limitLabel(bytes) {
     return bytes % 1048576 ? bytes.toLocaleString() + " bytes" : bytes / 1048576 + " MiB";
 }
 
+function voiceWarning(draft, caps) {
+    if (draft.body.trim()) return _t("Envie a mensagem de voz sem legenda.");
+    if (draft.replyTo && caps.includes("voice_no_reply")) return _t("Esta caixa não permite citar ao enviar voz.");
+}
+
 export function checkAttachment(draft, file, box, kind) {
     const limit = maxSend(box);
     if (!file.size || file.size > limit) return _t("Tamanho inválido. Limite por arquivo") + " · " + limitLabel(limit);
@@ -136,7 +142,12 @@ export function checkAttachment(draft, file, box, kind) {
         const ext = file.name?.toLowerCase().match(/\.([^.]+)$/)?.[1];
         if (!kind && ["image/jpeg", "image/png"].includes(file.type)) kind = "image";
         kind ||= Object.keys(formats).find(k => formats[k].includes(ext));
-        if (!box.capabilities.includes(kind)) return _t("Formato não suportado nesta caixa.");
+        const caps = box.capabilities;
+        if (!caps.includes(kind)) return _t("Formato não suportado nesta caixa.");
+        if (kind === "voice") return voiceWarning(draft, caps);
+        if (kind === "audio" && draft.body.trim() && caps.includes("audio_no_caption")) {
+            return _t("Esta caixa não permite legenda em arquivos de áudio.");
+        }
     }
     if ((file.type === "image/webp" || /\.webp$/i.test(file.name)) && file.size > 500 * 1024) return _t("Figurinha acima de 500 KiB.");
     if (draft.body.length > 1024) return _t("Reduza a legenda para até 1.024 caracteres antes de anexar.");
@@ -153,7 +164,8 @@ export async function uploadFiles(id, draft, nextKey, send = upload) {
         await send(id, attempt);
         if (!draft.more?.length) return;
         const file = draft.more.shift();
-        const next = { file, key: nextKey(), text: "", reply_to: false, destination: attempt.destination, provider: attempt.provider };
+        const next = { file, key: nextKey(), text: "", reply_to: false, destination: attempt.destination,
+            provider: attempt.provider, route_revision: attempt.route_revision };
         Object.assign(draft, { file, body: "", replyTo: false, videoNote: false, attempt: next });
     }
 }
@@ -185,6 +197,7 @@ export class MediaInput extends Component {
         return Object.keys(formats).filter(k => caps.includes(k) || (k === "video" && caps.includes("ptv")))
             .flatMap(k => formats[k].map(ext => "." + ext)).join(",");
     }
+    get voiceWarning() { return voiceWarning(this.props.draft, this.props.box.capabilities); }
     get limit() { return limitLabel(maxSend(this.props.box)); }
     get image() {
         return ["image/png", "image/jpeg"].includes(this.props.draft.file?.type);
@@ -208,7 +221,7 @@ export class MediaInput extends Component {
         const box = this.props.box;
         const note = !more.length && /\.mp4$/i.test(file.name) && !box.capabilities.includes("video");
         for (const item of [file, ...more]) {
-            const problem = checkAttachment(draft, item, box, note ? "ptv" : undefined);
+            const problem = checkAttachment(item === file ? draft : { body: "" }, item, box, note ? "ptv" : undefined);
             if (problem) return this.notify.add(item.name + " · " + problem, { type: "warning" });
         }
         attachFile(draft, file);
@@ -220,7 +233,7 @@ export class MediaInput extends Component {
     }
     async record() {
         const draft = this.props.draft;
-        if (draft.recording || draft.file || draft.body.trim() || !this.props.box.capabilities.includes("voice")) return;
+        if (draft.recording || draft.file || this.voiceWarning || !this.props.box.capabilities.includes("voice")) return;
         draft.recording = true;
         const request = this.request = {};
         try {

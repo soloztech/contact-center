@@ -187,13 +187,14 @@ class Inbox(models.Model):
             ("cc_sender_id", "=", self.env.uid), ("cc_send_key", "=", key),
         ], limit=1)
 
-    def _send_document_file(self, ch, key, destination, filename, raw):
+    def _send_document_file(self, ch, key, data, filename, raw):
         # The document route and snapshot are validated by _pdf_details.
         # Reuse the normal send path to avoid connector-specific PDF transports.
         if not self._can_send_documents(ch):
             raise UserError(_("Esta caixa não permite o envio de documentos."))
         self.sudo(False).perform(ch.id, "send", dict(
-            key=key, destination=destination, text="", upload=dict(raw=raw, name=filename),
+            key=key, destination=data["destination"], route_revision=data["route_revision"],
+            text="", upload=dict(raw=raw, name=filename),
         ))
         self.env["mail.message"].flush_model(["cc_sender_id", "cc_send_key"])
         return self._document_attempt(key).ensure_one()
@@ -220,7 +221,8 @@ class Inbox(models.Model):
         if type(bank) is not bool:
             raise UserError(_("Opção de envio inválida."))
         report = self._pdf_report(doc)
-        destination, phone, route = self._document_route(ch, partner)
+        destination, phone, adapter = self._document_route(ch, partner)
+        route = f"{adapter.connection_id.id}:{adapter.generation}"
         amount, lines, content, bank_file = doc._cc_pdf_values(bank=bank, reserve=reserve)
         if not lines:
             raise UserError(_("Confira os itens do documento."))
@@ -240,7 +242,7 @@ class Inbox(models.Model):
         )
         stamp = hashlib.sha256(repr(version).encode()).hexdigest()
         return doc, bank_file, dict(
-            stamp=stamp, bank=bank, phone=phone, destination=destination,
+            stamp=stamp, bank=bank, phone=phone, destination=destination, route_revision=adapter.generation,
             box=ch.cc_box_id.name, customer=partner.name, name=doc.name,
             total=format_amount(self.env, amount, doc.currency_id),
         )
@@ -276,7 +278,7 @@ class Inbox(models.Model):
                 raise UserError(_("Odoo não gerou um PDF."))
         filename = ("Boleto-" if bank else "") + doc.name.replace("/", "_") + ".pdf"
         ch = self.env[CHANNEL].browse(cid)
-        msg = self._send_document_file(ch, key, data["destination"], filename, raw)
+        msg = self._send_document_file(ch, key, data, filename, raw)
         # The send is still uncommitted. Its worker cannot see an unprotected file.
         file = msg._cc_file()
         file.ensure_one()

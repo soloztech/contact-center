@@ -2,15 +2,15 @@
 from datetime import datetime, timezone
 from urllib.parse import quote
 
-from odoo import _, models
+from odoo import _
 from odoo.addons.contact_center_whatsapp.groups import jid as to_jid
 from odoo.addons.contact_center_whatsapp.recovery import LIMIT, media_info
 from odoo.addons.contact_center_whatsapp.wire import Invalid
 from odoo.exceptions import UserError
 
 
-class Connection(models.Model):
-    _inherit = "cc.evolution.connection"
+class Connection:
+    __slots__ = ()
 
     def _history(self, call, peer, start, stop):
         jid = to_jid(peer)

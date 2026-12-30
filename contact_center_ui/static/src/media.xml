@@ -99,7 +99,8 @@
                 <button t-if="types" aria-label="Anexar" t-attf-title="Anexar · até {{limit}} por arquivo" t-on-click="() => this.picker.el.click()" t-att-disabled="props.busy">
                     <i class="fa fa-paperclip" aria-hidden="true"/>
                 </button>
-                <button t-if="voice" aria-label="Gravar voz" title="Gravar voz" t-on-click="record" t-att-disabled="props.busy || !!d.body.trim()">
+                <button t-if="voice" aria-label="Gravar voz" t-att-title="voiceWarning || 'Gravar voz'"
+                        t-on-click="record" t-att-disabled="props.busy or !!voiceWarning">
                     <i class="fa fa-microphone" aria-hidden="true"/>
                 </button>
             </t>

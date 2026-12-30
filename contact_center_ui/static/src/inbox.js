@@ -185,7 +185,8 @@ class Inbox extends Component {
             const c = this.state.current;
             const msg = this.state.messages.find(m => m.id === f.message.id);
             if (!c?.member || c.id !== f.source || c.resolved || c.blocked || c.mode !== "live"
-                || c.box.provider !== f.provider || !c.box.capabilities.includes("forward") || !msg?.forwardable
+                || c.box.provider !== f.provider || c.box.route_revision !== f.sourceRevision
+                || !c.box.capabilities.includes("forward") || !msg?.forwardable
                 || msg.body !== f.message.body || msg.media?.id !== f.message.media?.id) {
                 f.close();
             }
@@ -767,9 +768,10 @@ class Inbox extends Component {
             && c.box.capabilities.includes(action) && msg["can_" + action];
     }
 
-    validInteraction({ channelId, provider, destination, message, action }) {
+    validInteraction({ channelId, provider, routeRevision, destination, message, action }) {
         const c = this.state.current;
-        if (c?.id !== channelId || c.box.provider !== provider || c.destination !== destination) return false;
+        if (c?.id !== channelId || c.box.provider !== provider || c.box.route_revision !== routeRevision
+            || c.destination !== destination) return false;
         const msg = this.state.messages.find(m => m.id === message.id);
         if (!msg || msg.revoked || msg.body !== message.body || msg.media?.id !== message.media?.id) {
             return false;
@@ -785,7 +787,8 @@ class Inbox extends Component {
         const s = this.state;
         if (s.busy || !s.current || s.interaction) return;
         const interaction = {
-            channelId: s.current.id, provider: s.current.box.provider, destination: s.current.destination, message, action,
+            channelId: s.current.id, provider: s.current.box.provider, routeRevision: s.current.box.route_revision,
+            destination: s.current.destination, message, action,
             text: message.body, key: operationKey(),
             mine: message.reactions?.find(r => r.mine)?.emoji,
         };
@@ -801,7 +804,7 @@ class Inbox extends Component {
             if (this.background) await this.background;
             if (s.interaction !== a || !this.validInteraction(a)) return;
             const result = await this.orm.call("cc.inbox", "message_action", [
-                a.channelId, a.message.id, a.action, value, a.key, a.action === "react" ? null : a.message.body, a.provider,
+                a.channelId, a.message.id, a.action, value, a.key, a.action === "react" ? null : a.message.body, a.provider, a.routeRevision,
             ]);
             const warning = !["accepted", "pending", "confirmed"].includes(result);
             this.notification.add(this.actionStatus[result] || this.actionStatus.unknown, {
@@ -820,16 +823,28 @@ class Inbox extends Component {
     forward(msg) {
         if (!this.state.busy && msg.forwardable && this.state.current?.box.capabilities.includes("forward")) {
             const source = this.state.current.id;
-            const provider = this.state.current.box.provider;
+            const { provider, route_revision: sourceRevision } = this.state.current.box;
             const close = this.addDialog(ForwardDialog, {
-                source, provider, message: msg, requestKey: operationKey(),
+                source, provider, sourceRevision, message: msg, requestKey: operationKey(),
             }, { onClose: () => { this.forwarding = null; } });
-            this.forwarding = { source, provider, message: msg, close };
+            this.forwarding = { source, provider, sourceRevision, message: msg, close };
         }
     }
 
     quoteText(msg) {
         return msg.body || (msg.media && mediaLabel(msg.media)) || "";
+    }
+
+    confirmRoute() {
+        const { current, drafts, busy } = this.state;
+        const draft = drafts[current?.id];
+        if (!draft || busy || draft.recording || current.mode !== "live") return;
+        draft.routeRevision = current.box.route_revision;
+        // Keep the idempotency key if the previous request may have reached the server.
+        if (draft.attempt) {
+            draft.attempt.route_revision = draft.routeRevision;
+            draft.attempt.provider = current.box.provider;
+        }
     }
 
     submit() {
@@ -847,6 +862,7 @@ class Inbox extends Component {
             return this.perform("send", text);
         }
         if (draft.mode === "live" && !current.blocked && current.destination) {
+            if (!draft.routeRevision || draft.routeRevision !== current.box.route_revision) return;
             if (text && (draft.videoNote || draft.file?.type === "image/webp")) {
                 return this.notification.add(_t("Figurinha e nota de vídeo não admitem legenda."), { type: "warning" });
             }
@@ -869,7 +885,7 @@ class Inbox extends Component {
             if (!attempt || attempt.link_url !== link?.url || attempt.text !== text || attempt.reply_to !== draft.replyTo || attempt.file !== (draft.file || undefined)
                 || !!attempt.videoNote !== !!draft.videoNote || JSON.stringify(mentions) !== JSON.stringify(attempt.mentions || [])) {
                 draft.attempt = { text, key: operationKey(), reply_to: draft.replyTo,
-                    destination: current.destination, provider: current.box.provider };
+                    destination: current.destination, provider: current.box.provider, route_revision: draft.routeRevision };
                 if (draft.file) Object.assign(draft.attempt, { file: draft.file, voice: draft.voice, videoNote: draft.videoNote });
                 else if (mentions.length) draft.attempt.mentions = mentions;
                 else if (link) draft.attempt.link_url = link.url;

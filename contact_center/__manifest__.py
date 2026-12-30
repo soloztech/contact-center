@@ -1,6 +1,6 @@
 {
     "name": "Central de Atendimento",
-    "version": "16.0.0.34.5",
+    "version": "16.0.0.37.0",
     "development_status": "Alpha",
     "category": "Productivity/Discuss",
     "license": "AGPL-3",
@@ -10,6 +10,7 @@
         "security/groups.xml",
         "security/ir.model.access.csv",
         "views/config.xml",
+        "views/configuration.xml",
         "views/quick_reply.xml",
         "views/retention.xml",
         "views/technical.xml",

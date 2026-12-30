@@ -79,7 +79,7 @@ class Connection(models.Model):
             model = models_by_provider.get(provider)
             if model and model in self.env:
                 ids = self.filtered(lambda r: r.provider == provider).ids
-                for adapter in self.env[model].sudo().search([("connection_id", "in", ids)]):
+                for adapter in self.env[model].search([("connection_id", "in", ids)]):
                     result[adapter.connection_id.id] = adapter
         return result
 
@@ -120,6 +120,7 @@ class Inbox(models.Model):
         caps = adapter._cc_capabilities() if adapter else []
         limit = min(MAX_SEND, getattr(adapter, "_cc_max_send", MAX_SEND))
         return dict(provider=adapter.connection_id.provider if adapter else False,
+                    route_revision=adapter.generation if live else False,
                     poll_limit=getattr(adapter, "_cc_poll_limit", 12) if "poll" in caps else 0,
                     capabilities=caps, can_start=live and "start" in caps, max_send=limit)
 
@@ -141,11 +142,10 @@ class Inbox(models.Model):
         adapter, live = route
         if not live or not isinstance(value, dict):
             raise AccessError(_("Delivery mode changed or disabled. Refresh the inbox."))
-        # A stale browser must not silently send a draft through a different provider.
-        if "provider" in value:
-            value = value.copy()
-            if value.pop("provider") != adapter.connection_id.provider:
-                raise AccessError(_("A conexão mudou. Reabra a conversa."))
+        value = value.copy()
+        self._check_route_revision(adapter, value.pop("route_revision", None))
+        if value.pop("provider", adapter.connection_id.provider) != adapter.connection_id.provider:
+            raise AccessError(_("A conexão mudou. Reabra a conversa."))
         caps = adapter._cc_capabilities()
         upload = value.get("upload")
         if upload is not None:
@@ -162,6 +162,12 @@ class Inbox(models.Model):
             raise AccessError(_("Esta conexão não permite citações."))
         return adapter._cc_send(self, ch, value)
 
+    def _check_route_revision(self, adapter, revision):
+        # Optimistic concurrency only. Membership, capabilities and the worker's
+        # final reservation checks still apply independently.
+        if not revision or revision != adapter.generation:
+            raise UserError(_("A conexão mudou. Confira a conversa antes de enviar."))
+
     def _operation_adapter(self, channel_id, capability, provider=None, *, outbound=True):
         if type(channel_id) is not int or not 0 < channel_id <= 2147483647:
             raise AccessError(_("Conversa indisponível."))
@@ -174,22 +180,30 @@ class Inbox(models.Model):
         return adapter
 
     @api.model
-    def message_action(self, channel_id, message_id, action, value, key, expected=None, provider=None):
+    def message_action(self, channel_id, message_id, action, value, key, expected=None, provider=None, route_revision=None):
         self = self.with_context({}, allowed_company_ids=[self.env.company.id])
         if action not in ("react", "edit", "delete"):
             raise ValidationError(_("Ação inválida."))
         adapter = self._operation_adapter(channel_id, action, provider)
+        self._check_route_revision(adapter, route_revision)
         return adapter._cc_message_action(self, channel_id, message_id, action, value, key, expected)
 
     @api.model
-    def send_interactive(self, channel_id, destination, key, data, provider=None):
+    def send_interactive(self, channel_id, destination, key, data, provider=None, route_revision=None):
         self = self.with_context({}, allowed_company_ids=[self.env.company.id])
         if not isinstance(data, dict) or not isinstance(data.get("kind"), str):
             raise ValidationError(_("Pedido inválido."))
         adapter = self._operation_adapter(channel_id, data["kind"], provider)
+        self._check_route_revision(adapter, route_revision)
         if not hasattr(adapter, "_cc_send_interactive"):
             raise AccessError(_("Ação indisponível nesta conexão."))
         return adapter._cc_send_interactive(self, channel_id, destination, key, data)
+
+    @api.model
+    def communication(self, channel_id, destination, token, action, value=None):
+        self = self.with_context({}, allowed_company_ids=[self.env.company.id])
+        adapter = self._operation_adapter(channel_id, "communication")
+        return adapter._cc_communication(self, channel_id, destination, token, action, value)
 
     @api.model
     def group_participants(self, channel_id):
@@ -234,6 +248,8 @@ class Inbox(models.Model):
             if not live or "forward" not in adapter._cc_capabilities():
                 raise AccessError(_("Encaminhamento indisponível para essas conversas."))
         conn = routes[box.id][0]
+        self._check_route_revision(conn, target.get("source_revision"))
+        self._check_route_revision(routes[dest.cc_box_id.id][0], target.get("route_revision"))
         if (
             conn.connection_id.provider != routes[dest.cc_box_id.id][0].connection_id.provider
             or self.env.user not in source._cc_active(box._eligible())
@@ -257,7 +273,8 @@ class Inbox(models.Model):
             or target.get("box") != dest.cc_box_id.name
         ):
             raise UserError(_("O destino mudou. Confira novamente."))
-        value = dict(text=content, key=key, destination=target["destination"], provider=conn.connection_id.provider)
+        value = dict(text=content, key=key, destination=target["destination"],
+                     provider=conn.connection_id.provider, route_revision=target["route_revision"])
         if file:
             file.check("read")
             value["upload"] = dict(name=file.name, raw=file.raw, voice=msg.cc_media_kind == "voice",

@@ -1,7 +1,7 @@
 {
     "name": "Central de Atendimento - Diagnóstico de webhooks",
     "summary": "Diagnóstico opcional de webhooks WAHA para desenvolvimento",
-    "version": "16.0.0.33.2",
+    "version": "16.0.0.37.0",
     "development_status": "Alpha",
     "license": "AGPL-3",
     "author": "Contact Center Contributors",

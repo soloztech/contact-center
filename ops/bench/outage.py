@@ -462,7 +462,7 @@ def fixture(db, phase):
         name="Outage", login="outage", groups_id=[(6, 0, [db.ref(g).id for g in groups])],
     ))
     box = db["cc.inbox"].create(dict(name="Fixture", user_ids=[(4, user.id)]))
-    server = db["cc.waha.server"].create(dict(name="Fake", url=ORIGIN))
+    server = db["cc.server"].create(dict(provider="waha", name="Fake", url=ORIGIN))
     conn = db["cc.waha.connection"].create(dict(
         owner=OWNER, session="fixture", server_id=server.id, box_id=box.id, enabled=True,
     ))

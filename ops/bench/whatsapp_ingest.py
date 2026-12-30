@@ -18,8 +18,10 @@ def run(env):
     session = uuid4().hex[:12]
     secret = uuid4().hex
     op = new_test_user(env, login="load_" + session, groups="contact_center.group_agent")
-    server = env["cc.whatsapp.server"].sudo().create(dict(name="synthetic", url="https://example.invalid"))
     for provider in ("evolution", "wuzapi"):
+        server = env["cc.server"].sudo().create(
+            dict(provider=provider, name="synthetic", url="https://example.invalid")
+        )
         wuz = provider == "wuzapi"
         box = env["cc.inbox"].sudo().create(dict(name=provider, user_ids=[(4, op.id)]))
         owner = "99" + str(uuid4().int)[:11]

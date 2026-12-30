@@ -53,7 +53,7 @@ export class Communication extends Component {
         const c = this.props.conversation;
         Object.assign(s, { busy: true, error: "", note: "", pending: null, labels: null });
         try {
-            const result = await this.orm.call("cc.inbox", "whatsapp_communication",
+            const result = await this.orm.call("cc.inbox", "communication",
                 [c.id, c.destination, c.box.communication.token, action, value]);
             if (action === "presence") s.note = _t("Último estado conhecido") + " · " + this.status[result];
             else if (action === "labels") s.labels = result;

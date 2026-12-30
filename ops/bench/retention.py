@@ -46,14 +46,14 @@ SCOPE = [("cc_channel_id", "!=", False)]
 
 def seed():
     assert not Box.search_count([]) and not Route.search_count([]) and not Message.search_count(SCOPE)
-    assert not env["cc.waha.server"].search_count([]) and not Snapshot.search_count([])
+    assert not env["cc.server"].search_count([("provider", "=", "waha")]) and not Snapshot.search_count([])
     groups = ["contact_center.group_agent", "contact_center.group_manager"]
     user = env["res.users"].with_context(no_reset_password=True).create(dict(
         name="T20", login="bench_t20", groups_id=[(6, 0, [env.ref(g).id for g in groups])],
     ))
     box = env["cc.inbox"].create(dict(name="T20", user_ids=[(4, user.id)]))
     panel = box.with_user(user)
-    server = env["cc.waha.server"].create(dict(name="T20", url="https://t20.invalid"))
+    server = env["cc.server"].create(dict(provider="waha", name="T20", url="https://t20.invalid"))
     Route.create(dict(box_id=box.id, server_id=server.id, session="fixture", owner="901@c.us",
                       enabled=True, allow_send=False))
     label = env["cc.label"].create(dict(name="T20hold"))

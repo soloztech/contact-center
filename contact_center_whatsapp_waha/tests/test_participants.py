@@ -6,8 +6,8 @@ from unittest.mock import patch
 from odoo import fields
 from odoo.exceptions import AccessError
 
-from ..gows import group_key, peer_prefix
-from ..transport import Client, Unconfirmed
+from odoo.addons.contact_center_whatsapp.waha.gows import group_key, peer_prefix
+from odoo.addons.contact_center_whatsapp.waha.transport import Client, Unconfirmed
 from .test_waha import WahaCase
 
 
