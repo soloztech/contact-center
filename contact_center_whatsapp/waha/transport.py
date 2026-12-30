@@ -130,11 +130,30 @@ class Client:
             "/api/" + quote(self.session, safe="") + "/chats/all/messages?" + params, expected=list
         )
 
+    def missing_media(self, ref, scope):
+        # Restrict the metadata query to the original second. Never guess an alias.
+        stamp = scope["timestamp"]
+        me = self.verify()
+        rows = self.history(stamp, stamp, 100)
+        if len(rows) >= 100 or self.verify().get("lid") != me.get("lid"):
+            raise MediaError("unavailable")
+        matches = [r for r in rows if r.get("timestamp") == stamp
+                   and r.get("_data", {}).get("Info", {}).get("ID") == ref]
+        if len(matches) != 1:
+            raise MediaError("unavailable")
+        item = history_item(matches[0], me, self.owner, group=bool(scope["speakers"]))
+        if (not item or item.get("media", {}).get("kind") != scope["kind"]
+                or item["native_id"] != ref or item["direction"] != "in"
+                or not {item["remote"], *item["aliases"]}.issubset(scope["keys"])
+                or not set(item.get("speakers", ())).issubset(scope["speakers"])):
+            raise MediaError("unavailable")
+        return item["media"]
+
     def history_extension(self, ref, media):
         # GOWS can look up just the ID, even when the path contains the chat.
         # Compare the returned envelope with the admitted item before reading bytes.
         chat = media["history"]["chat"]
-        identity = "false_" + chat + "_" + ref
+        identity = media["history"].get("identity") or "false_" + chat + "_" + ref
         path = "/api/{}/chats/{}/messages/{}?downloadMedia=true".format(
             *(quote(v, safe="") for v in (self.session, chat, identity))
         )
@@ -143,7 +162,7 @@ class Client:
             row = self.request(path)
             if self.verify().get("lid") != me.get("lid") or row["id"] != identity:
                 raise Unconfirmed()
-            item = history_item(row, me, self.owner, self.session)
+            item = history_item(row, me, self.owner, self.session, group=chat.endswith("@g.us"))
             actual = item and item.get("media")
             if not actual or any(actual[k] != media[k] for k in (
                 "history", "kind", "mime", "size", "digest",

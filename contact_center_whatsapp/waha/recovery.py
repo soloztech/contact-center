@@ -32,9 +32,13 @@ class Connection:
         if not self.enabled or not self.box_id.active:
             raise UserError(_("The connection and inbox must be active."))
 
-    def _history_media_allowed(self, date):
+    def _history_media_allowed(self, date, *, group=False):
         box = self.sudo().box_id
-        days = box.retention_enabled and box.retention_direct_media_days
+        if not box.retention_enabled:
+            return True
+        limits = ((box.retention_group_days, box.retention_group_media_days) if group
+                  else (box.retention_direct_days, box.retention_direct_media_days))
+        days = min(filter(bool, limits), default=0)
         return not days or date >= fields.Datetime.now() - timedelta(days=days)
 
     def action_recovery(self):
