@@ -3,9 +3,11 @@
 **Atenda pelo WhatsApp e consulte cotações, pedidos e faturas na mesma tela.**
 Cada equipe vê as caixas autorizadas, acompanha o histórico e pode transferir uma conversa sem pedir que o cliente repita o que já informou.
 
+**Disponível hoje** · WhatsApp com WAHA, WuzAPI ou Evolution API. [WhatsApp oficial, Telegram, Instagram Direct, Messenger e e-mail estão em planejamento.](#canais-planejados)
+
 **Odoo 18.0** · [16.0](https://github.com/soloztech/contact-center/tree/16.0) / [18.0](https://github.com/soloztech/contact-center/tree/18.0) · Alpha · [AGPL-3.0](LICENSE)
 
-[Ver vídeo em MP4 · 40 s](https://raw.githubusercontent.com/soloztech/contact-center/18.0/docs/atendimento.mp4) · [Ver imagem](docs/atendimento.jpg) · [Comparar provedores](#recursos-por-provedor) · [Guia de configuração](docs/guia.md)
+[Ver vídeo em MP4 · 40 s](https://raw.githubusercontent.com/soloztech/contact-center/18.0/docs/atendimento.mp4) · [Ver imagem](docs/atendimento.jpg) · [Comparar provedores](#recursos-por-provedor) · [Módulos e dependências](#módulos-e-dependências) · [Guia de configuração](docs/guia.md)
 
 [![Atendimento no Odoo 18. A atendente localiza a cliente, consulta a cotação, responde e registra uma nota interna.](docs/atendimento.gif)](https://raw.githubusercontent.com/soloztech/contact-center/18.0/docs/atendimento.mp4)
 
@@ -40,7 +42,42 @@ Cada equipe vê as caixas autorizadas, acompanha o histórico e pode transferir 
 | [`contact_center_sale`](contact_center_sale/README.rst) | Consulte cotações e pedidos durante a conversa e compartilhe a proposta certa com o cliente. |
 | [`contact_center_account`](contact_center_account/README.rst) | Consulte faturas do cliente e compartilhe documentos de cobrança com confirmação de destino. |
 | [`contact_center_queue_job`](contact_center_queue_job/README.rst) | Escolha quais operações podem aguardar na fila do Odoo e quais devem ser processadas imediatamente. |
-| [`contact_center_debug`](contact_center_debug/README.rst) | Verifique a chegada de eventos durante a implantação e identifique por que uma mensagem não apareceu no painel. |
+| [`contact_center_debug`](contact_center_debug/README.rst) | Verifique a chegada de eventos da WAHA durante a implantação e identifique por que uma mensagem não apareceu no painel. |
+
+## Módulos e dependências
+
+Cada recuo indica uma dependência direta. Por exemplo, `contact_center_sale` depende de `contact_center_ui` e de `sale`. Os nomes entre parênteses indicam dependências adicionais do Odoo ou da OCA. Os três módulos marcados como **planejado** ainda não podem ser instalados.
+
+```text
+contact_center (mail)
+├── contact_center_ui (rating)
+│   ├── contact_center_crm (crm)
+│   ├── contact_center_sale (sale)
+│   └── contact_center_account (account)
+├── contact_center_whatsapp (web)
+│   ├── contact_center_whatsapp_waha
+│   │   ├── contact_center_waha_manager (web)
+│   │   └── contact_center_debug
+│   ├── contact_center_whatsapp_wuzapi
+│   ├── contact_center_whatsapp_evolution
+│   └── contact_center_whatsapp_official   [planejado]
+├── contact_center_telegram                [planejado]
+├── contact_center_meta                    [planejado]
+└── contact_center_queue_job (queue_job da OCA)
+```
+
+- **Núcleo e painel.** O núcleo controla caixas, acessos, histórico e rotas. O painel reúne as conversas. Cada integração comercial acrescenta os documentos do aplicativo correspondente e respeita as permissões do Odoo.
+- **WhatsApp.** A ponte compartilha as regras de envio, mídia e recibos. Instale a ativação de cada provedor que utilizar. A gestão de sessões e o diagnóstico são opcionais e específicos da WAHA.
+- **Fila de tarefas.** A integração com `queue_job` da OCA permite processar operações em segundo plano, independentemente do provedor.
+
+### Canais planejados
+
+| Canal | Como se encaixa na Central |
+|:---|:---|
+| [WhatsApp oficial](contact_center_whatsapp_official/README.rst) | Usará a mesma ponte dos outros provedores de WhatsApp, com uma única saída ativa por caixa e número. |
+| [Telegram](contact_center_telegram/README.rst) | Conectará um bot diretamente ao núcleo e usará as filas e permissões da Central. |
+| [Instagram Direct e Messenger](contact_center_meta/README.rst) | Compartilharão a integração com a Meta, mantendo os contatos de cada canal separados. |
+| E-mail | O núcleo já usa o módulo `mail` do Odoo para o histórico. O atendimento de uma caixa de e-mail pelo painel ainda está em planejamento. |
 
 ## Recursos por provedor
 
