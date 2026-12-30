@@ -10,6 +10,7 @@ from unittest.mock import patch
 from PIL import Image
 from psycopg2.errors import SerializationFailure
 
+from odoo.addons.contact_center import link_preview
 from odoo.exceptions import AccessError, ValidationError
 
 from odoo.addons.contact_center_whatsapp.waha.actions import _dispatch
@@ -444,7 +445,7 @@ class TestInteractive(WahaCase):
             ("cc_channel_id", "=", self.ch.id), ("cc_external_id", "=", "SECOND_LIST")]))
         self.assertEqual(self.ch.cc_latest_id, latest)
 
-    def test_automatic_card_preserves_text_and_skips_remote_metadata(self):
+    def test_fallback_card_preserves_text_and_skips_remote_metadata(self):
         url = "https://example.com/ajuda"
         text = "Confira aqui " + url
         values = dict(key="d"*32, text=text, link_url=url, destination=self.destination,
@@ -459,7 +460,7 @@ class TestInteractive(WahaCase):
             plain.pop("link_url")
             self.panel.perform(self.ch.id, "send", plain)
         from odoo.addons.contact_center_whatsapp.waha.interactive import _link_preview
-        data = _link_preview(text, url)
+        data = _link_preview(text, link_preview.checked_card(text, url, None))
         self.assertEqual(data["text"], text)
         self.assertEqual(data["preview"]["title"], "example.com")
         self.assertNotIn("url", data["preview"]["image"])
@@ -467,9 +468,104 @@ class TestInteractive(WahaCase):
         for bad in ("https://127.0.0.1", "http://example.org", "https://x.internal",
                     "https://test@example.org", "https://example.org:9876", url + " " + url):
             with self.assertRaises(ValidationError):
-                _link_preview(bad, bad)
+                link_preview.checked_card(bad, bad, None)
         with self.assertRaises(ValidationError):
             self.panel.perform(self.ch.id, "send", dict(values, key="e"*32, reply_to=self.ch.cc_latest_id.id))
+
+    def test_native_preview_sends_once_with_original_text_and_local_image(self):
+        from odoo.addons.contact_center_whatsapp.waha.interactive import _link_preview
+
+        url = "https://example.com/post?a=1&b=2"
+        text = "Olha só " + url + "\nObrigado!"
+        html = """<html><head><meta property="og:title" content="Título &amp; teste">
+        <meta property="og:description" content="Uma&#10; descrição">
+        <meta property="og:image" content="../capa.png"></head></html>""".encode()
+        image = io.BytesIO()
+        Image.new("RGB", (800, 400)).save(image, format="PNG")
+        initial = self.ch.cc_latest_id
+        with patch.object(link_preview, "_fetch", side_effect=[
+            ("https://cdn.example.com/news/post", html, "text/html; charset=UTF-8"),
+            ("https://cdn.example.com/capa.png", image.getvalue(), "image/png"),
+        ]) as fetch:
+            card = self.panel.preview_link(self.ch.id, self.destination, url, "waha", self.route.generation)
+            self.assertEqual(card["title"], "Título & teste")
+            self.assertEqual(card["description"], "Uma descrição")
+            self.assertEqual(fetch.call_args.args[0], "https://cdn.example.com/capa.png")
+            self.assertEqual(card["url"], url)
+            with Image.open(io.BytesIO(base64.b64decode(card["image"]))) as im:
+                self.assertEqual((im.format, im.size), ("JPEG", (480, 240)))
+            self.assertEqual(initial, self.ch.cc_latest_id)
+            self.assertFalse(self.latest())
+            values = dict(text=text, link_url=url, link_card=card, destination=self.destination,
+                          provider="waha", key="e" * 32, route_revision=self.route.generation)
+            self.panel.perform(self.ch.id, "send", values)
+            self.panel.perform(self.ch.id, "send", values)
+            with self.assertRaises(ValidationError):
+                self.panel.perform(self.ch.id, "send", dict(values, link_card=dict(card, title="Outro")))
+            action = self.latest()
+            value = _encode(_link_preview(text, link_preview.checked_card(text, url, card)))
+            packet = action._reserve(self.client, value)
+            self.assertFalse(action._reserve(self.client, value))
+            with patch.object(Client, "request", return_value={"id": "true_990000000002@c.us_PREVIEW"}) as post:
+                ref = self.client.message_action(*packet)
+                post.assert_called_once()
+                path, body = post.call_args.args
+                self.assertEqual(path, "/api/send/link-custom-preview")
+                self.assertEqual(body["text"], text)
+                self.assertEqual(body["preview"]["url"], url)
+                self.assertEqual(body["preview"]["title"], card["title"])
+                self.assertEqual(body["preview"]["description"], card["description"])
+                self.assertNotIn("url", body["preview"]["image"])
+            self.assertEqual(action._record_outgoing(ref, value)._plain(), text)
+            self.assertEqual(fetch.call_count, 2)
+
+    def test_preview_is_scoped_before_fetch(self):
+
+        url = "https://example.com/page"
+        with patch.object(link_preview, "_fetch") as fetch:
+            with self.assertRaises(AccessError):
+                self.panel.preview_link(self.ch.id, "pn:111", url, "waha", self.route.generation)
+            with self.assertRaises(AccessError):
+                self.panel.preview_link(self.ch.id, self.destination, url, "other", self.route.generation)
+            with patch.dict(os.environ, {self.flag: "0"}):
+                html = b'<head><meta property="og:title" content="News"></head>'
+                fetch.return_value = (url, html, "text/html")
+                card = self.panel.preview_link(self.ch.id, self.destination, url, "waha", self.route.generation)
+                self.assertEqual(card["title"], "News")
+                fetch.assert_called_once()
+                fetch.reset_mock()
+                self.panel.perform(self.ch.id, "send", dict(
+                    text=url, key="c"*32, link_url=url, link_card=card, provider="waha",
+                    destination=self.destination, route_revision=self.route.generation))
+                self.assertFalse(self.latest())
+                self.assertEqual(self.ch.cc_latest_id._plain(), url)
+            self.env["ir.config_parameter"].sudo().set_param("mail.link_preview_throttle", "0")
+            self.assertFalse(self.panel.preview_link(self.ch.id, self.destination, url, "waha", self.route.generation))
+            self.panel.perform(self.ch.id, "leave")
+            with self.assertRaises(AccessError):
+                self.panel.preview_link(self.ch.id, self.destination, url, "waha", self.route.generation)
+            fetch.assert_not_called()
+
+    def test_preview_failure_and_untrusted_data(self):
+        from odoo.addons.contact_center_whatsapp.waha.interactive import _link_preview
+
+        url = "https://example.com/news"
+        args = (self.ch.id, self.destination, url, "waha", self.route.generation)
+        with patch.object(link_preview, "_fetch", side_effect=TimeoutError):
+            self.assertFalse(self.panel.preview_link(*args))
+        html = b'<head><meta property="og:title" content="News"><meta property="og:image" content="/x"></head>'
+        with patch.object(link_preview, "_fetch", side_effect=[
+            (url, html, "text/html"), (url, b"broken", "image/png"),
+        ]):
+            card = self.panel.preview_link(*args)
+        self.assertFalse(card["image"])
+        preview = _link_preview(url, link_preview.checked_card(url, url, card))["preview"]
+        self.assertEqual(preview["title"], "News")
+        self.assertTrue(preview["image"]["data"])
+        for bad in (dict(card, url=url+"2"), dict(card, title="broken\nline"),
+                    dict(card, image={"url": url}), dict(card, title="x"*256), dict(card, extra="bad")):
+            with self.assertRaises(ValidationError):
+                link_preview.checked_card(url, url, bad)
 
     def test_invalid_values_and_summaries(self):
         for data in (

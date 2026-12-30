@@ -4,6 +4,7 @@ from unittest.mock import patch
 from psycopg2 import IntegrityError
 
 from odoo import fields
+from odoo.addons.contact_center import link_preview
 from odoo.exceptions import AccessError, UserError
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase, new_test_user
@@ -81,6 +82,41 @@ class TestConnector(TransactionCase):
             self.panel.perform(self.ch.id, "send", dict(key="a" * 32, text="Draft", destination=self.peer,
                                                          route_revision=old))
         self.assertEqual(self.panel.get_draft(*args)["body"], "Draft")
+
+    def test_common_preview_with_text_only_connector(self):
+        url = "https://example.com/sample"
+        rev = self.box._live_adapter().generation
+        args = (self.ch.id, self.peer, url, "fixture", rev)
+        html = b'<head><meta property="og:title" content="Example"></head>'
+        with patch.object(link_preview, "_fetch", return_value=(url, html, "text/html")) as fetch:
+            with self.assertRaises(UserError):
+                self.panel.preview_link(*args[:-1], "obsolete")
+            with self.assertRaises(AccessError):
+                self.panel.preview_link(self.ch.id, "wrong", url, "fixture", rev)
+            with self.assertRaises(AccessError):
+                self.panel.preview_link(self.ch.id, self.peer, url, "other", rev)
+            with self.assertRaises(AccessError):
+                self.box.with_user(self.other).preview_link(*args)
+            self.panel.perform(self.ch.id, "leave")
+            with self.assertRaises(AccessError):
+                self.panel.preview_link(*args)
+            fetch.assert_not_called()
+            self.panel.perform(self.ch.id, "join")
+            self.ch.cc_latest_id = False
+            card = self.panel.preview_link(*args)
+            self.assertEqual(card["title"], "Example")
+            self.assertFalse(self.ch.cc_latest_id)
+            text = "Veja " + url
+            values = dict(key="d"*32, text=text, destination=self.peer, provider="fixture",
+                          link_url=url, link_card=card, route_revision=rev)
+            for attempt in range(2):
+                self.panel.perform(self.ch.id, "send", values)
+            self.assertEqual(len(self.panel.get_messages(self.ch.id)), 2)
+            self.assertEqual(self.ch.cc_latest_id._cc_text(), text)
+            self.route.outbound = False
+            with self.assertRaises(AccessError):
+                self.panel.preview_link(*args)
+            fetch.assert_called_once()
 
     def test_disabled_route_never_simulates(self):
         self.route.outbound = False

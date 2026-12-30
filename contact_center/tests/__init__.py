@@ -4,3 +4,4 @@ from . import test_documents, test_continuity, test_followup, test_history_searc
 from . import test_expiration
 from . import test_group_access
 from . import test_flow
+from . import test_link_preview

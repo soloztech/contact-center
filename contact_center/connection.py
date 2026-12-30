@@ -160,6 +160,8 @@ class Inbox(models.Model):
             raise AccessError(_("Esta conexão não permite mensagens de texto."))
         if value.get("reply_to") and "reply" not in caps:
             raise AccessError(_("Esta conexão não permite citações."))
+        if "link_url" in value or "link_card" in value:
+            return self._send_with_preview(adapter, ch, value, caps)
         return adapter._cc_send(self, ch, value)
 
     def _check_route_revision(self, adapter, revision):

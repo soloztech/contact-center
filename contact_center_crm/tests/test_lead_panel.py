@@ -156,6 +156,8 @@ class TestLeadPanel(TransactionCase):
             "box_id": self.box.id, "provider": "test", "network": "test",
             "account": "demo", "outbound": True,
         })
+        # Persist the activation time before the next simulated webhook takes its timestamp.
+        self.box.flush_recordset(["crm_intake_since"])
         selected = patch.object(type(route), "_selected", return_value=True)
         selected.start()
         self.addCleanup(selected.stop)
@@ -195,6 +197,7 @@ class TestLeadPanel(TransactionCase):
         route = self._intake()
         ch = self._incoming("owned", route)
         lead = self.box._crm_links(ch).lead_id
+        self.assertTrue(lead)
         owner = new_test_user(self.env, login="crm_owner", groups="sales_team.group_sale_salesman")
         lead.with_context(tracking_disable=True).user_id = owner
         # Finish the owner's changes before simulating the other agent's request.

@@ -36,12 +36,12 @@ QUnit.module("Contact Center filters", hooks => {
         panel.searchAcross("archived");
         panel.filterBy({ query: "" });
         assert.deepEqual(state.filter, { ...initial, query: "" });
-        panel.filterBy({ query: "Lucas" });
+        panel.filterBy({ query: "Aurora" });
         panel.searchAcross("all");
         panel.filterBy({ box: 7 });
         assert.strictEqual(state.previous, null);
         assert.strictEqual(state.filter.box, 7);
-        assert.strictEqual(state.filter.query, "Lucas");
+        assert.strictEqual(state.filter.query, "Aurora");
     });
 
     QUnit.test("agent is an alternative to Mine and survives broad search", assert => {

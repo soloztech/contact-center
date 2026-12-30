@@ -37,7 +37,7 @@ class Connection:
         for flag, features in (
             ("ACTIONS", ("react", "edit", "delete")),
             ("MENTIONS", ("mentions",)),
-            ("INTERACTIVE", ("poll", "poll_multiple", "vote", "contact", "location", "link", "event", "list")),
+            ("INTERACTIVE", ("poll", "poll_multiple", "vote", "contact", "location", "link", "link_card", "event", "list")),
         ):
             if self._setting(flag) == "1":
                 caps.extend(features)

@@ -12,6 +12,7 @@ from urllib.parse import quote, urlsplit
 from PIL import Image, ImageDraw
 
 from odoo import SUPERUSER_ID, _, fields
+from odoo.addons.contact_center.link_preview import checked_card, thumbnail
 from odoo.exceptions import AccessError, ValidationError
 
 from .actions import WAIT, _digest
@@ -56,42 +57,14 @@ def _location(title, lat, lon):
                 payload=dict(title=name, latitude=lat, longitude=lon))
 
 
-def _thumbnail(data):
-    # Accept local bytes only. Strip metadata and never let WAHA fetch user-supplied images.
-    if not isinstance(data, str) or len(data) > 350000:
-        raise ValidationError("Escolha uma miniatura JPEG ou PNG de até 256 KiB.")
-    try:
-        raw = base64.b64decode(data, validate=True)
-        if len(raw) > 256 * 1024:
-            raise ValueError
-        with Image.open(io.BytesIO(raw), formats=["JPEG", "PNG"]) as im:
-            if max(im.size) > 2048 or getattr(im, "is_animated", False):
-                raise ValueError
-            im.thumbnail((480, 480))
-            image = io.BytesIO()
-            im.convert("RGB").save(image, "JPEG", quality=82)
-    except (ValueError, OSError, Image.DecompressionBombError):
-        raise ValidationError("Miniatura inválida. Use JPEG ou PNG de até 2048 × 2048.")
-    return dict(filename="preview.jpg", mimetype="image/jpeg",
-                data=base64.b64encode(image.getvalue()).decode("ascii"))
+def _preview_image(data):
+    return dict(filename="preview.jpg", mimetype="image/jpeg", data=data)
 
 
-def _link_preview(text, url):
-    """A local domain card. Never visit a pasted page or its redirects."""
-    try:
-        parsed = urlsplit(_line(url, 2048))
-        host = parsed.hostname or ""
-        valid = (parsed.scheme == "https" and re.fullmatch(
-            r"(?:[a-z0-9][a-z0-9-]{0,62}\.)+[a-z]{2,63}", host)
-            and parsed.netloc.lower() == host and len(host) <= 253
-            and not host.endswith((".local", ".localhost", ".internal", ".lan"))
-            and not re.search(r"[\\\s]", url)
-            and isinstance(text, str) and url in text.split()
-            and len(re.findall("https?://", text, re.I)) == 1)
-    except ValueError:
-        valid = False
-    if not valid:
-        raise ValidationError(_("Confira o endereço ou envie sem a prévia."))
+def _link_preview(text, card):
+    """The custom-preview endpoint requires inline image bytes even without og:image."""
+    if card["image"]:
+        return dict(text=text, preview=dict(card, image=_preview_image(card["image"])))
     image = Image.new("RGB", (128, 128), "#146b54")
     pen = ImageDraw.Draw(image)
     for x in (20, 56):
@@ -99,9 +72,8 @@ def _link_preview(text, url):
     pen.line((44, 64, 84, 64), fill="white", width=7)
     stream = io.BytesIO()
     image.rotate(45, fillcolor="#146b54").save(stream, "JPEG", quality=85)
-    thumbnail = dict(filename="preview.jpg", mimetype="image/jpeg",
-                     data=base64.b64encode(stream.getvalue()).decode("ascii"))
-    return dict(text=text, preview=dict(url=url, title=host, description="", image=thumbnail))
+    icon = _preview_image(base64.b64encode(stream.getvalue()).decode("ascii"))
+    return dict(text=text, preview=dict(card, image=icon))
 
 
 def _build(kind, data):
@@ -143,7 +115,7 @@ def _build(kind, data):
         except ValueError:
             raise ValidationError("Informe um link HTTPS válido.")
         return dict(text=url, preview=dict(url=url, title=title, description=description,
-                                           image=_thumbnail(data.get("image"))))
+                                           image=_preview_image(thumbnail(data.get("image")))))
     raise ValidationError("Formato indisponível.")
 
 
@@ -375,6 +347,22 @@ def _encode(data):
 
 class Connection:
     __slots__ = ()
+
+    def _cc_text_destination(self, ch):
+        peers = self._addresses(ch)
+        if (not peers or self._blocked(peers)
+                or (ch.cc_is_group and self._group_for_channel(ch).mode != "reply")):
+            return False
+        return peers[0][len(peer_prefix(self.owner)):]
+
+    def _cc_send_link(self, box, ch, value, card):
+        # Only the WAHA action needs an existing message as a receipt anchor.
+        if not ch.cc_latest_id:
+            return self._cc_send(box, ch, value)
+        return box._waha_send_interactive(
+            ch.id, value.get("destination"), value.get("key"),
+            dict(kind="link", text=value["text"]), preview=card,
+        )
 
     def _apply_event(self, values, *, origin="live"):
         card = values.pop("interactive", None)
@@ -672,7 +660,7 @@ class Inbox:
                 can_vote=enabled and _can_vote(msg),
             )
 
-    def _waha_send_interactive(self, channel_id, destination, key, data):
+    def _waha_send_interactive(self, channel_id, destination, key, data, *, preview=None):
         self = self.with_context({}, allowed_company_ids=self.env.companies.ids)
         if (not isinstance(data, dict) or not isinstance(data.get("kind"), str)
                 or not isinstance(key, str) or not re.fullmatch("[0-9a-f]{32}", key)):
@@ -723,7 +711,8 @@ class Inbox:
             if not isinstance(data["text"], str):
                 raise ValidationError(_("Mensagem inválida."))
             self._validate_text(data["text"])
-            packet = _link_preview(data["text"], data.get("url"))
+            card = preview or checked_card(data["text"], data.get("url"), data.get("card"))
+            packet = _link_preview(data["text"], card)
         else:
             packet = _build(kind, data)
         value = _encode(packet)

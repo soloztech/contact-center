@@ -103,13 +103,19 @@ class WhatsApp(models.AbstractModel):
         keys = self.env["cc.alias"].sudo().search([
             ("channel_id", "=", ch.id), ("box_id", "=", self.box_id.id),
         ], order="id").mapped("key")
-        keys = [key for key in keys if key.startswith(prefix)]
+        return self._order_keys([key for key in keys if key.startswith(prefix)], prefix)
+
+    def _order_keys(self, keys, prefix):
         if self._prefer_phone:
             keys.sort(key=lambda key: not key.startswith(prefix + "pn:"))
         return keys
 
-    def _blocked(self, keys):
-        blocked = self.env["cc.address.review"]._blocked_keys(self.box_id)
+    def _blocked(self, keys, blocked=None):
+        # A channel may already contain conflicting addresses before the next inbound event.
+        if len(keys) > 1 and len({k.rpartition(":")[0] for k in keys}) < len(set(keys)):
+            return True
+        if blocked is None:
+            blocked = self.env["cc.address.review"]._blocked_keys(self.box_id)
         return any((self.box_id.id, key) in blocked for key in keys)
 
     def _setting(self, name):
