@@ -299,20 +299,17 @@ class Message(models.Model):
     cc_external_id = fields.Char(copy=False, groups="base.group_system")
     cc_state = fields.Selection(
         [
-            (s, s)
-            for s in (
-                "received",
-                "simulated",
-                "pending",
-                "accepted",
-                "unknown",
-                "sent",
-                "delivered",
-                "read",
-                "played",
-                "failed",
-                "uncertain",
-            )
+            ("received", "Recebida"),
+            ("simulated", "Simulada · sem envio"),
+            ("pending", "Pendente"),
+            ("accepted", "Aceita pelo provedor"),
+            ("unknown", "Sem confirmação"),
+            ("sent", "Enviada"),
+            ("delivered", "Entregue"),
+            ("read", "Lida"),
+            ("played", "Reproduzida"),
+            ("failed", "Falhou"),
+            ("uncertain", "Envio incerto"),
         ],
         copy=False,
     )
