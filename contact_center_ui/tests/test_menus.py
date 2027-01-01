@@ -76,8 +76,11 @@ class TestMenus(TransactionCase):
         self.assertNotIn(self.env.ref("contact_center.admin_root").id, menus["root"]["children"])
 
     def test_no_technical_actions_by_direct_invocation(self):
-        for name in ("channels", "episodes", "identities", "incoming", "notes"):
+        for name in ("channels", "episodes", "identities", "incoming", "notes", "outbox", "pending"):
+            menu = self.env.ref("contact_center.menu_tech_" + name)
             action = self.env.ref("contact_center.action_tech_" + name)
+            self.assertEqual(menu.parent_id, self.env.ref("contact_center.menu_records"))
+            self.assertEqual(menu.action, action)
             for user in (self.manager, self.agent):
                 with self.assertRaises(AccessError):
                     action.with_user(user).run()
@@ -86,6 +89,10 @@ class TestMenus(TransactionCase):
             self.assertFalse(result["context"]["create"])
             self.assertFalse(result["context"]["delete"])
             view_id, kind = result["views"][0]
+            self.assertEqual(view_id, self.env.ref("contact_center.view_tech_" + name).id)
+            if name == "pending":
+                search = self.env.ref("contact_center.search_tech_pending")
+                self.assertEqual(result["search_view_id"][0], search.id)
             Model = (
                 self.env[result["res_model"]]
                 .with_user(self.admin)
