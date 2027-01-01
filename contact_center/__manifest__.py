@@ -1,6 +1,6 @@
 {
     "name": "Central de Atendimento",
-    "version": "18.0.0.39.3",
+    "version": "18.0.0.39.4",
     "development_status": "Alpha",
     "category": "Productivity/Discuss",
     "license": "AGPL-3",
