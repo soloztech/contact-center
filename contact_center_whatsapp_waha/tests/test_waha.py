@@ -1491,6 +1491,30 @@ class TestWaha(WahaCase):
             self.assertEqual(received.cc_state, "received")
             self.assertEqual(mirror.cc_state, "accepted")
 
+    def test_receipt_does_not_claim_import_or_another_chat(self):
+        # The original transport is unknown. A same-ID output in another
+        # chat on the current connection is not a fallback for this receipt.
+        peer = "whatsapp:pn:990000000001:pn:990000000002"
+        imported = self.box._receive(
+            peer, "Imported", "Old", "X_1", direction="out", origin="import"
+        )
+        other = "990000000003@c.us"
+        live = self.process(self.event("X_1", other, "000124@lid", out=True))
+        for level in (3, 3, 2):
+            self.assertFalse(self.process(self.ack(ack=level)))
+        self.assertEqual(live.cc_state, "accepted")
+        self.assertEqual(self.process(self.ack(peer=other)), live)
+        self.assertEqual(live.cc_state, "read")
+
+        # Learning the original chat's LID also exercises deferred reconciliation.
+        self.process(self.event("proof"))
+        self.assertFalse(imported.cc_connection_id)
+        self.assertEqual(imported.cc_state, "accepted")
+        pending = self.env["cc.waha.delta"].sudo().search([
+            ("connection_id", "=", self.route.id), ("ref", "=", "X_1"),
+        ]).ensure_one()
+        self.assertEqual((pending.peer, pending.state), (peer, "read"))
+
     def test_late_receipt_sees_unflushed_early_delta(self):
         msg = self.process(self.event("X_1", out=True))
         pending = (
